@@ -1,10 +1,11 @@
 import { PlatformStatus } from '@/api/generated/api.types';
-import { hasCapabilities } from './resource-capabilities';
+import { hasCapabilities, isPlatformPaused } from './resource-capabilities';
 
 type Workload = { platformStatus: PlatformStatus; bindingStatus?: string | null; needsSopsCredential?: boolean };
 
 // Keep pending changes intact while the user resolves a prerequisite.
 export const canSuggestApply = (resource: Workload) =>
+  !isPlatformPaused(resource.platformStatus) &&
   resource.platformStatus !== PlatformStatus.Offline &&
   resource.bindingStatus !== 'Missing' &&
   !resource.needsSopsCredential;

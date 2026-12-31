@@ -93,6 +93,13 @@ fields. Scripts and Compose text can persist verbatim, so use Bindings for
 secrets. Keep a draft after a failed save. On success, clear it only if the
 stored draft still matches the submitted one.
 
+On Add and Edit, group Platform availability and Maintenance windows under
+Advanced. The Config banner links administrators to the relevant controls
+without changing the pause. Use the same draft and preview flow on both forms.
+Keep the enabled state, reason, recurring windows and absolute resume deadline
+together. Remember the selected duration in the browser draft only. Restoring
+it must never extend the pause. An expired deadline must be corrected before saving.
+
 Apply the [shared realtime rules](realtime.md) to lists, tabs and headers.
 A stale or partial observation must not present an obsolete count as current.
 Reuse resource icons and provider marks, typography tokens and semantic

@@ -38,6 +38,8 @@ pub(super) fn map_platform(row: PgRow) -> Result<PlatformDetails, AuthorizedRead
         .transpose()?
         .map(|stat| vec![stat]);
     Ok(PlatformDetails {
+        availability: json(row.try_get("availability").map_err(storage)?)?,
+        next_transition: row.try_get("nexttransition").map_err(storage)?,
         policy_revision: row.try_get("policyrevision").map_err(storage)?,
         id: row.try_get("id").map_err(storage)?,
         tags: json(row.try_get("resource_tags").map_err(storage)?)?,
@@ -82,6 +84,16 @@ pub(super) fn counts(
 ) -> Result<WorkloadStatusCounts, AuthorizedReadError> {
     let column = |suffix| format!("{prefix}_{suffix}");
     let total = row.try_get(column("count").as_str()).map_err(storage)?;
+    if matches!(
+        row.try_get::<&str, _>("status").map_err(storage)?,
+        "Disabled" | "Maintenance"
+    ) {
+        return Ok(WorkloadStatusCounts {
+            total,
+            unknown: total,
+            ..Default::default()
+        });
+    }
     Ok(WorkloadStatusCounts {
         total,
         healthy: row.try_get(column("healthy").as_str()).map_err(storage)?,
@@ -147,7 +159,11 @@ pub(super) fn map_container(row: PgRow) -> Result<ContainerDetails, AuthorizedRe
                 created_at: minimum,
                 created_by_actor_id: Uuid::nil(),
                 control_state: citadel_primitives::ResourceControlState::Idle,
-                platform_status: citadel_primitives::PlatformStatus::Offline,
+                platform_status: row
+                    .try_get::<&str, _>("platform_status")
+                    .map_err(storage)?
+                    .parse()
+                    .map_err(storage)?,
                 auto_update_state: ContainerDeploymentUpdateState {
                     last_checked_at: minimum,
                     status: citadel_primitives::AutoUpdateStatus::Unknown,

@@ -18,9 +18,17 @@ impl PostgresSwarmServiceRepository {
                     policy::DeleteSwarmService::REQUIREMENT,
                 )
                 .await?;
-                let row=sqlx::query("SELECT platformid,dockerserviceid,controlstate FROM swarmservices WHERE id=$1 FOR UPDATE")
+                let row=sqlx::query("SELECT s.platformid,s.dockerserviceid,s.controlstate,p.status AS platformstatus FROM swarmservices s JOIN platforms p ON p.id=s.platformid WHERE s.id=$1 FOR UPDATE OF s FOR SHARE OF p")
                     .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(SwarmServiceError::NotFound)?;
                 ensure_idle(&row)?;
+                if matches!(
+                    row.get::<&str, _>("platformstatus"),
+                    "Disabled" | "Maintenance"
+                ) {
+                    return Err(SwarmServiceError::Conflict(
+                        "Resume the Platform before deleting Services.".into(),
+                    ));
+                }
                 let operation_id = Uuid::now_v7();
                 sqlx::query("UPDATE swarmservices s SET controlstate='Processing',controlstartedat=$2,controltriggeredby=$3,rowversion=rowversion+1,operationid=$4,operationkind='Delete',operationstate='Prepared',basedockerversion=dockerversionindex,targetdesiredspechash=desiredspechash,targetruntimehash=NULL,targetrowversion=rowversion+1,expectedforceupdate=NULL,preparedat=now(),attemptedat=NULL,completedat=NULL,observeddockerversion=NULL,resultcode=NULL,resultmessage=NULL,warnings=NULL,operationactorid=$3,operationclusterid=COALESCE(p.clusterid,p.platformdescriptor->>'clusterId','') FROM platforms p WHERE s.id=$1 AND p.id=s.platformid")
                     .bind(id).bind(Utc::now().timestamp()).bind(actor_id.value()).bind(operation_id).execute(&mut *tx).await.map_err(storage)?;

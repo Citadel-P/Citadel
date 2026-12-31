@@ -4,6 +4,8 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 pub(crate) struct Handlers {
+    pub realtime: Option<crate::realtime::RealtimeHub>,
+    pub availability: Arc<dyn citadel_platforms::management::PlatformAvailabilityStore>,
     pub reader: Arc<dyn ScheduleReader>,
     pub admission: citadel_runtime::admission::AdmissionGate,
     pub git: Arc<citadel_git::GitRepositoryExecutionService>,
@@ -129,6 +131,7 @@ impl Dispatch for Handlers {
             Purpose::Backup => Ok(false),
             Purpose::Release
             | Purpose::Git
+            | Purpose::PlatformAvailability
             | Purpose::PlatformSecurity
             | Purpose::Image
             | Purpose::DeploymentImages
@@ -155,6 +158,24 @@ impl Dispatch for Handlers {
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string()),
+            Purpose::PlatformAvailability => {
+                let changed = self
+                    .availability
+                    .transition_due()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if let Some(hub) = &self.realtime {
+                    for id in changed {
+                        hub.publish_runtime_change(
+                            id,
+                            "platformInventory",
+                            "availability",
+                            id.to_string(),
+                        );
+                    }
+                }
+                Ok(())
+            }
             Purpose::PlatformSecurity => {
                 use citadel_runtime::jobs::{JobHandle, JobOutcome};
                 let iteration = JobHandle::iteration();

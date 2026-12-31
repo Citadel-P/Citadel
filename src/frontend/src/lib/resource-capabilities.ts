@@ -1,4 +1,9 @@
-import { ResourceType, type CurrentProfileAuthorizationView, type AlertEventView } from '@/api/generated/api.types';
+import {
+  PlatformStatus,
+  ResourceType,
+  type CurrentProfileAuthorizationView,
+  type AlertEventView,
+} from '@/api/generated/api.types';
 
 export function canManageAlertEvents(auth?: CurrentProfileAuthorizationView | null, event?: AlertEventView) {
   return !!(
@@ -20,7 +25,11 @@ export type CapabilityKey =
   | 'canViewResourceBindings'
   | 'canViewReleases';
 
+export const isPlatformPaused = (status?: PlatformStatus) =>
+  status === PlatformStatus.Disabled || status === PlatformStatus.Maintenance;
+
 type ResourceWithCapabilities = {
+  platformStatus?: PlatformStatus;
   capabilities?: null | Partial<Record<CapabilityKey, boolean>>;
 };
 
@@ -30,7 +39,13 @@ const IMPLIED_CAPABILITIES: Partial<Record<CapabilityKey, CapabilityKey[]>> = {
 };
 
 export const hasCapability = (resource: unknown, key: CapabilityKey): boolean => {
-  const capabilities = (resource as ResourceWithCapabilities | null | undefined)?.capabilities;
+  const item = resource as ResourceWithCapabilities | null | undefined;
+  if (
+    isPlatformPaused(item?.platformStatus) &&
+    ['canExecute', 'canApply', 'canInspect', 'canBrowse', 'canViewLogs', 'canOpenTerminal', 'canPull'].includes(key)
+  )
+    return false;
+  const capabilities = item?.capabilities;
 
   if (capabilities == null) return true;
 

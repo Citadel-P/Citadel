@@ -38,6 +38,23 @@ async fn health_transitions_are_bounded_deduplicated_and_fenced() {
     assert_eq!(count, 1, "freshness changes are not health transitions");
     let stamp = SnapshotGeneration::capture(platform, None, ProjectionKind::Containers).await;
     let store = PostgresInventoryProjectionStore::new(pool.clone());
+    sqlx::query("UPDATE platforms SET status='Maintenance' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .invalidate_container_health(platform, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    sqlx::query("UPDATE platforms SET status='Online' WHERE id=$1")
+        .bind(platform)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(
         store
             .invalidate_container_health(platform, None)

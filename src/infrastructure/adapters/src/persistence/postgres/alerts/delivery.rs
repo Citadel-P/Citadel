@@ -59,6 +59,21 @@ RETURNING queue.id,queue.alerteventid,queue.alertchannelid,queue.attemptcount"#,
             let channel_id: Uuid = claimed.try_get("alertchannelid").map_err(storage)?;
             let attempt_count: i32 = claimed.try_get("attemptcount").map_err(storage)?;
             let event = self.get_event(event_id).await?;
+            // Suppress pending/retried connectivity notifications during a
+            // pause. Retain the alert itself and its acknowledgement history.
+            if event.alert_type == "PlatformUnreachable"
+                && sqlx::query_scalar::<_, bool>(
+                    "SELECT status IN ('Disabled','Maintenance') FROM platforms WHERE id=$1",
+                )
+                .bind(event.resource_id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(storage)?
+                .unwrap_or(false)
+            {
+                self.complete_delivery_impl(id, owner).await?;
+                return Ok(None);
+            }
             let url = sqlx::query_scalar::<_, String>(
                 "SELECT url FROM alertchannels WHERE id=$1 AND isactive",
             )

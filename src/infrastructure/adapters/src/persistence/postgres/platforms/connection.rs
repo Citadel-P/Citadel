@@ -87,7 +87,7 @@ pub(crate) struct RegisteredTarget {
 pub(crate) async fn registered_targets(
     pool: &PgPool,
 ) -> Result<Vec<RegisteredTarget>, sqlx::Error> {
-    let rows = sqlx::query("SELECT id,name,address,connectortype,COALESCE(platformdescriptor->>'$type','Docker') AS platformtype FROM platforms WHERE connectortype IN ('Local','Agent','EdgeAgent') ORDER BY id").fetch_all(pool).await?;
+    let rows = sqlx::query("SELECT id,name,address,connectortype,COALESCE(platformdescriptor->>'$type','Docker') AS platformtype FROM platforms WHERE status NOT IN ('Disabled','Maintenance') AND connectortype IN ('Local','Agent','EdgeAgent') ORDER BY id").fetch_all(pool).await?;
     rows.into_iter()
         .map(|row| {
             Ok(RegisteredTarget {

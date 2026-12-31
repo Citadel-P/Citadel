@@ -40,6 +40,20 @@ impl PostgresAlertRepository {
         state_resource: Uuid,
     ) -> Result<Option<AlertEvent>, AlertError> {
         let transaction = &mut *evaluation.transaction;
+        // A confirmed offline observation can be retried after the worker's
+        // target snapshot. Serialize it with a concurrent maintenance change.
+        if observation.alert_type == "PlatformUnreachable"
+            && sqlx::query_scalar::<_, bool>(
+                "SELECT status IN ('Disabled','Maintenance') FROM platforms WHERE id=$1 FOR SHARE",
+            )
+            .bind(observation.resource_id)
+            .fetch_optional(&mut **transaction)
+            .await
+            .map_err(storage)?
+            .unwrap_or(false)
+        {
+            return Ok(None);
+        }
         let instance_update = super::instance_updates::is_instance_update(&observation.alert_type);
         if instance_update && !super::instance_updates::is_current(transaction, observation).await?
         {

@@ -51,7 +51,7 @@ export function PlatformHostSummary({ platform }: { platform: PlatformView }) {
       value: disk ? `${byteTransform(disk.usedBytes, 2)} / ${byteTransform(disk.totalBytes, 2)}` : 'Not available',
       title: disk
         ? `Docker storage filesystem, ${toFixedNumber(disk.usagePercent, undefined, 2)}% used`
-        : platform.status === 'Offline'
+        : platform.status !== 'Online'
           ? 'Reconnect the host to see current disk usage.'
           : 'Disk metrics unavailable. Expose the Docker host filesystem through CITADEL_HOST_ROOT (default /host). In Core or Agent containers, mount /:/host:ro. Native Core connected to Docker Desktop needs an Agent on that host.',
     },

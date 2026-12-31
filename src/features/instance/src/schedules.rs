@@ -17,6 +17,7 @@ pub enum SchedulePurpose {
     StackImages,
     StackGit,
     PlatformSecurity,
+    PlatformAvailability,
     Image,
 }
 
@@ -31,7 +32,7 @@ pub enum ScheduleMode {
 }
 
 impl SchedulePurpose {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Script,
         Self::Backup,
         Self::Install,
@@ -42,6 +43,7 @@ impl SchedulePurpose {
         Self::StackImages,
         Self::StackGit,
         Self::PlatformSecurity,
+        Self::PlatformAvailability,
         Self::Image,
     ];
     pub fn name(self) -> &'static str {
@@ -56,6 +58,7 @@ impl SchedulePurpose {
             Self::StackImages => "StackImages",
             Self::StackGit => "StackGit",
             Self::PlatformSecurity => "PlatformSecurity",
+            Self::PlatformAvailability => "PlatformAvailability",
             Self::Image => "Image",
         }
     }
@@ -68,7 +71,7 @@ impl SchedulePurpose {
             Self::DeploymentImages => "deployment",
             Self::ServiceImages => "swarm-service",
             Self::StackImages | Self::StackGit => "stack",
-            Self::PlatformSecurity => "platform",
+            Self::PlatformSecurity | Self::PlatformAvailability => "platform",
             Self::Image => "image",
         }
     }
@@ -79,7 +82,11 @@ impl SchedulePurpose {
         use ScheduleMode::*;
         match self {
             Self::Script | Self::Backup | Self::Install => Calendar,
-            Self::Release | Self::Git | Self::Image | Self::PlatformSecurity => PersistedDeadline,
+            Self::Release
+            | Self::Git
+            | Self::Image
+            | Self::PlatformSecurity
+            | Self::PlatformAvailability => PersistedDeadline,
             Self::DeploymentImages => Fixed {
                 seconds: 7200,
                 startup_label: "deployment-image-updates",
@@ -162,6 +169,7 @@ pub struct ScheduledRun {
 }
 
 pub struct ScheduleDefinition {
+    pub paused: bool,
     pub resource_status: Option<String>,
     pub needs_attention: bool,
     pub latest_run: Option<ScheduledRun>,

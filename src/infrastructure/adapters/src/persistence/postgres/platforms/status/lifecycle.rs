@@ -29,6 +29,9 @@ pub(crate) async fn set_health(
             return Ok(false);
         }
     }
+    if paused_in(&mut tx, platform).await? {
+        return Ok(false);
+    }
     if online {
         platform_status(
             &mut tx,

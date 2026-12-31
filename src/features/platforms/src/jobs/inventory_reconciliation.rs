@@ -268,6 +268,7 @@ mod tests {
             .create(
                 citadel_primitives::ActorId::new(Uuid::now_v7()),
                 CreatePlatformInput {
+                    availability: None,
                     agent_id: None,
                     name: "fixture".into(),
                     address: None,

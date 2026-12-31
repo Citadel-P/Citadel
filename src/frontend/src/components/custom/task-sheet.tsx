@@ -1079,6 +1079,9 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
     </span>
   ),
 
+  PlatformAvailabilityChanged: (info) => (
+    <MonacoDiff original={info.previous} modified={info.current} format="yaml" title="Availability changes" />
+  ),
   PlatformRenamed: (info) => renderRename('Platform', info),
 
   PlatformNodeAgentLifecycle: (info) => (

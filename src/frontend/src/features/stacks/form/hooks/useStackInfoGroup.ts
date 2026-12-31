@@ -250,7 +250,7 @@ export const useStackInfoGroup = (stackId?: string, platformId?: string) => {
   const error =
     readError && (denied || !data)
       ? requestErrorMessage(readError)
-      : currentPlatform?.status === PlatformStatus.Offline
+      : currentPlatform?.status != null && currentPlatform.status !== PlatformStatus.Online
         ? 'Platform is disconnected or unavailable.'
         : undefined;
   return {

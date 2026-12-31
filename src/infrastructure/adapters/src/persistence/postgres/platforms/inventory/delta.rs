@@ -26,18 +26,6 @@ impl PostgresInventoryProjectionStore {
     }
 }
 
-pub(super) async fn lock_platform(
-    tx: &mut Transaction<'_, Postgres>,
-    platform: Uuid,
-) -> Result<(), RuntimeCapabilityError> {
-    sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-        .bind(platform)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(storage)?;
-    Ok(())
-}
-
 pub(crate) async fn persist_delta(
     tx: &mut Transaction<'_, Postgres>,
     platform: Uuid,
@@ -46,7 +34,12 @@ pub(crate) async fn persist_delta(
 ) -> Result<bool, RuntimeCapabilityError> {
     use crate::persistence::postgres::platforms::nodes::store as nodes;
     store::validate_runtime_ids([delta.id()])?;
-    lock_platform(tx, platform).await?;
+    if super::super::status::paused_in(tx, platform)
+        .await
+        .map_err(storage)?
+    {
+        return Ok(false);
+    }
     let now = chrono::Utc::now();
     if let Some(node) = node {
         return match delta {

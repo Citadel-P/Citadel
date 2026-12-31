@@ -66,6 +66,7 @@
           "PlatformDeleted",
           "PlatformConnected",
           "PlatformDisconnected",
+          "PlatformAvailabilityChanged",
           "PlatformRenamed",
           "PlatformLimitExceptionChanged",
           "PlatformProtectionsChanged",
@@ -6590,6 +6591,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "availability": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PlatformAvailability",
+                "description": "Administrators may set a manual pause or recurring windows at registration."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "connectorType": {
@@ -13653,6 +13665,38 @@
         ],
         "type": "object"
       },
+      "PlatformAvailability": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resumeAt": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/AlertQuietHour"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "windows"
+        ],
+        "type": "object"
+      },
       "PlatformBackupSummaries": {
         "properties": {
           "platforms": {
@@ -13936,6 +13980,9 @@
               "null"
             ]
           },
+          "availability": {
+            "$ref": "#/components/schemas/PlatformAvailability"
+          },
           "connectorType": {
             "$ref": "#/components/schemas/PlatformConnectorType"
           },
@@ -14175,7 +14222,9 @@
       "PlatformStatus": {
         "enum": [
           "Offline",
-          "Online"
+          "Online",
+          "Disabled",
+          "Maintenance"
         ],
         "type": "string"
       },
@@ -14197,6 +14246,9 @@
               "string",
               "null"
             ]
+          },
+          "availability": {
+            "$ref": "#/components/schemas/PlatformAvailability"
           },
           "capabilities": {
             "oneOf": [
@@ -14252,6 +14304,13 @@
           "networkCount": {
             "format": "int32",
             "type": "integer"
+          },
+          "nextTransition": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "platformDescriptor": {
             "oneOf": [
@@ -14316,6 +14375,7 @@
           }
         },
         "required": [
+          "availability",
           "id",
           "tags",
           "name",
@@ -17791,6 +17851,24 @@
             "required": [
               "previous",
               "policy",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "PlatformAvailabilityChanged"
+                ],
+                "type": "string"
+              },
+              "current": {},
+              "previous": {}
+            },
+            "required": [
+              "previous",
+              "current",
               "$type"
             ],
             "type": "object"

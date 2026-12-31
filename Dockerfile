@@ -74,7 +74,7 @@ FROM docker.io/denoland/deno@sha256:75749604f68aea01d39bead15fd1c86343639e44eb8c
 
 WORKDIR /app
 COPY LICENSE /app/LICENSE
-COPY src/features/alerts/LICENSE.unicode /app/third-party-notices/Unicode-3.0.txt
+COPY src/features/primitives/LICENSE.unicode /app/third-party-notices/Unicode-3.0.txt
 COPY src/features/identity/src/authentication/common-passwords.LICENSE /app/third-party-notices/Common-Passwords-MIT.txt
 # Keep large temporary allocations from accumulating in glibc heap arenas.
 ENV MALLOC_MMAP_THRESHOLD_=131072 \

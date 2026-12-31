@@ -47,11 +47,12 @@ impl PostgresInventoryProjectionStore {
         started_at: chrono::DateTime<chrono::Utc>,
     ) -> Result<(), RuntimeCapabilityError> {
         let mut tx = self.pool.begin().await.map_err(storage)?;
-        sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-            .bind(platform)
-            .fetch_optional(&mut *tx)
+        if super::super::status::paused_in(&mut tx, platform)
             .await
-            .map_err(storage)?;
+            .map_err(storage)?
+        {
+            return Ok(());
+        }
         for table in [
             "swarmnodeprojections",
             "swarmserviceprojections",
@@ -360,15 +361,16 @@ pub(crate) async fn persist_snapshot_with_health(
     node_policy: Option<&citadel_platforms::node_agents::NodeAgentReconciliationPolicy>,
     update_health: bool,
 ) -> Result<(), RuntimeCapabilityError> {
+    if crate::persistence::postgres::platforms::status::paused_in(transaction, snapshot.platform_id)
+        .await
+        .map_err(storage)?
+    {
+        return Ok(());
+    }
     if snapshot.swarm.is_some() {
         // The event worker and a post-mutation refresh can finish in reverse
         // order. Serialize their short commits and never restore an older
         // manager observation over a newer one (including resource versions).
-        sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-            .bind(snapshot.platform_id)
-            .fetch_optional(&mut **transaction)
-            .await
-            .map_err(storage)?;
         let newer: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM swarmnodeprojections WHERE platformid=$1 AND observedat>$2)")
             .bind(snapshot.platform_id).bind(snapshot.observed_at).fetch_one(&mut **transaction).await.map_err(storage)?;
         if newer {
@@ -638,11 +640,12 @@ pub(super) async fn persist_container_set(
     complete: bool,
 ) -> Result<bool, RuntimeCapabilityError> {
     validate_runtime_ids(containers.iter().map(|value| value.id.as_str()))?;
-    sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-        .bind(platform_id)
-        .fetch_optional(&mut **transaction)
+    if super::super::status::paused_in(transaction, platform_id)
         .await
-        .map_err(storage)?;
+        .map_err(storage)?
+    {
+        return Ok(false);
+    }
     let incoming_ids: Vec<_> = containers.iter().map(|c| c.id.clone()).collect();
     let removed = if complete {
         crate::persistence::postgres::platforms::status::removed_bindings(

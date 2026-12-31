@@ -1,6 +1,6 @@
 use super::*;
 use base64::Engine;
-use citadel_adapters::connectors::edge::EdgeTarget;
+use citadel_adapters::connectors::edge::{EdgeOutbound, EdgeRegistry, EdgeTarget};
 use citadel_adapters::persistence::postgres::platforms::edge::store::PostgresEdgeStore;
 use citadel_contracts::citadel::{
     containers::v1::ListContainersResponse,
@@ -34,7 +34,7 @@ async fn edge_delta_committed_during_a_read_rejects_the_old_container_set() {
     run_scoped_edge_failure(false, true).await;
 }
 
-async fn run_scoped_edge_failure(concurrent_image: bool, stale_read: bool) {
+async fn connected_edge() -> (PgPool, EdgeRegistry, Arc<EdgeSession>, EdgeOutbound) {
     let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
     citadel_database::MigrationRunner::migrate(&url)
         .await
@@ -68,13 +68,95 @@ async fn run_scoped_edge_failure(concurrent_image: bool, stale_read: bool) {
         })
         .await
         .unwrap();
-    let (session, mut receiver) = EdgeRegistry::default()
-        .register(target.clone(), binding.agent_id)
-        .unwrap();
+    let registry = EdgeRegistry::default();
+    let (session, receiver) = registry.register(target.clone(), binding.agent_id).unwrap();
     store
         .connected(&binding, session.connected_at)
         .await
         .unwrap();
+    (pool, registry, session, receiver)
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn maintenance_stops_edge_observation_and_resumes_on_the_same_session() {
+    use citadel_adapters::connectors::routing::platforms::registry::PlatformRuntimeRegistry;
+    let (pool, registry, session, mut receiver) = connected_edge().await;
+    let targets = PlatformRuntimeRegistry::new(pool.clone(), None);
+    targets.refresh().await.unwrap();
+    let cancel = CancellationToken::new();
+    let mut supervisor = citadel_runtime::TaskSupervisor::new(cancel.clone());
+    let stats = crate::workers::statistics::register(
+        &mut supervisor,
+        &cancel,
+        crate::workers::test_support::stats(&pool),
+        None,
+        32,
+        20,
+        Duration::from_millis(100),
+    );
+    let worker = tokio::spawn(run(
+        cancel.clone(),
+        registry,
+        crate::workers::test_support::edge(&pool),
+        None,
+        InventorySettings {
+            monitoring_interval: Duration::from_secs(5),
+            reconciliation_interval: Duration::from_secs(3600),
+        },
+        targets.clone(),
+        stats,
+    ));
+    let change = async |status: &str| {
+        sqlx::query("UPDATE platforms SET status=$2 WHERE id=$1")
+            .bind(session.target.platform_id)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        targets.refresh().await.unwrap();
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut pending = std::collections::HashSet::new();
+        for round in 0..2 {
+            while pending.len() < 2 {
+                let envelope = receiver.recv().await.unwrap();
+                if let Some(core_envelope::Body::Command(command)) = envelope.body
+                    && matches!(
+                        EdgeCommandKind::try_from(command.kind).unwrap(),
+                        EdgeCommandKind::ContainersStatsStream
+                            | EdgeCommandKind::PlatformDaemonEventsStream
+                    )
+                {
+                    pending.insert(command.command_id);
+                }
+            }
+            if round == 1 {
+                break;
+            }
+            change("Maintenance").await;
+            while !pending.is_empty() {
+                let envelope = receiver.recv().await.unwrap();
+                if matches!(envelope.body, Some(core_envelope::Body::CancelCommand(_))) {
+                    pending.remove(&envelope.command_id);
+                }
+            }
+            assert!(!session.is_closed());
+            change("Offline").await;
+        }
+    })
+    .await
+    .expect("Edge inventory and statistics must restart without reconnecting");
+    cancel.cancel();
+    worker.await.unwrap().unwrap();
+    supervisor.shutdown(Duration::from_secs(5)).await.unwrap();
+    session.close();
+    pool.close().await;
+}
+
+async fn run_scoped_edge_failure(concurrent_image: bool, stale_read: bool) {
+    let (pool, _registry, session, mut receiver) = connected_edge().await;
+    let target = session.target.clone();
     let cancel = CancellationToken::new();
     let actor_cancel = cancel.clone();
     let actor_session = session.clone();
@@ -98,7 +180,7 @@ async fn run_scoped_edge_failure(concurrent_image: bool, stale_read: bool) {
                     continue;
                 }
                 EdgeCommandKind::PlatformGetInfo => PlatformInfoResponse {
-                    id: binding.daemon_id.clone(),
+                    id: actor_session.target.platform_id.to_string(),
                     ..Default::default()
                 }
                 .encode_to_vec(),
@@ -304,46 +386,8 @@ async fn run_scoped_edge_failure(concurrent_image: bool, stale_read: bool) {
 #[tokio::test]
 #[ignore = "requires CITADEL_PLATFORM_DATABASE_URL; run with --test-threads=1"]
 async fn edge_six_lifecycle_events_share_one_commit_and_notification() {
-    let url = std::env::var("CITADEL_PLATFORM_DATABASE_URL").unwrap();
-    citadel_database::MigrationRunner::migrate(&url)
-        .await
-        .unwrap();
-    let pool = PgPool::connect(&url).await.unwrap();
-    let target = EdgeTarget::platform(Uuid::now_v7());
-    sqlx::query("INSERT INTO platforms(id,name,address,connectortype,cpucount,imagecount,memtotal,networkcount,volumecount,platformdescriptor,status) VALUES($1,$1::text,$1::text,'EdgeAgent',0,0,0,0,0,'{\"$type\":\"Docker\"}','Online')").bind(target.platform_id).execute(&pool).await.unwrap();
-    let store = PostgresEdgeStore::new(pool.clone());
-    let (_, token, _) = store
-        .create_enrollment(&target, citadel_identity::SYSTEM_ACTOR_ID)
-        .await
-        .unwrap();
-    let mut key_bytes = [0; 32];
-    getrandom::fill(&mut key_bytes).unwrap();
-    let key =
-        citadel_adapters::connectors::agent::client::AgentRequestSigner::from_bytes(&key_bytes)
-            .unwrap();
-    let public_key = base64::engine::general_purpose::STANDARD
-        .decode(key.public_key_base64())
-        .unwrap();
-    let binding = store
-        .enroll(&EnrollmentRequest {
-            enrollment_token: token,
-            public_key,
-            protocol_version: citadel_contracts::EDGE_AGENT_PROTOCOL_VERSION,
-            capabilities_json:
-                r#"{"commands":["platform.checkHealth","containers.list","containers.logs"]}"#
-                    .into(),
-            daemon_id: target.platform_id.to_string(),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
-    let (session, mut receiver) = EdgeRegistry::default()
-        .register(target.clone(), binding.agent_id)
-        .unwrap();
-    store
-        .connected(&binding, session.connected_at)
-        .await
-        .unwrap();
+    let (pool, _registry, session, mut receiver) = connected_edge().await;
+    let target = session.target.clone();
 
     for i in 0..6 {
         sqlx::query("INSERT INTO containers(id,platformid,dockercontainerid,dockerimageid,name,created,updated,state,ports) VALUES($1,$2,$3,'image',$3,1,1,'Running','[]')")

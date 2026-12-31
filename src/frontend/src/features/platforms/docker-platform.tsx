@@ -1,3 +1,4 @@
+import { StateIndicator } from '@/components/custom/state-indicator';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { StateBadge } from '@/components/custom/state-badge';
 import {
@@ -146,17 +147,12 @@ const DockerPlatformCard = ({
                 <DockerIcon aria-label="Docker" />
               )}
             </div>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <div
-                  className={`absolute top-0 right-0 h-3 w-3 rounded-full border-2 border-sidebar ${isOnline ? 'bg-status-success' : 'bg-status-danger'}`}
-                />
-              </TooltipTrigger>
-              <TooltipContent>
-                {isOnline ? 'Online' : 'Offline'}
-                {lastSnapshot ? ` - ${formatDateTime(lastSnapshot)}` : ''}
-              </TooltipContent>
-            </Tooltip>
+            <StateIndicator
+              kind="platform"
+              value={platform.status}
+              className="absolute top-0 right-0 mr-0 size-3 border-2 border-sidebar"
+              tooltip={lastSnapshot ? `${platform.status} - ${formatDateTime(lastSnapshot)}` : platform.status}
+            />
           </div>
 
           {/* Identity + resource links */}

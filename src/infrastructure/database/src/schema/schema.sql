@@ -5217,3 +5217,10 @@ ALTER TABLE credentials DROP CONSTRAINT credential_method,
 ALTER TABLE stackhostsources ADD COLUMN editorfiles jsonb NOT NULL DEFAULT '{}'
     CHECK (jsonb_typeof(editorfiles) = 'object'
        AND jsonb_array_length(jsonb_path_query_array(editorfiles, '$.*')) <= 64);
+
+-- Keep the administrator's choice separate from the current availability.
+ALTER TABLE platforms
+    ADD COLUMN availability jsonb NOT NULL DEFAULT '{"enabled":true,"windows":[]}',
+    ADD COLUMN nexttransition timestamptz;
+CREATE INDEX ix_platforms_nexttransition ON platforms (nexttransition)
+    WHERE nexttransition IS NOT NULL;

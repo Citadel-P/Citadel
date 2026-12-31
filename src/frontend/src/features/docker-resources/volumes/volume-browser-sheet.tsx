@@ -27,7 +27,10 @@ type VolumeBrowserSheetProps = {
 export function VolumeBrowserSheet({ open, onOpenChange, volume, platformId }: VolumeBrowserSheetProps) {
   const { currentPlatform } = usePlatformContext();
   const effectivePlatformId = platformId ?? currentPlatform?.id ?? '';
-  const isOffline = currentPlatform?.id === effectivePlatformId && currentPlatform?.status === PlatformStatus.Offline;
+  const isOffline =
+    currentPlatform?.id === effectivePlatformId &&
+    currentPlatform?.status != null &&
+    currentPlatform.status !== PlatformStatus.Online;
   const [treeVersion, setTreeVersion] = useState(0);
 
   const description = [volume?.driver, volume?.inUse ? 'In use' : null].filter(Boolean).join(' - ');
@@ -100,7 +103,7 @@ export const VolumeBrowseGroupAction: ButtonGroupComponent<VolumeView> = ({ reso
     resources.length === 1 &&
     !!selected &&
     hasCapabilities(selected, ['canBrowse']) &&
-    currentPlatform?.status !== PlatformStatus.Offline;
+    (currentPlatform?.status == null || currentPlatform.status === PlatformStatus.Online);
 
   return (
     <>
@@ -127,7 +130,9 @@ export const VolumeBrowseGroupAction: ButtonGroupComponent<VolumeView> = ({ reso
 export const VolumeBrowseInfoAction: ButtonActionComponent<VolumeView> = ({ resource }) => {
   const { currentPlatform } = usePlatformContext();
   const [open, setOpen] = useState(false);
-  const canBrowse = hasCapability(resource, 'canBrowse') && currentPlatform?.status !== PlatformStatus.Offline;
+  const canBrowse =
+    hasCapability(resource, 'canBrowse') &&
+    (currentPlatform?.status == null || currentPlatform.status === PlatformStatus.Online);
 
   return (
     <>

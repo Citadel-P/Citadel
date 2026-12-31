@@ -71,6 +71,49 @@ fn host(scope: &StatsScope, created: i64, count: i64) -> PlatformStatsSample {
 
 #[tokio::test]
 #[ignore = "requires CITADEL_STATISTICS_DATABASE_URL"]
+async fn mixed_batches_discard_paused_scopes_including_metadata() {
+    let pool = fixture().await;
+    let batch = PostgresStatsBatchStore::new(pool.clone());
+    let paused = platform(&pool).await;
+    let online = platform(&pool).await;
+    for scope in [&paused, &online] {
+        add_container(&pool, scope, "mixed").await;
+    }
+    let now = chrono::Utc::now().timestamp();
+    for (i, status) in ["Maintenance", "Disabled", "Online"]
+        .into_iter()
+        .enumerate()
+    {
+        let time = now + i as i64;
+        sqlx::query("UPDATE platforms SET status=$2 WHERE id=$1")
+            .bind(paused.platform_id)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let containers = [
+            container(&paused, "mixed", time, 1.0),
+            container(&online, "mixed", time, 2.0),
+        ];
+        let hosts = [host(&online, time, 10), host(&paused, time, 20)];
+        for result in [
+            batch.persist_batch(&containers).await.unwrap(),
+            batch.persist_batch(&hosts).await.unwrap(),
+        ] {
+            let expected = if status == "Online" { (2, 0) } else { (1, 1) };
+            assert_eq!((result.persisted, result.stale), expected);
+        }
+        let images: i32 = sqlx::query_scalar("SELECT imagecount FROM platforms WHERE id=$1")
+            .bind(paused.platform_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(images, if status == "Online" { 20 } else { 0 });
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_STATISTICS_DATABASE_URL"]
 async fn unchanged_retries_reuse_statistics_tuples_but_corrected_counters_are_persisted() {
     use citadel_adapters::persistence::postgres::platforms::statistics::store::PostgresContainerStatsStore;
     use citadel_platforms::ContainerStatsStore;

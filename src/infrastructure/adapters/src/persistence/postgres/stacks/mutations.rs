@@ -609,7 +609,7 @@ impl PostgresStackRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let offline = sqlx::query_scalar::<_, bool>(
-                "SELECT status='Offline' FROM platforms WHERE id=$1 FOR SHARE",
+                "SELECT status<>'Online' FROM platforms WHERE id=$1 FOR SHARE",
             )
             .bind(input.platform_id)
             .fetch_optional(&mut *tx)

@@ -182,7 +182,7 @@ pub async fn spawn_all(
                 monitoring_interval: config.probe_interval,
                 reconciliation_interval: config.reconciliation_interval,
             },
-            runtime_targets.inventory_budget.clone(),
+            runtime_targets.clone(),
             stats,
         ),
     );

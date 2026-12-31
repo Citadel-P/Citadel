@@ -16,7 +16,7 @@ pub(crate) async fn registrations(pool: &PgPool) -> Result<Vec<Registration>, Up
     .await
     .map_err(storage)?
     .0;
-    let rows=sqlx::query("SELECT id,name,'Platform' AS kind,NULL::jsonb AS provider FROM platforms WHERE connectortype IN ('Agent','EdgeAgent') UNION ALL SELECT id,name,'BuildPool',providerspec FROM buildagentpools WHERE provider='SelfManagedVm' AND archivedat IS NULL AND enabled UNION ALL SELECT p.id,p.name,'SwarmService',NULL::jsonb FROM platforms p JOIN swarmnodeagentinstallations i ON i.platformid=p.id WHERE i.desiredstate='Installed' ORDER BY id,kind LIMIT 501").fetch_all(pool).await.map_err(storage)?;
+    let rows=sqlx::query("SELECT id,name,'Platform' AS kind,NULL::jsonb AS provider FROM platforms WHERE status NOT IN ('Disabled','Maintenance') AND connectortype IN ('Agent','EdgeAgent') UNION ALL SELECT id,name,'BuildPool',providerspec FROM buildagentpools WHERE provider='SelfManagedVm' AND archivedat IS NULL AND enabled UNION ALL SELECT p.id,p.name,'SwarmService',NULL::jsonb FROM platforms p JOIN swarmnodeagentinstallations i ON i.platformid=p.id WHERE p.status NOT IN ('Disabled','Maintenance') AND i.desiredstate='Installed' ORDER BY id,kind LIMIT 501").fetch_all(pool).await.map_err(storage)?;
     if rows.len() > 500 {
         return Err(UpdateError::Unavailable(
             "Too many Agent registrations to inspect in one check.".into(),

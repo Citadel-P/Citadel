@@ -86,10 +86,9 @@ pub(crate) async fn container_state_deltas_in(
     let _batch = RuntimeWork::ContainerStateDeltaBatch.start();
     RuntimeWork::ContainerStateDeltaBatch.units(deltas.len() as u64);
     let _persist = RuntimeWork::ContainerStateDeltaPersist.start();
-    sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-        .bind(platform)
-        .fetch_optional(&mut **tx)
-        .await?;
+    if super::paused_in(tx, platform).await? {
+        return Ok(Vec::new());
+    }
     let ids: Vec<_> = deltas.iter().map(|d| d.docker_id.clone()).collect();
     let states: Vec<_> = deltas.iter().map(|d| d.state.as_str()).collect();
     let times: Vec<_> = deltas.iter().map(|d| d.observed_at).collect();

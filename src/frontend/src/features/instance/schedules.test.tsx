@@ -62,6 +62,33 @@ function groupCounts(counts: Record<string, number>) {
   );
 }
 
+it('distinguishes paused Platform work from an unknown deadline', async () => {
+  groupCounts({ Script: 1 });
+  server.use(
+    http.get(url, () =>
+      HttpResponse.json({
+        items: [
+          {
+            purpose: 'Script',
+            name: 'Nightly cleanup',
+            ownerId: 'first',
+            cron: '0 3 * * *',
+            enabled: true,
+            nextAt: null,
+            paused: true,
+            reason: 'Monitoring resumes after maintenance.',
+          },
+        ],
+      }),
+    ),
+  );
+  const { user } = renderCitadel(<InstanceSchedules />);
+  await user.click(await screen.findByRole('button', { name: 'Script schedules' }));
+  expect(await screen.findByText('Paused')).toBeVisible();
+  expect(screen.getByText('1 paused')).toBeVisible();
+  expect(screen.queryByText('Next run unknown')).not.toBeInTheDocument();
+});
+
 it('keeps the active filter and page while a committed change refreshes the catalog', async () => {
   groupCounts({ Script: 60 });
   let renamed = false;

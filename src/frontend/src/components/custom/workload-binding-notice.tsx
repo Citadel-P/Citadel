@@ -1,3 +1,4 @@
+import { isPlatformPaused } from '@/lib/resource-capabilities';
 import { PlatformStatus, ResourceControlState } from '@/api/generated/api.types';
 import { AlertMessage } from './alert-message';
 
@@ -15,6 +16,15 @@ export function WorkloadBindingNotice({
   resource: Workload;
   action?: 'Redeploy' | 'Apply';
 }) {
+  if (isPlatformPaused(resource.platformStatus)) {
+    return (
+      <AlertMessage
+        type="info"
+        title={resource.platformStatus === PlatformStatus.Maintenance ? 'Platform maintenance' : 'Platform disabled'}>
+        Monitoring and operations are paused. Citadel will refresh workload status when the Platform reconnects.
+      </AlertMessage>
+    );
+  }
   if (!resource.bindingStatus || resource.controlState === ResourceControlState.Processing) return null;
   if (resource.bindingStatus === 'Missing') {
     return (

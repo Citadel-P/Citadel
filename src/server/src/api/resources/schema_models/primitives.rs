@@ -180,7 +180,7 @@ enum_schema!(
     PlatformStatusSchema,
     "PlatformStatus",
     citadel_primitives::PlatformStatus,
-    [Offline, Online]
+    [Offline, Online, Disabled, Maintenance]
 );
 
 enum_schema!(

@@ -93,6 +93,8 @@ pub struct PlatformStatSnapshot {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformDetails {
+    pub availability: crate::availability::Availability,
+    pub next_transition: Option<chrono::DateTime<chrono::Utc>>,
     pub policy_revision: i64,
     pub id: Uuid,
     pub tags: Vec<citadel_tags::TagSummary>,

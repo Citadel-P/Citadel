@@ -205,7 +205,11 @@ impl TryFrom<AuthorizedResource<citadel_deployments::Deployment>> for Deployment
             platform_id: value.platform_id,
             created_at: value.audit.created_at,
             created_by_actor_id: value.audit.created_by_actor_id.value(),
-            status: value.status,
+            status: if value.platform_status.paused() {
+                DeploymentStatus::Unknown
+            } else {
+                value.status
+            },
             control_state: value.control_state,
             auto_update_state: value
                 .auto_update_state

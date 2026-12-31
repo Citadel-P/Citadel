@@ -43,9 +43,17 @@ impl PostgresStackRepository {
                     policy::DeleteStack::REQUIREMENT,
                 )
                 .await?;
-                let row=sqlx::query("SELECT s.name,r.status,s.controlstate,r.platformid,COALESCE(CASE WHEN s.healthappliedplatformid=r.platformid THEN s.healthappliedspec END,r.spec) AS spec,(SELECT namespace FROM stackswarmnamespacereservations WHERE stackid=s.id AND platformid=r.platformid AND applyingreleaseid IS NULL) AS deployedproject,p.platformdescriptor,(p.status='Offline') platform_offline FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s")
+                let row=sqlx::query("SELECT s.name,r.status,s.controlstate,r.platformid,p.status AS platformstatus,COALESCE(CASE WHEN s.healthappliedplatformid=r.platformid THEN s.healthappliedspec END,r.spec) AS spec,(SELECT namespace FROM stackswarmnamespacereservations WHERE stackid=s.id AND platformid=r.platformid AND applyingreleaseid IS NULL) AS deployedproject,p.platformdescriptor,(p.status='Offline') platform_offline FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s FOR SHARE OF p")
                     .bind(id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(StackError::NotFound)?;
                 ensure_idle(&row)?;
+                if matches!(
+                    row.get::<&str, _>("platformstatus"),
+                    "Disabled" | "Maintenance"
+                ) {
+                    return Err(StackError::Conflict(
+                        "Resume the Platform before deleting Stacks.".into(),
+                    ));
+                }
                 if matches!(
                     row.try_get::<&str, _>("status").map_err(storage)?,
                     "Pending" | "Applying"

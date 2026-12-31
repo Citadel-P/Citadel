@@ -38,7 +38,7 @@ pub(crate) async fn automatic_candidates(
         (
             "platforms",
             ResourceType::Platform,
-            "resource.connectortype IN ('Agent','EdgeAgent')",
+            "resource.connectortype IN ('Agent','EdgeAgent') AND resource.status='Online'",
         ),
         (
             "buildagentpools",

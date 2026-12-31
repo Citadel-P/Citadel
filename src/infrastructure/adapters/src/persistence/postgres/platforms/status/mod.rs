@@ -181,10 +181,9 @@ pub(crate) async fn container_event_in(
         observed,
     } = event;
     // Use the same lock order as inventory and health synchronization.
-    sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-        .bind(platform)
-        .fetch_optional(&mut **tx)
-        .await?;
+    if paused_in(tx, platform).await? {
+        return Ok(ContainerEventChange::default());
+    }
     let mut row=sqlx::query("SELECT id,deploymentid,stackid,isswarmtask,controlstate,containeroperationid,state,name,projectionobservedat,projectionstalesince,projectionstalereason FROM containers WHERE platformid=$1 AND dockernodeid IS NOT DISTINCT FROM $2 AND dockercontainerid=$3 AND ($4::uuid IS NULL OR id=$4) FOR UPDATE")
         .bind(platform).bind(node).bind(docker_id).bind(hint).fetch_optional(&mut **tx).await?;
     if row.is_none() && hint.is_some() {
@@ -313,10 +312,23 @@ async fn container_effects(
     })
 }
 
+pub(crate) async fn paused_in(tx: &mut Transaction<'_, Postgres>, platform: Uuid) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT status IN ('Disabled','Maintenance') FROM platforms WHERE id=$1 FOR NO KEY UPDATE",
+    )
+    .bind(platform)
+    .fetch_optional(&mut **tx)
+    .await?
+    .unwrap_or(true))
+}
+
 pub(crate) async fn platform_offline_in(
     tx: &mut Transaction<'_, Postgres>,
     platform: Uuid,
 ) -> Result<()> {
+    if paused_in(tx, platform).await? {
+        return Ok(());
+    }
     platform_status(tx, platform, citadel_primitives::PlatformStatus::Offline).await?;
     sqlx::query("UPDATE containers SET state='Offline',rowversion=rowversion+1 WHERE platformid=$1 AND dockernodeid IS NULL AND state<>'Offline'")
         .bind(platform).execute(&mut **tx).await?;
@@ -529,7 +541,7 @@ async fn reconcile_stacks(
         }
         let containers:Vec<(String,String)>=sqlx::query_as("SELECT dockercontainerid,CASE WHEN projectionstalesince IS NULL THEN lower(state) ELSE 'unknown' END FROM containers WHERE stackid=$1 AND NOT isswarmtask ORDER BY dockercontainerid")
             .bind(id).fetch_all(&mut **tx).await?;
-        let next = if row.try_get::<String, _>("platformstatus")? == "Offline"
+        let next = if row.try_get::<String, _>("platformstatus")? != "Online"
             || removed.stacks.contains(&id)
         {
             StackReleaseStatus::Degraded
@@ -705,7 +717,9 @@ pub(crate) async fn platform_status(
         return Ok(false);
     };
     let previous_status: String = row.try_get("status")?;
-    if previous_status == status.as_str() {
+    if matches!(previous_status.as_str(), "Disabled" | "Maintenance")
+        || previous_status == status.as_str()
+    {
         return Ok(false);
     }
     use crate::persistence::postgres::connection_events::{

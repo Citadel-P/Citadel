@@ -24,37 +24,45 @@ fn storage(e: sqlx::Error) -> InstanceError {
 }
 // These projections share one result shape. Filtering and ordering stay inside one
 // resource at a time so PostgreSQL can stop at the page limit on its primary key.
-fn projection(kind: SchedulePurpose, service_accounts: bool) -> std::borrow::Cow<'static, str> {
+// Keep calendar timers armed through temporary pauses. Admission checks the
+// live Platform at each tick, while the catalog excludes paused occurrences.
+fn projection(
+    kind: SchedulePurpose,
+    service_accounts: bool,
+    catalog: bool,
+) -> std::borrow::Cow<'static, str> {
     use SchedulePurpose::*;
     match kind {
-        Script => "SELECT id, name, NULL::uuid, enabled AND scheduleenabled, schedulecron,
-                          scheduletimezone, NULL::bigint, lastscheduledrunat, NULL::text, NULL::text,
+        Script => return format!("SELECT id, name, NULL::uuid, enabled AND scheduleenabled, schedulecron,
+                          scheduletimezone, NULL::bigint, lastscheduledrunat, NULL::text,
+                          NULL::text, {catalog} AND EXISTS (SELECT FROM platforms p WHERE p.id=(scripts.executor->>'agentId')::uuid AND p.status IN ('Disabled','Maintenance')) AS paused,
                           CASE WHEN enabled THEN 'Enabled' ELSE 'Disabled' END AS resourcestatus, timeoutseconds,
                           CASE WHEN currentrunid IS NOT NULL THEN
                             (SELECT status FROM scriptruns WHERE id=scripts.currentrunid AND trigger='Schedule'
                              AND status IN ('Queued','Running')) END AS activerunstatus
-                   FROM scripts WHERE schedulecron IS NOT NULL",
+                   FROM scripts WHERE schedulecron IS NOT NULL").into(),
         Backup => return format!("SELECT p.id, p.name, NULL::uuid, p.enabled, p.cron, COALESCE(p.timezone,'UTC'),
                           NULL::bigint, p.lastscheduledrunat, NULL::text,
                           CASE WHEN r.archivedat IS NOT NULL THEN 'The backup repository is archived.'
                                WHEN NOT {service_accounts} AND a.type='ServiceAccount' THEN 'Service Account paused. Choose a User or restore Custom access control.' END,
+                          {catalog} AND EXISTS (SELECT FROM ({dependencies}) dep WHERE dep.status IN ('Disabled','Maintenance')) AS paused,
                           CASE WHEN p.enabled THEN 'Enabled' ELSE 'Disabled' END AS resourcestatus,
                           CASE WHEN p.currentrunid IS NOT NULL THEN
                             (SELECT status FROM backupruns WHERE id=p.currentrunid AND trigger='Schedule'
                              AND status IN ('Queued','Preparing','Running','ApplyingRetention','Processing')) END AS activerunstatus
                    FROM backuppolicies p JOIN backuprepositories r ON r.id=p.backuprepositoryid
                    JOIN actors a ON a.id=p.runasactorid
-                   WHERE p.archivedat IS NULL AND p.cron IS NOT NULL").into(),
+                   WHERE p.archivedat IS NULL AND p.cron IS NOT NULL", dependencies=include_str!("../backups/platform_dependencies.sql")).into(),
         Install => "SELECT singleton.id, 'Core and Agent installation'::text, NULL::uuid,
                            COALESCE((a.schedule->>'enabled')::boolean,false),
                            COALESCE(a.schedule->>'cron','0 3 * * *'), COALESCE(a.schedule->>'timeZone','UTC'),
-                           NULL::bigint, a.lastscheduledminute, NULL::text, NULL::text, NULL::text AS resourcestatus
+                           NULL::bigint, a.lastscheduledminute, NULL::text, NULL::text, false AS paused, NULL::text AS resourcestatus
                     FROM (VALUES ('00000000-0000-0000-0000-000000000000'::uuid)) singleton(id)
                     LEFT JOIN agentupdatesettings a ON a.id=1",
         Release => "SELECT '00000000-0000-0000-0000-000000000000'::uuid, 'Core release checks'::text, NULL::uuid,
                            COALESCE(s.initializedat IS NOT NULL AND s.updatechecksenabled,false),
                            NULL::text, NULL::text, COALESCE(s.updatecheckintervalhours,6)::bigint*3600,
-                           c.lastattempt, NULL::text, NULL::text, NULL::text AS resourcestatus
+                           c.lastattempt, NULL::text, NULL::text, false AS paused, NULL::text AS resourcestatus
                     FROM (VALUES (1)) singleton(id)
                     LEFT JOIN instancesetupstates s ON s.id=singleton.id
                     LEFT JOIN instanceupdatechecks c ON c.id=singleton.id",
@@ -62,37 +70,37 @@ fn projection(kind: SchedulePurpose, service_accounts: bool) -> std::borrow::Cow
                        COALESCE(r.syncintervalminutes,5)::bigint*60,
                        (SELECT greatest(min(due),now()) FROM git_schedule_branches b
                         WHERE b.id=r.id HAVING count(*)>0), NULL::text,
-                       CASE WHEN r.controlstate<>'Idle' THEN 'Repository synchronization is busy.' END, r.status AS resourcestatus
+                       CASE WHEN r.controlstate<>'Idle' THEN 'Repository synchronization is busy.' END, false AS paused, r.status AS resourcestatus
                 FROM gitrepositories r",
         DeploymentImages => "SELECT d.id, d.name, d.platformid, COALESCE(d.spec->>'UpdateBehavior' IN ('Notify','AutoDeploy'),false),
                                     NULL::text, NULL::text, NULL::bigint, NULL::timestamptz, NULL::text,
-                                    CASE WHEN p.status='Offline' THEN 'Platform is offline.'
+                                    CASE WHEN p.status IN ('Disabled','Maintenance') THEN NULL WHEN p.status='Offline' THEN 'Platform is offline.'
                                  WHEN p.status IS DISTINCT FROM 'Online' THEN 'Platform availability is unknown.'
                                          WHEN p.platformdescriptor->>'$type' IS DISTINCT FROM 'Docker' THEN 'Requires a standalone Docker platform.'
                                          WHEN d.spec->'Image'->>'$type' IS DISTINCT FROM 'External'
                                            OR (d.adoptedcontainerid IS NOT NULL AND NOT adopted_container_linked(d))
                                            OR (d.adoptedcontainerid IS NULL AND COALESCE(d.spec->'Image'->>'ResolvedDigest','')='')
                                            OR position('@' in COALESCE(d.spec->'Image'->>'ImageTag',''))>0
-                                         THEN 'Requires a verifiable external image with a tracked tag.' END, d.status AS resourcestatus, p.status IN ('Online','Offline') AS actionable
+                                         THEN 'Requires a verifiable external image with a tracked tag.' END, COALESCE(p.status IN ('Disabled','Maintenance'),false) AS paused, d.status AS resourcestatus, p.status IN ('Online','Offline') AS actionable
                              FROM deployments d LEFT JOIN platforms p ON p.id=d.platformid",
         ServiceImages => "SELECT s.id, s.name, s.platformid, COALESCE(s.spec->>'UpdateBehavior' IN ('Notify','AutoDeploy'),false),
                                  NULL::text, NULL::text, NULL::bigint, NULL::timestamptz, NULL::text,
-                                 CASE WHEN p.status='Offline' THEN 'Platform is offline.'
+                                 CASE WHEN p.status IN ('Disabled','Maintenance') THEN NULL WHEN p.status='Offline' THEN 'Platform is offline.'
                                  WHEN p.status IS DISTINCT FROM 'Online' THEN 'Platform availability is unknown.'
                                       WHEN p.platformdescriptor->>'$type' IS DISTINCT FROM 'DockerSwarm' THEN 'Requires a Docker Swarm platform.'
                                       WHEN s.spec->'Image'->>'$type' IS DISTINCT FROM 'External'
                                         OR COALESCE(service_monitor_digest(s),'')='' OR s.spec->'Image'->>'ImageTag' IS NULL
                                         OR position('@' in COALESCE(s.spec->'Image'->>'ImageTag',''))>0
-                                      THEN 'Requires a verifiable external image with a tracked tag.' END, s.health AS resourcestatus, p.status IN ('Online','Offline') AS actionable
+                                      THEN 'Requires a verifiable external image with a tracked tag.' END, COALESCE(p.status IN ('Disabled','Maintenance'),false) AS paused, s.health AS resourcestatus, p.status IN ('Online','Offline') AS actionable
                           FROM swarmservices s LEFT JOIN platforms p ON p.id=s.platformid",
         StackImages => "SELECT s.id, s.name, r.platformid, COALESCE(r.spec->>'UpdateBehavior' IN ('Notify','StackAutoDeploy','ServiceAutoDeploy'),false),
                                NULL::text, NULL::text, NULL::bigint, NULL::timestamptz, NULL::text,
-                               CASE WHEN p.status='Offline' THEN 'Platform is offline.'
+                               CASE WHEN p.status IN ('Disabled','Maintenance') THEN NULL WHEN p.status='Offline' THEN 'Platform is offline.'
                                  WHEN p.status IS DISTINCT FROM 'Online' THEN 'Platform availability is unknown.'
                                     WHEN (s.lastappliedspec IS NULL AND s.importreference IS NULL) OR r.status NOT IN ('Healthy','Degraded') THEN 'Waiting for an active workload.'
                                     WHEN s.stacksource='Git' AND s.importreference IS NOT NULL AND NOT stack_import_git_matches(s.importreference,r.spec) THEN 'No reviewed Git revision is available.'
                                     WHEN COALESCE(r.spec->>'RegistryId','') IN ('','00000000-0000-0000-0000-000000000000')
-                                    THEN 'A registry is required for image checks.' END, COALESCE(r.status,'Unknown') AS resourcestatus,
+                                    THEN 'A registry is required for image checks.' END, COALESCE(p.status IN ('Disabled','Maintenance'),false) AS paused, COALESCE(r.status,'Unknown') AS resourcestatus,
                                (p.status='Offline' OR (p.status='Online' AND r.status IN ('Healthy','Degraded'))) AS actionable
                         FROM stacks s LEFT JOIN stackreleases r ON r.id=s.currentstackreleaseid
                         LEFT JOIN platforms p ON p.id=r.platformid WHERE s.stacksource IN ('WebEditor','Git','Host')",
@@ -100,28 +108,32 @@ fn projection(kind: SchedulePurpose, service_accounts: bool) -> std::borrow::Cow
                             NULL::text, NULL::text, NULL::bigint, NULL::timestamptz, NULL::text,
                             CASE WHEN COALESCE(r.spec->>'CommitSha','')<>'' THEN 'The stack is pinned to a commit.'
                                  WHEN s.importreference IS NOT NULL AND NOT stack_import_git_matches(s.importreference,r.spec) THEN 'No reviewed Git revision is available.'
-                                 WHEN p.status='Offline' THEN 'Platform is offline.'
+                                 WHEN p.status IN ('Disabled','Maintenance') THEN NULL WHEN p.status='Offline' THEN 'Platform is offline.'
                                  WHEN p.status IS DISTINCT FROM 'Online' THEN 'Platform availability is unknown.'
-                                 WHEN (s.lastappliedspec IS NULL AND s.importreference IS NULL) OR r.status NOT IN ('Healthy','Degraded') THEN 'Waiting for an active workload.' END, COALESCE(r.status,'Unknown') AS resourcestatus,
+                                 WHEN (s.lastappliedspec IS NULL AND s.importreference IS NULL) OR r.status NOT IN ('Healthy','Degraded') THEN 'Waiting for an active workload.' END, COALESCE(p.status IN ('Disabled','Maintenance'),false) AS paused, COALESCE(r.status,'Unknown') AS resourcestatus,
                             (COALESCE(r.spec->>'CommitSha','')='' AND p.status='Offline') AS actionable
                      FROM stacks s LEFT JOIN stackreleases r ON r.id=s.currentstackreleaseid
                      LEFT JOIN platforms p ON p.id=r.platformid WHERE s.stacksource='Git'",
+        PlatformAvailability => "SELECT id,name,id,true,NULL::text,NULL::text,NULL::bigint,nexttransition,NULL::text,NULL::text,false AS paused,status AS resourcestatus FROM platforms WHERE nexttransition IS NOT NULL",
         PlatformSecurity => "SELECT p.id,p.name,p.id,p.workloadpolicy->>'mode'<>'Disabled',NULL::text,NULL::text,900::bigint,
-               d.dueat,NULL::text,CASE WHEN p.status<>'Online' THEN 'Platform is offline.' WHEN d.dueat IS NULL THEN 'No eligible managed workloads.' END,
-               p.status AS resourcestatus FROM platforms p LEFT JOIN LATERAL
+               d.dueat,NULL::text,CASE WHEN p.status IN ('Disabled','Maintenance') THEN NULL WHEN p.status<>'Online' THEN 'Platform is offline.' WHEN d.dueat IS NULL THEN 'No eligible managed workloads.' END,
+               COALESCE(p.status IN ('Disabled','Maintenance'),false) AS paused, p.status AS resourcestatus FROM platforms p LEFT JOIN LATERAL
                (SELECT min(dueat) AS dueat FROM workload_security_deadlines WHERE platformid=p.id) d ON true
                WHERE p.platformdescriptor->>'$type' IN ('Docker','DockerStandalone','DockerSwarm')",
         Image => "SELECT i.id, i.name, i.platformid, true, NULL::text, NULL::text, NULL::bigint,
                          (SELECT greatest(d.due,now()) FROM inventory_image_deadlines d WHERE d.id=i.id), i.dockerimageid,
-                         CASE WHEN p.status='Offline' THEN 'Platform is offline.'
+                         CASE WHEN p.status IN ('Disabled','Maintenance') THEN NULL WHEN p.status='Offline' THEN 'Platform is offline.'
                               WHEN p.status='Online' AND p.platformdescriptor->>'$type' NOT IN ('Docker','DockerStandalone')
                               THEN 'Requires a standalone Docker platform.' END,
-                         CASE WHEN i.containers > 0 THEN 'In use' ELSE 'Unused' END AS resourcestatus
+                         COALESCE(p.status IN ('Disabled','Maintenance'),false) AS paused, CASE WHEN i.containers > 0 THEN 'In use' ELSE 'Unused' END AS resourcestatus
                   FROM images i JOIN platforms p ON p.id=i.platformid WHERE json_array_length(i.tags)>0",
     }.into()
 }
 fn definition(purpose: SchedulePurpose, row: PgRow) -> Result<ScheduleDefinition, InstanceError> {
+    let blocker: Option<String> = row.try_get("blocker").map_err(storage)?;
+    let paused = blocker.is_none() && row.try_get::<bool, _>("paused").map_err(storage)?;
     Ok(ScheduleDefinition {
+        paused,
         purpose,
         resource_status: row.try_get("resourcestatus").map_err(storage)?,
         needs_attention: row.try_get("needsattention").map_err(storage)?,
@@ -147,7 +159,11 @@ fn definition(purpose: SchedulePurpose, row: PgRow) -> Result<ScheduleDefinition
         } else {
             None
         },
-        blocker: row.try_get("blocker").map_err(storage)?,
+        blocker: if paused {
+            Some("Platform management is paused.".into())
+        } else {
+            blocker
+        },
         docker_image_id: row.try_get("dockerimageid").map_err(storage)?,
         owner: row.try_get("ownerid").map_err(storage)?,
         name: row.try_get("name").map_err(storage)?,
@@ -181,7 +197,7 @@ fn attention(p: SchedulePurpose, policy: &ScheduleCatalogPolicy) -> String {
         DeploymentImages | ServiceImages | StackImages | StackGit => {
             "enabled AND blocker IS NOT NULL AND actionable IS TRUE".into()
         }
-        Git | Release | Install => "false".into(),
+        Git | Release | Install | PlatformAvailability => "false".into(),
     }
 }
 impl ScheduleReader for PostgresSchedules {
@@ -200,7 +216,7 @@ impl ScheduleReader for PostgresSchedules {
             let service_accounts = self.access.service_accounts_enabled().await;
             let branches = SchedulePurpose::ALL.map(|purpose| format!(
                 "SELECT '{}' AS purpose, count(*) AS total, count(*) FILTER (WHERE {}) AS attention FROM ({}) AS schedule{COLUMNS}{filter} HAVING count(*) > 0",
-                purpose.name(), attention(purpose,policy), projection(purpose, service_accounts)
+                purpose.name(), attention(purpose,policy), projection(purpose, service_accounts, true)
             ));
             let sql = branches.join(" UNION ALL ");
             let mut query =
@@ -257,10 +273,10 @@ impl ScheduleReader for PostgresSchedules {
                 } else {
                     "NULL::text"
                 };
-                let base = projection(p, service_accounts);
+                let base = projection(p, service_accounts, true);
                 let purpose = p.name();
                 let purpose_order = p as i32;
-                branches.push(format!("SELECT {purpose_order} AS purposeorder, '{purpose}'::text AS purpose, ownerid,name,platformid,enabled,cron,zone,seconds,anchor,dockerimageid,blocker,resourcestatus,
+                branches.push(format!("SELECT {purpose_order} AS purposeorder, '{purpose}'::text AS purpose, ownerid,name,platformid,enabled,cron,zone,seconds,anchor,dockerimageid,blocker,paused,resourcestatus,
                     ({blocker}) AS needsattention,{timeout} AS timeoutseconds,{status} AS activerunstatus
                     FROM ({base}) AS schedule{COLUMNS} WHERE ({filter}){name_filter}"));
                 let source = match p {
@@ -326,6 +342,7 @@ impl ScheduleReader for PostgresSchedules {
             let base = projection(
                 p,
                 p == SchedulePurpose::Backup && self.access.service_accounts_enabled().await,
+                false,
             );
             let (op, lower) = after.map_or((">=", Uuid::nil()), |id| (">", id));
             let sql = format!("SELECT *, false AS needsattention, NULL::uuid AS latestrunid, NULL::text AS latestrunstatus
@@ -350,6 +367,7 @@ impl ScheduleReader for PostgresSchedules {
             let base = projection(
                 p,
                 p == SchedulePurpose::Backup && self.access.service_accounts_enabled().await,
+                false,
             );
             let query = format!(
                 "SELECT *, false AS needsattention, NULL::uuid AS latestrunid, NULL::text AS latestrunstatus FROM ({base}) AS schedule{COLUMNS} WHERE ownerid=$1"
@@ -371,6 +389,9 @@ impl ScheduleReader for PostgresSchedules {
             let query = match purpose {
                 SchedulePurpose::Git => {
                     "SELECT greatest(due,now()) FROM git_schedule_branches ORDER BY due LIMIT 1"
+                }
+                SchedulePurpose::PlatformAvailability => {
+                    "SELECT greatest(nexttransition,now()) FROM platforms WHERE nexttransition IS NOT NULL ORDER BY nexttransition LIMIT 1"
                 }
                 SchedulePurpose::PlatformSecurity => {
                     "SELECT greatest(dueat,now()) FROM workload_security_deadlines ORDER BY dueat LIMIT 1"

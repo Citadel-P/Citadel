@@ -1,3 +1,6 @@
+import { AlertMessage } from '@/components/custom/alert-message';
+import { Button } from '@/components/ui/button';
+import { hasCapability, isPlatformPaused } from '@/lib/resource-capabilities';
 import { resourceTags, resourceActions } from '@/components/custom/resource-form-parts';
 import { useSwarmHostUpdateChanges } from './host-updates';
 import { PlatformSecurityCount, PlatformSecurityTab } from './platform-security';
@@ -6,7 +9,6 @@ import { StateIndicator } from '@/components/custom/state-indicator';
 import { PlatformType, PlatformView } from '@/api/generated/api.types';
 import { StateBadge } from '@/components/custom/state-badge';
 import { ActivitiesTab } from '@/features/activities';
-import { hasCapability } from '@/lib/resource-capabilities';
 import {
   RequiredFormComponents,
   ResourceFormDataHookResult,
@@ -16,6 +18,7 @@ import {
 import { PlatformInfoActions } from '../actions';
 import { usePlatformBackupSummaries } from '../platform-backups';
 import { PlatformForm } from './form';
+import { useCanManageAvailability } from './hooks/usePlatformForm';
 import { usePlatformGroup } from './hooks/usePlatformGroup';
 import { PlatformStatsTab } from './platform-stats';
 import { PlatformHostSummary } from './platform-host-summary';
@@ -40,6 +43,37 @@ const toFormResource = (platform: PlatformView): PlatformFormResource =>
     ...platform,
     description: platform.description ?? null,
   }) as PlatformFormResource;
+
+function PlatformPauseBanner({ resource }: { resource: PlatformFormResource }) {
+  const canManage = useCanManageAvailability('edit', resource) && hasCapability(resource, 'canWrite');
+  const manual = resource.status === 'Disabled';
+  const section = manual ? 'availability' : 'windows';
+  return (
+    <AlertMessage
+      type="info"
+      title={manual ? 'Platform disabled' : 'Maintenance in progress'}
+      action={
+        canManage && (
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            aria-controls={section}
+            onClick={() => {
+              const target = document.getElementById(section);
+              target?.scrollIntoView({ block: 'start' });
+              target?.querySelector<HTMLElement>('button:enabled')?.focus({ preventScroll: true });
+            }}>
+            {manual ? 'Manage availability' : 'Manage windows'}
+          </Button>
+        )
+      }>
+      {resource.availability?.reason && <p className="break-words">{resource.availability.reason}</p>}
+      Monitoring and operations are paused. Workloads continue running.
+      {resource.nextTransition && <> Next availability check {new Date(resource.nextTransition).toLocaleString()}.</>}
+    </AlertMessage>
+  );
+}
 
 const SwarmConfigSummary = ({ resource }: { resource: PlatformFormResource }) => {
   const { summaries, isLoading, isError } = usePlatformBackupSummaries([resource.id]);
@@ -108,6 +142,7 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
         route: { href: (platform) => `/platforms/edit/${platform.id}#config` },
         Content: ({ resource }) => (
           <div className="flex min-w-0 flex-col gap-(--section-gap)">
+            {isPlatformPaused(resource.status) && <PlatformPauseBanner resource={resource} />}
             {resource.type === PlatformType.DockerSwarm && <SwarmConfigSummary resource={resource} />}
             <PlatformForm mode="edit" resource={resource} disabled={!hasCapability(resource, 'canWrite')} />
           </div>

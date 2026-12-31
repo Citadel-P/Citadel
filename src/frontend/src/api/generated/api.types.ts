@@ -466,6 +466,8 @@ export enum PlatformType {
 export enum PlatformStatus {
   Offline = "Offline",
   Online = "Online",
+  Disabled = "Disabled",
+  Maintenance = "Maintenance",
 }
 
 export enum PlatformProtection {
@@ -1248,6 +1250,7 @@ export enum ActivityEventType {
   PlatformDeleted = "PlatformDeleted",
   PlatformConnected = "PlatformConnected",
   PlatformDisconnected = "PlatformDisconnected",
+  PlatformAvailabilityChanged = "PlatformAvailabilityChanged",
   PlatformRenamed = "PlatformRenamed",
   PlatformLimitExceptionChanged = "PlatformLimitExceptionChanged",
   PlatformProtectionsChanged = "PlatformProtectionsChanged",
@@ -3185,6 +3188,8 @@ export interface CreatePlatformInput {
    * @format uuid
    */
   agentId?: string | null;
+  /** Administrators may set a manual pause or recurring windows at registration. */
+  availability?: PlatformAvailability | null;
   connectorType?: PlatformConnectorType;
   description?: string | null;
   name: string;
@@ -6383,6 +6388,14 @@ export interface PlatformActivitySnapshot {
   volumeCount: number;
 }
 
+export interface PlatformAvailability {
+  enabled: boolean;
+  reason?: string | null;
+  /** @format date-time */
+  resumeAt?: string | null;
+  windows: AlertQuietHour[];
+}
+
 export interface PlatformBackupSummaries {
   platforms: PlatformBackupSummary[];
 }
@@ -6460,6 +6473,7 @@ export interface PlatformFindings {
 /** Omitted fields preserve their stored value. Only address and description allow null. */
 export interface PlatformPatch {
   address?: string | null;
+  availability?: PlatformAvailability;
   connectorType?: PlatformConnectorType;
   description?: string | null;
   name?: string;
@@ -6522,6 +6536,7 @@ export interface PlatformStatView {
 export interface PlatformView {
   address: string;
   agentVersion: string | null;
+  availability: PlatformAvailability;
   capabilities: PlatformCapabilitiesView | null;
   clusterId: string | null;
   connectorType: PlatformConnectorType;
@@ -6540,6 +6555,8 @@ export interface PlatformView {
   name: string;
   /** @format int32 */
   networkCount: number;
+  /** @format date-time */
+  nextTransition?: string | null;
   platformDescriptor: PlatformDescriptor | null;
   /** @format int64 */
   policyRevision?: number | null;
@@ -7381,6 +7398,11 @@ export type PublicActivityEventInfo =
   | {
       $type: "PlatformProtectionsChanged";
       policy: any;
+      previous: any;
+    }
+  | {
+      $type: "PlatformAvailabilityChanged";
+      current: any;
       previous: any;
     }
   | {
@@ -8366,6 +8388,8 @@ export interface ScheduleView {
   nextAt?: string | null;
   /** @format uuid */
   ownerId: string;
+  /** A temporary Platform pause suppresses this schedule without disabling it. */
+  paused: boolean;
   /** @format uuid */
   platformId?: string | null;
   purpose: string;

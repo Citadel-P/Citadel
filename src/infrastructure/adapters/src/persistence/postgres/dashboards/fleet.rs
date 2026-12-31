@@ -150,8 +150,15 @@ pub(super) async fn read(
        SELECT r.* FROM grants g JOIN population r ON (r.permission,r.owner_id)=(g.permission,g.id)
        WHERE NOT $2 AND g.permission NOT IN (SELECT permission FROM global_grants)
     ), owners AS (
-       SELECT r.* FROM visible r WHERE (cardinality($3::text[])=0 OR (r.kind,r.id) IN (SELECT kind,id FROM tagged))
-    )"#);
+       SELECT r.kind,r.permission,r.id,r.owner_id,r.platform_id,r.name,
+              CASE WHEN paused.id IS NOT NULL AND r.kind<>'Platform' THEN 'Unknown' ELSE r.state END AS state,
+              r.checked,r.digest
+       FROM visible r LEFT JOIN platforms paused ON paused.id=r.platform_id AND paused.status IN ('Disabled','Maintenance')
+       WHERE (cardinality($3::text[])=0 OR (r.kind,r.id) IN (SELECT kind,id FROM tagged))"#);
+    if matches!(f.read, FleetRead::Attention) {
+        sql.push_str(" AND paused.id IS NULL");
+    }
+    sql.push(')');
     let storage = |e: sqlx::Error| DashboardError::Storage(e.to_string());
     let mut transaction = None;
     let mut backup = super::backup_attention::BackupAttention::default();

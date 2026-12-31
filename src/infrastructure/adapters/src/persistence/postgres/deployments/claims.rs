@@ -39,6 +39,10 @@ impl PostgresDeploymentRepository {
                 )
                 .await?;
             }
+            if sqlx::query_scalar::<_, bool>("SELECT status IN ('Disabled','Maintenance') FROM platforms WHERE id IN (SELECT platformid FROM deployments WHERE id=ANY($1)) ORDER BY id FOR SHARE")
+                .bind(ids).fetch_all(&mut *tx).await.map_err(storage)?.contains(&true) {
+                return Err(DeploymentError::Conflict("Resume the Platform before deleting Deployments.".into()));
+            }
             if rows.iter().any(|row| {
                 row.try_get::<String, _>("controlstate")
                     .is_ok_and(|state| state != "Idle")
@@ -252,7 +256,7 @@ impl PostgresDeploymentRepository {
             .await?;
             let row = sqlx::query(
                 r#"SELECT d.id,d.platformid,d.name,d.description,d.spec,d.controlstate,d.rowversion,d.adoptedcontainerid,
-                          p.address,p.platformdescriptor,
+                          p.address,p.platformdescriptor,p.status AS platformstatus,
                           c.id AS containerid,c.dockercontainerid,c.platformid AS containerplatformid,
                           c.state,c.healthstoprequestedat,c.health->>'startedAt' AS startedat,d.applystoprequestedat
                    FROM deployments d
@@ -261,13 +265,21 @@ impl PostgresDeploymentRepository {
                        SELECT id,dockercontainerid,platformid,state,healthstoprequestedat,health FROM containers
                        WHERE deploymentid=d.id ORDER BY updated DESC,id DESC LIMIT 1
                    ) c ON TRUE
-                   WHERE d.id=$1 FOR NO KEY UPDATE OF d"#,
+                   WHERE d.id=$1 FOR NO KEY UPDATE OF d FOR SHARE OF p"#,
             )
             .bind(id)
             .fetch_optional(&mut *tx)
             .await
             .map_err(storage)?
             .ok_or(DeploymentError::NotFound)?;
+            if matches!(
+                row.get::<&str, _>("platformstatus"),
+                "Disabled" | "Maintenance"
+            ) {
+                return Err(DeploymentError::Conflict(
+                    "Resume the Platform before deploying.".into(),
+                ));
+            }
             // Both the build consumer and the update worker use versioned Apply.
             // Adoption grants monitoring only, even after a failed first Apply.
             if expected_version.is_some()

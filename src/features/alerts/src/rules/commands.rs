@@ -152,7 +152,7 @@ impl AlertRuleConfiguration {
                 "Alert Channel IDs must be valid and unique.".into(),
             ));
         }
-        quiet_hours::validate(&self.quiet_hours)?;
+        quiet_hours::validate(&self.quiet_hours).map_err(AlertError::Validation)?;
         Ok(())
     }
 }

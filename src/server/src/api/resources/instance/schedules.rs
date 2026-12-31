@@ -38,6 +38,8 @@ pub struct ScheduleQuery {
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleView {
+    /// A temporary Platform pause suppresses this schedule without disabling it.
+    pub paused: bool,
     /// Status of the owning resource. Instance-wide schedules have no resource indicator.
     pub resource_status: Option<String>,
     pub needs_attention: bool,
@@ -83,6 +85,7 @@ impl SchedulePage {
                 let next_at = d.next_time(now);
                 ScheduleView {
                     resource_status: d.resource_status,
+                    paused: d.enabled && !d.needs_attention && d.paused,
                     active_run_status: d.active_run_status,
                     needs_attention: d.needs_attention,
                     latest_run: d.latest_run.map(|r| ScheduleRunView {

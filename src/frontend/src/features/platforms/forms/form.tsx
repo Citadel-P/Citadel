@@ -1,6 +1,11 @@
+import { platformAvailabilityFields } from './platform-availability-fields';
+import { isPlatformPaused } from '@/lib/resource-capabilities';
+import { QuietHoursField } from '@/components/custom/quiet-hours-field';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { DirectAgentPolicy } from '@/components/custom/direct-agent-policy';
 import {
+  Moon,
+  Power,
   CheckCheck,
   Clipboard,
   KeyRound,
@@ -40,6 +45,7 @@ import {
   createDefaultPlatformInput,
   platformToFormInput,
   PlatformFormInput,
+  useCanManageAvailability,
   usePlatformForm,
 } from './hooks/usePlatformForm';
 
@@ -81,6 +87,7 @@ export const PlatformForm = ({
   resource?: PlatformView;
   disabled?: boolean;
 }) => {
+  const canManageAvailability = useCanManageAvailability(mode, resource);
   const [newAgentId] = useState(createAgentId);
   const [update, setUpdate] = useState<Partial<PlatformFormInput>>(() =>
     mode === 'add' ? { agentId: newAgentId } : {},
@@ -98,14 +105,15 @@ export const PlatformForm = ({
   );
   const isLocalConnectorDisabled = mode === 'add' && localPlatformExists;
   const defaultConnectorType = isLocalConnectorDisabled ? PlatformConnectorType.Agent : PlatformConnectorType.Local;
-  const original = useMemo(
-    () =>
-      mode === 'edit' && resource ? platformToFormInput(resource) : createDefaultPlatformInput(defaultConnectorType),
-    [mode, resource, defaultConnectorType],
-  );
   const { createdPlatform, enrollment, isPending, validationErrors, save, regenerateEnrollment } = usePlatformForm(
     mode,
     resource,
+  );
+
+  const savedPlatform = mode === 'edit' ? resource : createdPlatform;
+  const original = useMemo(
+    () => (savedPlatform ? platformToFormInput(savedPlatform) : createDefaultPlatformInput(defaultConnectorType)),
+    [savedPlatform, defaultConnectorType],
   );
 
   // The add form stays open for enrollment. Its creation response never receives status updates.
@@ -162,6 +170,8 @@ export const PlatformForm = ({
     });
   }, [queryClient, rotateAgentHubKeyAsync]);
 
+  const connectionPaused = isPlatformPaused(resource?.status);
+  const manualPause = (update.enabled ?? original.enabled) === false;
   const schema = useMemo(
     () => ({
       '': defineSection<PlatformFormInput>({
@@ -263,12 +273,18 @@ export const PlatformForm = ({
                       key: 'address',
                       label: 'Agent Address',
                       required: true,
-                      description: agentSetup?.requiresTls
-                        ? 'HTTPS address where Citadel Core can reach the inbound agent.'
-                        : 'HTTP or HTTPS address where Citadel Core can reach the inbound agent.',
+                      description: connectionPaused
+                        ? 'Resume the Platform before changing its Agent address.'
+                        : agentSetup?.requiresTls
+                          ? 'HTTPS address where Citadel Core can reach the inbound agent.'
+                          : 'HTTP or HTTPS address where Citadel Core can reach the inbound agent.',
                       validate: (value) => {
                         if (!value) return 'Required';
-                        if (agentSetup?.requiresTls && !value.toLowerCase().startsWith('https://')) {
+                        if (
+                          !connectionPaused &&
+                          agentSetup?.requiresTls &&
+                          !value.toLowerCase().startsWith('https://')
+                        ) {
                           return 'HTTPS is required by the Core Agent transport policy.';
                         }
                         return null;
@@ -280,7 +296,7 @@ export const PlatformForm = ({
                           placeholder={
                             agentSetup?.requiresTls ? 'https://192.168.1.25:9000' : 'http://192.168.1.25:9000'
                           }
-                          disabled={formDisabled}
+                          disabled={formDisabled || connectionPaused}
                         />
                       ),
                     }),
@@ -410,8 +426,48 @@ export const PlatformForm = ({
             : []),
         ],
       }),
+      ...(canManageAvailability
+        ? {
+            Advanced: defineSection<PlatformFormInput>({
+              title: 'Advanced',
+              items: [
+                defineGroupField<PlatformFormInput>({
+                  id: 'availability',
+                  navigation: { icon: Power },
+                  label: 'Platform availability',
+                  items: platformAvailabilityFields({
+                    disabled: formDisabled,
+                    manualPause,
+                    resumePreset: update.resumePreset,
+                    verifyConnection: mode === 'add' && !isEdge,
+                  }),
+                }),
+                defineField<PlatformFormInput, 'windows'>({
+                  key: 'windows',
+                  navigation: { icon: Moon },
+                  label: 'Maintenance windows',
+                  description:
+                    'Pause this Platform on a recurring schedule. Windows resume automatically unless the Platform is disabled.',
+                  render: (value, set) => (
+                    <QuietHoursField
+                      windowLabel="Maintenance Window"
+                      maxWindows={32}
+                      quietHours={value ?? []}
+                      disabled={formDisabled}
+                      onChange={(windows) => set({ windows })}
+                    />
+                  ),
+                }),
+              ],
+            }),
+          }
+        : {}),
     }),
     [
+      manualPause,
+      update.resumePreset,
+      connectionPaused,
+      canManageAvailability,
       agentId,
       agentSetup,
       canGenerateEnrollment,
@@ -438,19 +494,21 @@ export const PlatformForm = ({
     ],
   );
 
-  // Resolve the default connector before FormShell validates/restores a draft.
-  if (isPlatformsLoading) return <p role="status">Loading platforms...</p>;
+  // Only registration needs the default connector before restoring a draft.
+  if (mode === 'add' && isPlatformsLoading) return <p role="status">Loading platforms...</p>;
 
   return (
     <div className="flex flex-col gap-6 xl:grow">
       {validationErrors && <AlertMessage type="warning">{validationErrors}</AlertMessage>}
 
       <FormShell
+        showValidationLink
         mode={mode}
         schema={schema}
         original={original}
         update={update}
         setUpdate={setUpdate}
+        preparePreview={({ resumePreset: _preset, ...settings }) => settings}
         onSave={(input) => {
           // Creating Local changes the list's default to Agent before navigation.
           // Preserve the submitted connector across realtime/cache updates.

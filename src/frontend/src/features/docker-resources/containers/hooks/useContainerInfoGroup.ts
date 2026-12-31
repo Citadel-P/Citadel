@@ -133,8 +133,9 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
     [containerData, liveContainerInfo],
   );
 
+  const platformStatus = currentPlatform?.status;
   const error = useMemo(() => {
-    if (currentPlatform?.id === platformId && currentPlatform?.status === PlatformStatus.Offline) {
+    if (currentPlatform?.id === platformId && platformStatus != null && platformStatus !== PlatformStatus.Online) {
       return {
         error: {
           detail: 'Platform is disconnected or unavailable.',
@@ -145,7 +146,7 @@ export const useContainerInfoGroup = (containerId?: string, platformId?: string)
     }
 
     return undefined;
-  }, [currentPlatform?.id, currentPlatform?.status, platformId]);
+  }, [currentPlatform?.id, platformStatus, platformId]);
 
   const onContainerEvent = useCallback(
     (event: ContainerEvent) => {
