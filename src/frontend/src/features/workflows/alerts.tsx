@@ -96,7 +96,7 @@ export function WorkflowAlerts({
           <>
             <p className="text-xs text-muted-foreground">
               {!input.stackId
-                ? 'Choose a Stack to include rules scoped to that Stack.'
+                ? 'Only unscoped Workflow rules are available without a Stack.'
                 : rules.length
                   ? 'Each rule controls severity, quiet hours and notification channels.'
                   : 'No enabled workflow rules are available for this Stack. Check your Execute access.'}

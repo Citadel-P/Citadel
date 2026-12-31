@@ -1,5 +1,5 @@
 mod claim;
-pub(crate) use claim::link_child;
+pub(crate) use claim::{advance_script_revision, link_child};
 mod definitions;
 mod runs;
 pub use runs::PostgresWorkflows;

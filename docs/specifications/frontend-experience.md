@@ -16,6 +16,26 @@ for a workload with runtime state.
 | Complete one focused task | [Dialog primitives](../../src/frontend/src/components/ui/dialog.tsx). Keep the action and its consequences visible. Explain when a nested operation, such as creating a credential, persists independently. |
 | Review account or license state | [Profile](../../src/frontend/src/features/profile/index.tsx) and [License](../../src/frontend/src/features/license/index.tsx). Pair summaries with focused actions. Avoid a page-wide draft or preview for independently saved preferences. |
 
+## Workflow designer
+
+The list separates new blank workflows, the Stack template and one-time
+runs. The [designer](../../src/frontend/src/features/workflows/designer.ts)
+keeps stable step identities through dragging and reconnecting. The canvas
+accepts one successor and predecessor per action. Manual start has no input.
+Disconnected paths may be edited locally. Cycles, forks and joins cannot be
+connected. Only a complete path may be saved or run. The palette and edge
+insertion controls have click alternatives. Step navigation, the inspector
+and Connect after support editing without dragging. Insertion respects
+detached paths and coordinate limits. Backup target IDs travel with their
+step through undo and redo. Row versions remain tied to the reviewed IDs.
+If a saved revision link is stale, the editor requires reopening the latest
+version before saving or running. Save and Run expose their disabled reason
+on hover and keyboard focus. Step errors mark the affected cards and appear
+in the inspector. Review selects the first invalid step. Duplicating a Script
+retains its target. Duplicating a Deployment requires a different target.
+See the [graph tests](../../src/frontend/src/features/workflows/designer.test.ts)
+and [workflow interactions](../../src/frontend/src/features/workflows/workflows.test.tsx).
+
 ## History
 
 The Activities resource keeps its URL and appears under Monitoring as History.

@@ -1,14 +1,33 @@
-use crate::{Outcome, Run, Step};
+use crate::{Node, Outcome, Run, Step};
 use chrono::{DateTime, Utc};
 use citadel_alerts::{AlertObservation, AlertType};
+use uuid::Uuid;
 
 impl Run {
+    /// Use a real resource for alert visibility and cooldown, even without a Stack.
+    pub fn alert_target(&self) -> Option<(&'static str, Uuid)> {
+        if let Some(id) = self.targets.stack {
+            return Some(("Stack", id));
+        }
+        self.plan
+            .as_ref()?
+            .definition
+            .nodes
+            .iter()
+            .find_map(|node| match node {
+                Node::Script { script_id } => Some(("Script", *script_id)),
+                Node::Deployment { deployment_id } => Some(("Deployment", *deployment_id)),
+                _ => None,
+            })
+    }
+
     pub fn observation(
         &self,
         name: String,
         kind: AlertType,
         observed_at: DateTime<Utc>,
-    ) -> AlertObservation {
+    ) -> Option<AlertObservation> {
+        let (resource_type, resource_id) = self.alert_target()?;
         // The worker passes the committed finish time, even on a delayed retry.
         let elapsed = (observed_at - self.started_at).num_milliseconds().max(0);
         let detail = self.outcome_detail();
@@ -17,7 +36,7 @@ impl Run {
             .as_ref()
             .map_or("Back up and deploy", |p| p.definition.name.as_str());
         let message = format!("{workflow} · {name} · {}\n{detail}", self.outcome);
-        AlertObservation {
+        Some(AlertObservation {
             alert_type: kind.to_string(),
             info: serde_json::json!({
                 "HumanMessage": message,
@@ -28,14 +47,14 @@ impl Run {
                 "FailedStep": self.failed_step.map(|s|s.as_str()),
                 "Summary": detail,
             }),
-            resource_id: self.targets.stack,
+            resource_id,
             resource_name: name,
-            resource_type: "Stack".into(),
+            resource_type: resource_type.into(),
             deduplication_component: self.id.to_string(),
             observed_at,
             value: None,
             matched: true,
-        }
+        })
     }
 
     fn outcome_detail(&self) -> String {

@@ -183,8 +183,20 @@ impl ScriptRepository for PostgresScriptRepository {
             .execute(&mut *tx)
             .await
             .map_err(storage)?;
-            sqlx::query("UPDATE scripts SET controlstate=CASE WHEN $3 THEN 'Idle' ELSE 'Queued' END,currentrunid=CASE WHEN $3 THEN NULL ELSE currentrunid END,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2")
-                .bind(claim.run.script_id).bind(claim.run.id).bind(cancelled).execute(&mut *tx).await.map_err(storage)?;
+            let version = sqlx::query_scalar::<_, i64>("UPDATE scripts SET controlstate=CASE WHEN $3 THEN 'Idle' ELSE 'Queued' END,currentrunid=CASE WHEN $3 THEN NULL ELSE currentrunid END,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2 RETURNING rowversion")
+                .bind(claim.run.script_id).bind(claim.run.id).bind(cancelled).fetch_optional(&mut *tx).await.map_err(storage)?;
+            if claim.run.trigger == "Workflow"
+                && let Some(version) = version
+            {
+                super::super::workflows::advance_script_revision(
+                    &mut tx,
+                    claim.run.script_id,
+                    claim.run.id,
+                    version,
+                )
+                .await
+                .map_err(storage)?;
+            }
             if cancelled {
                 let run = get_run_tx(&mut tx, claim.run.id).await?;
                 add_run_activity(&mut tx, &run).await?;

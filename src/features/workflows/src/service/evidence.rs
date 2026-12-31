@@ -10,9 +10,9 @@ use citadel_primitives::health::{
 
 pub(super) fn snapshots(b: &BackupRun, run: &Run) -> Option<Vec<String>> {
     if Some(b.id) != run.backup
-        || b.backup_policy_id != run.targets.policy
+        || Some(b.backup_policy_id) != run.targets.policy
         || b.triggered_by_actor_id != run.actor.value()
-        || !matches!(b.source_snapshot,BackupSourceSpec::Stack{stack_id} if stack_id==run.targets.stack)
+        || !matches!(b.source_snapshot,BackupSourceSpec::Stack{stack_id} if Some(stack_id)==run.targets.stack)
         || b.status != BackupRunStatus::Succeeded
         || b.completed_at.is_none()
         || b.exit_code.is_some_and(|code| code != 0)

@@ -26,33 +26,39 @@ export const registry: NodeRegistry = {
 };
 export const defaultNodes: Node[] = [registry.Backup.initial, registry.Deploy.initial, registry.Health.initial];
 
-export function graphIssue(nodes: Node[]) {
+export function stepIssues(nodes: Node[], targetIssue?: (node: Node) => string | undefined) {
   const stack = nodes
     .map((n) => n.kind)
     .filter((k) => ['Backup', 'Deploy', 'Health'].includes(k))
     .join(',');
-  if (stack !== 'Backup' && stack !== 'Backup,Deploy,Health')
-    return 'Include one backup. To deploy the Stack, place Deploy Stack after backup and Check health after deployment.';
+  const invalidStack = stack !== 'Backup' && stack !== 'Backup,Deploy,Health';
+  const onlyDelays = nodes.every((n) => n.kind === 'Delay');
+  const deployments = new Map<string, number>();
   let beforeHealth = false;
   let delay = 0;
-  const targets = new Set<string>();
-  for (const n of nodes) {
-    if (n.kind === 'Delay' && (!Number.isInteger(n.seconds) || n.seconds < 1 || n.seconds > 86400))
-      return 'Choose a delay between 1 and 86,400 seconds.';
-    if (n.kind === 'Deploy') beforeHealth = true;
-    if (n.kind === 'Health') beforeHealth = false;
-    if (n.kind === 'Delay' && beforeHealth) {
-      delay += n.seconds;
-      if (delay >= 300) return 'Delays between Deploy Stack and Check health must total less than five minutes.';
+  return nodes.map((node, index) => {
+    if (node.kind === 'Deploy') beforeHealth = true;
+    if (node.kind === 'Health') beforeHealth = false;
+    if (node.kind === 'Delay') {
+      if (!Number.isInteger(node.seconds) || node.seconds < 1 || node.seconds > 86400)
+        return 'Enter a whole number between 1 and 86,400 seconds.';
+      if (onlyDelays) return 'Add a backup, Script or Deployment.';
+      if (beforeHealth) {
+        delay += node.seconds;
+        if (delay >= 300) return 'Delays between Deploy Stack and Check health must total less than five minutes.';
+      }
     }
-    if (n.kind === 'Deployment' || n.kind === 'Script') {
-      const id = n.kind === 'Script' ? n.scriptId : n.deploymentId;
-      if (!id) return 'Choose a target for each action.';
-      const key = n.kind + id;
-      if (targets.has(key)) return 'Choose a different target for each Script or Deployment.';
-      targets.add(key);
+    if (node.kind === 'Script' && !node.scriptId) return 'Choose a Script.';
+    if (node.kind === 'Deployment') {
+      if (!node.deploymentId) return 'Choose a Deployment.';
+      const first = deployments.get(node.deploymentId);
+      if (first) return 'Step ' + first + ' already applies this Deployment. Choose a different Deployment.';
+      deployments.set(node.deploymentId, index + 1);
     }
-  }
+    if (invalidStack && ['Backup', 'Deploy', 'Health'].includes(node.kind))
+      return 'Stack deployment needs Back up → Deploy Stack → Check health, in that order.';
+    return targetIssue?.(node);
+  });
 }
 
 export function progress(index: number, run: WorkflowRunView) {

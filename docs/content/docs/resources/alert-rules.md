@@ -550,7 +550,7 @@ on the seeded **Backup Run Failed** rule as described above. See
 The **Workflow** group includes four built-in rules. Each starts enabled
 without channels. A run uses only the rule explicitly selected for its
 final outcome. Leaving all four selections empty runs the workflow silently.
-The notification includes the Stack name, outcome, workflow name, duration
+The notification includes the target name, outcome, workflow name, duration
 and a summary of what happened. For example, cancelling a backup produces
 `[Info] workflow-test · Workflow cancelled` with the message
 “Backup cancelled. Deployment skipped.” On Discord, **View alert** opens
@@ -574,10 +574,13 @@ Each active channel receives a separate delivery job.
 Informational workflow events close immediately so they stay out of the
 unresolved count. Turn off **Unresolved only** in **Alerts** to see them.
 Warning and Critical events stay open for investigation. Events belong to
-the target Stack. Channel messages link to the alert so teammates with
+the target Stack. If the workflow has no Stack, choose an unrestricted
+Workflow rule. The first Script or Deployment in the path supplies the
+target name, alert visibility and cooldown scope. Channel messages link to
+the alert so teammates with
 access to the event can open it. **View workflow run** appears in the
-alert for the initiating account while the run is retained and both
-the Stack and backup policy remain accessible.
+alert for the initiating account while the run is retained and all
+referenced targets remain accessible.
 
 If a run was already backing up, deploying or checking health when you
 upgraded from direct channel notifications, it continues with a

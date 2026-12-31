@@ -26,34 +26,36 @@ impl WorkflowService {
         let t = d.targets;
         let p = self.authorize(actor, t).await?;
         self.validate_rules(&p, t).await?;
-        let policy = self
-            .backups
-            .store()
-            .get_policy(t.policy)
-            .await
-            .map_err(|_| Error::NotFound)?;
-        if !policy.enabled
-            || policy.archived_at.is_some()
-            || !matches!(policy.source,citadel_backups::spec::BackupSourceSpec::Stack{stack_id} if stack_id==t.stack)
-        {
-            return Err(Error::Invalid(
-                "Choose an enabled backup policy for this Stack.",
-            ));
-        }
-        let stack = self
-            .stacks
-            .get(actor, p.is_administrator(), t.stack)
-            .await
-            .map_err(|_| Error::NotFound)?;
-        if stack.stack_source != citadel_stacks::StackSource::WebEditor
-            || stack.platform_type != citadel_platforms::PlatformKind::Docker
-            || stack.import_reference.is_some()
-            || !stack.has_applied
-            || stack.spec.as_ref().is_none_or(|s| s.has_host_commands())
-        {
-            return Err(Error::Invalid(
-                "Choose a deployed Standalone Web Editor Stack without host commands.",
-            ));
+        if let Some((stack_id, policy_id)) = t.stack_pair()? {
+            let policy = self
+                .backups
+                .store()
+                .get_policy(policy_id)
+                .await
+                .map_err(|_| Error::NotFound)?;
+            if !policy.enabled
+                || policy.archived_at.is_some()
+                || !matches!(policy.source,citadel_backups::spec::BackupSourceSpec::Stack{stack_id:id} if id==stack_id)
+            {
+                return Err(Error::Invalid(
+                    "Choose an enabled backup policy for this Stack.",
+                ));
+            }
+            let stack = self
+                .stacks
+                .get(actor, p.is_administrator(), stack_id)
+                .await
+                .map_err(|_| Error::NotFound)?;
+            if stack.stack_source != citadel_stacks::StackSource::WebEditor
+                || stack.platform_type != citadel_platforms::PlatformKind::Docker
+                || stack.import_reference.is_some()
+                || !stack.has_applied
+                || stack.spec.as_ref().is_none_or(|s| s.has_host_commands())
+            {
+                return Err(Error::Invalid(
+                    "Choose a deployed Standalone Web Editor Stack without host commands.",
+                ));
+            }
         }
         let plan = self.prepare_plan(&p, d).await?;
         let saved = self.store.put(actor, plan.definition).await?;
@@ -107,6 +109,12 @@ impl WorkflowService {
             self.authorize_node(p, node).await?;
             let version = match node {
                 Node::Script { script_id } => {
+                    // Pin the same original revision for every occurrence, even
+                    // if the Script changes while the plan is being prepared.
+                    if let Some(first) = definition.nodes[..index].iter().position(|n| *n == node) {
+                        revisions.insert(index as i32, revisions[&(first as i32)]);
+                        continue;
+                    }
                     let s = self
                         .scripts
                         .store()

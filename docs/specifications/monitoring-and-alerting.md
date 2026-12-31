@@ -35,10 +35,13 @@ and the sender's size limits. Other transports keep their original URLs.
 
 Each manual run pins one optional rule ID per terminal outcome. Saved workflows use the name from the run snapshot and evaluate the final outcome once, after all steps finish or execution stops. The
 initiator needs Execute on each selected rule at admission and on the
-applicable rule at evaluation. Stack and policy permissions remain required.
-The rule family is Workflow. The Stack owns visibility, scope and cooldown.
-The run ID identifies the incident. Channel links open the shared alert
-and its resource link opens the Stack. The alert sheet offers a run link
+applicable rule at evaluation. For a Stack backup the Stack and policy
+permissions remain required, and the Stack owns visibility, scope and
+cooldown. Other workflows accept only unscoped Workflow rules. Core
+rechecks the actor's action grants and uses the first Script or Deployment
+in the committed path for visibility and cooldown. The run ID identifies
+the incident. Channel links open the shared alert and its resource link
+opens the target. The alert sheet offers a run link
 only when the actor's exact run query returns that event's ID. Deleting
 a custom rule cascades to its events and clears the run's event ID while
 preserving the recorded creation result.

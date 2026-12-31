@@ -190,8 +190,18 @@ pub(crate) async fn confirm(pool: &PgPool, reservation: &Reservation) -> Result<
     if status != "Running" {
         sqlx::query("DELETE FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$2 AND cleanupconfirmed")
             .bind(reservation.run).bind(reservation.attempt).execute(&mut *tx).await.map_err(storage)?;
-        sqlx::query("UPDATE scripts SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2 AND NOT EXISTS(SELECT 1 FROM scriptexecutorreservations WHERE runid=$2)")
-            .bind(script).bind(reservation.run).execute(&mut *tx).await.map_err(storage)?;
+        let version = sqlx::query_scalar::<_, i64>("UPDATE scripts SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2 AND NOT EXISTS(SELECT 1 FROM scriptexecutorreservations WHERE runid=$2) RETURNING rowversion")
+            .bind(script).bind(reservation.run).fetch_optional(&mut *tx).await.map_err(storage)?;
+        if let Some(version) = version {
+            super::super::workflows::advance_script_revision(
+                &mut tx,
+                script,
+                reservation.run,
+                version,
+            )
+            .await
+            .map_err(storage)?;
+        }
     }
     tx.commit().await.map_err(storage)
 }
@@ -241,8 +251,13 @@ pub(crate) async fn resolve(
             "Cleanup was already resolved. Refresh the run.".into(),
         ));
     }
-    sqlx::query("UPDATE scripts SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2")
-        .bind(script).bind(r.run).execute(&mut *tx).await.map_err(storage)?;
+    let version = sqlx::query_scalar::<_, i64>("UPDATE scripts SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2 RETURNING rowversion")
+        .bind(script).bind(r.run).fetch_optional(&mut *tx).await.map_err(storage)?;
+    if let Some(version) = version {
+        super::super::workflows::advance_script_revision(&mut tx, script, r.run, version)
+            .await
+            .map_err(storage)?;
+    }
     let name = sqlx::query_scalar("SELECT name FROM scripts WHERE id=$1")
         .bind(script)
         .fetch_one(&mut *tx)

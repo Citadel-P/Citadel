@@ -8,10 +8,12 @@ pub struct StartWorkflowInput {
     /// Reuse this key when the response to a manual start is lost.
     pub request_id: Uuid,
     pub workflow: Option<WorkflowRevision>,
-    pub stack_id: Uuid,
-    pub stack_version: i64,
-    pub backup_policy_version: i64,
-    pub backup_policy_id: Uuid,
+    pub stack_id: Option<Uuid>,
+    /// Required for workflows with a Stack.
+    pub stack_version: Option<i64>,
+    /// Required for workflows with a Stack.
+    pub backup_policy_version: Option<i64>,
+    pub backup_policy_id: Option<Uuid>,
     pub success_rule_id: Option<Uuid>,
     pub failure_rule_id: Option<Uuid>,
     pub cancellation_rule_id: Option<Uuid>,
@@ -36,8 +38,8 @@ pub struct WorkflowRunView {
     resume_at: Option<DateTime<Utc>>,
     node_operations: Option<std::collections::BTreeMap<String, String>>,
     id: Uuid,
-    stack_id: Uuid,
-    backup_policy_id: Uuid,
+    stack_id: Option<Uuid>,
+    backup_policy_id: Option<Uuid>,
     alert_event_id: Option<Uuid>,
     status: String,
     step: String,
@@ -115,8 +117,12 @@ pub struct WorkflowDefinitionView {
     pub name: String,
     #[schema(value_type=Vec<WorkflowNodeSchema>)]
     pub nodes: Vec<citadel_workflows::Node>,
-    pub stack_id: Uuid,
-    pub backup_policy_id: Uuid,
+    /// Optional [x, y] coordinates for Start followed by each action in path order.
+    #[schema(value_type=Vec<Vec<i32>>)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<[i32; 2]>,
+    pub stack_id: Option<Uuid>,
+    pub backup_policy_id: Option<Uuid>,
     pub success_rule_id: Option<Uuid>,
     pub failure_rule_id: Option<Uuid>,
     pub cancellation_rule_id: Option<Uuid>,
@@ -131,6 +137,7 @@ impl From<citadel_workflows::Definition> for WorkflowDefinitionView {
             version: d.version,
             name: d.name,
             nodes: d.nodes,
+            positions: d.positions,
             stack_id: t.stack,
             backup_policy_id: t.policy,
             success_rule_id: t.rules.success,
@@ -147,6 +154,7 @@ impl From<WorkflowDefinitionView> for citadel_workflows::Definition {
             version: d.version,
             name: d.name,
             nodes: d.nodes,
+            positions: d.positions,
             targets: citadel_workflows::Targets {
                 stack: d.stack_id,
                 policy: d.backup_policy_id,

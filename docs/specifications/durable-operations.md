@@ -164,9 +164,20 @@ active run per Stack. Core reloads the initiating identity and checks the
 native permissions at dispatch. Each step has one attempt.
 
 Personal definitions use an ordered [typed node list](../../src/features/workflows/src/definition.rs).
-Manual start is implicit. Each definition has one Stack and policy, one backup,
-and optionally one Stack Apply followed by health verification. Scripts,
-Deployments and delays can be interleaved. The five-minute health budget
+Manual start is implicit. The designer compiles a single connected path in
+edge order. Optional coordinates include Start and one entry per action.
+Core validates the path and position bounds separately. Positions have
+no execution semantics. A definition needs 1–32 actions including at
+least one backup, Script or Deployment. Only a definition with a backup
+has a Stack and policy. Stack Apply still requires one preceding backup
+and one subsequent health verification. Scripts, Deployments and delays
+can be interleaved. Admission locks the saved definition and checks for
+unfinished snapshots by definition ID across all revisions. Changing or
+removing a Stack cannot start a second run while the first is active.
+Without a Stack, both target IDs and versions are omitted on start and a
+partial unique index also enforces one active run per definition.
+Per-node access and native claims still apply.
+The one-off path always requires both target IDs and versions. The five-minute health budget
 starts at the Stack receipt. The editor and Core reject combined delays
 that consume the full budget before verification. Core checks the remaining
 time before each intervening step, including after a restart. It reconciles
@@ -190,8 +201,15 @@ admission without creating an unrelated rejected run.
 Core observes already accepted children to completion, including after
 permission loss. Missing receipts stop the workflow as unconfirmed.
 New claims require the native Execute or Apply permission. Script code and
-arguments stay in Script storage. Each Script or Deployment may occur once
-because a successful claim changes its revision.
+arguments stay in Script storage. Each Deployment may occur once.
+
+Repeated Script steps share one initial revision and have separate child
+IDs and logs. A native queue, start, deferral or release transaction can
+[advance the expected revision](../../src/infrastructure/adapters/src/persistence/postgres/workflows/claim.rs)
+of later occurrences of that Script by exactly one. This requires the
+matching workflow child ID, actor and Script. An edit or unrelated run
+breaks the sequence and the next claim fails. The definition and already
+claimed steps remain unchanged.
 
 Backup enqueue and Stack Apply write the exact child identifier into
 `workflowruns` in their respective claim transactions. A stale workflow

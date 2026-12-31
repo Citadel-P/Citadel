@@ -4,8 +4,8 @@ import { useCollectionQuery, useCollectionStructuralSharing } from '@/hooks/useQ
 
 // Run settings use the full authorized catalogs, independent of filters
 // selected on the Stacks and Backup Policies pages.
-export function useWorkflowTargets() {
-  const stacks = useCollectionQuery('listStacks', { query: { catalog: true } });
+export function useWorkflowTargets(stacksEnabled: boolean, policiesEnabled: boolean) {
+  const stacks = useCollectionQuery('listStacks', { query: { catalog: true } }, { enabled: stacksEnabled });
   const stackList = useCollectionSubscription({
     groupName: 'stacks',
     eventName: 'StackCatalogUpdated',
@@ -13,6 +13,7 @@ export function useWorkflowTargets() {
     read: stacks,
   });
   const policies = useCollectionQuery('listBackupPolicies', undefined, {
+    enabled: policiesEnabled,
     structuralSharing: useCollectionStructuralSharing('backup-policies'),
   });
   const policyList = useCollectionSubscription({
@@ -21,7 +22,7 @@ export function useWorkflowTargets() {
     field: 'policies',
     read: policies,
   });
-  const reads = [stacks.query, policies.query];
+  const reads = [...(stacksEnabled ? [stacks.query] : []), ...(policiesEnabled ? [policies.query] : [])];
   return {
     stackList: stackList ?? [],
     policyList: policyList ?? [],
@@ -67,17 +68,13 @@ export function useNodeTargets(nodes: Node[]) {
     (read, i) => (i === 0 ? wantsScripts : wantsDeployments) && read.isError,
   );
   const pending = (wantsScripts && scriptRead.query.isPending) || (wantsDeployments && deploymentRead.query.isPending);
-  const missing = nodes.some(
-    (n) =>
-      (n.kind === 'Script' && !!n.scriptId && !scriptOptions.some((s) => s.value === n.scriptId)) ||
-      (n.kind === 'Deployment' && !!n.deploymentId && !deploymentOptions.some((d) => d.value === n.deploymentId)),
-  );
-  const issue = failed
-    ? 'Could not load workflow targets.'
-    : pending
-      ? 'Checking workflow targets…'
-      : missing
-        ? 'A Script or Deployment is unavailable. Choose a replacement before saving or running.'
-        : undefined;
-  return { scripts, deployments, scriptOptions, deploymentOptions, issue, failed };
+  const issue = failed ? 'Could not load workflow targets.' : pending ? 'Checking workflow targets…' : undefined;
+  function targetIssue(node: Node) {
+    if (issue) return;
+    if (node.kind === 'Script' && !scriptOptions.some((s) => s.value === node.scriptId))
+      return 'This Script is unavailable. Choose an enabled Script you can execute.';
+    if (node.kind === 'Deployment' && !deploymentOptions.some((d) => d.value === node.deploymentId))
+      return 'This Deployment is unavailable. Choose a Deployment you can apply.';
+  }
+  return { scripts, deployments, scriptOptions, deploymentOptions, issue, targetIssue, failed };
 }

@@ -47,6 +47,22 @@ export function useRuns(activeStackId?: string) {
   return { history, accepted };
 }
 
+export function useWorkflowHistory(selected: string | null) {
+  const { history, accepted } = useRuns();
+  const runs = history.isError ? [] : (history.data?.data ?? []);
+  const recent = runs.find((r) => r.id === selected);
+  const exact = useRead(
+    'listWorkflowRuns',
+    { query: { runId: selected ?? undefined } },
+    {
+      enabled: !!selected && !recent && !history.isPending,
+      refetchOnWindowFocus: true,
+    },
+  );
+  const run = recent ?? (selected && !exact.isError ? exact.data?.data.find((r) => r.id === selected) : undefined);
+  return { history, accepted, runs, exact, run };
+}
+
 export function ActiveStackWorkflow({ stackId }: { stackId: string }) {
   const { history } = useRuns(stackId);
   const run = history.data?.data.find((r) => r.stackId === stackId && r.status === 'Running');

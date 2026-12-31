@@ -18,8 +18,8 @@ fn run() -> Run {
         id: Uuid::now_v7(),
         actor: ActorId::new(Uuid::now_v7()),
         targets: Targets {
-            stack: Uuid::now_v7(),
-            policy: Uuid::now_v7(),
+            stack: Some(Uuid::now_v7()),
+            policy: Some(Uuid::now_v7()),
             rules: crate::OutcomeRules {
                 failure: Some(Uuid::now_v7()),
                 ..Default::default()
@@ -72,12 +72,12 @@ fn only_complete_warning_free_snapshots_with_unchanged_coverage_allow_deployment
     };
     let mut b = BackupRun {
         id: r.backup.unwrap(),
-        backup_policy_id: r.targets.policy,
+        backup_policy_id: r.targets.policy.unwrap(),
         policy_name_snapshot: "policy".into(),
         backup_repository_id: Uuid::now_v7(),
         repository_type_snapshot: "FileSystem".into(),
         source_snapshot: BackupSourceSpec::Stack {
-            stack_id: r.targets.stack,
+            stack_id: r.targets.stack.unwrap(),
         },
         trigger: "Manual".into(),
         status: BackupRunStatus::Succeeded,
@@ -99,7 +99,7 @@ fn only_complete_warning_free_snapshots_with_unchanged_coverage_allow_deployment
     };
     let mut preview = BackupSourcePreview {
         resource: BackupPreviewResource::Stack {
-            id: r.targets.stack,
+            id: r.targets.stack.unwrap(),
             name: "stack".into(),
         },
         platform_id: platform,
@@ -145,7 +145,7 @@ fn only_complete_warning_free_snapshots_with_unchanged_coverage_allow_deployment
     };
     assert!(!covers(&b, &preview));
     preview.resource = BackupPreviewResource::Stack {
-        id: r.targets.stack,
+        id: r.targets.stack.unwrap(),
         name: "stack".into(),
     };
     preview.volumes[0].name = "replaced".into();
@@ -174,11 +174,13 @@ fn selects_only_the_terminal_outcome_and_links_the_exact_run() {
     r.block("No snapshot.");
     assert_eq!(r.selected_rule(), Some(failure));
     assert_eq!(r.failed_step, Some(Step::Backup));
-    let observation = r.observation(
-        "counter".into(),
-        r.outcome.alert_type().unwrap(),
-        Utc::now(),
-    );
+    let observation = r
+        .observation(
+            "counter".into(),
+            r.outcome.alert_type().unwrap(),
+            Utc::now(),
+        )
+        .unwrap();
     assert_eq!(observation.alert_type, "WorkflowFailed");
     assert!(
         observation.info["HumanMessage"]
@@ -187,7 +189,7 @@ fn selects_only_the_terminal_outcome_and_links_the_exact_run() {
             .contains("counter")
     );
     assert_eq!(observation.info["WorkflowRunId"], r.id.to_string());
-    assert_eq!(observation.resource_id, r.targets.stack);
+    assert_eq!(Some(observation.resource_id), r.targets.stack);
     for outcome in [Outcome::Cancelled, Outcome::Succeeded, Outcome::Unconfirmed] {
         r.outcome = outcome;
         assert!(r.selected_rule().is_none());
@@ -246,6 +248,7 @@ fn notification_summaries_follow_the_committed_workflow_boundary() {
             run.outcome.alert_type().unwrap(),
             run.started_at + chrono::Duration::milliseconds(12500),
         )
+        .unwrap()
         .info
     };
     let backup = observe(&r);
@@ -294,6 +297,7 @@ fn definition(nodes: Vec<crate::Node>) -> crate::Definition {
         id: Uuid::now_v7(),
         name: "Before maintenance".into(),
         targets: run().targets,
+        positions: vec![],
         version: 1,
         nodes,
     }
@@ -324,6 +328,12 @@ fn workflow_validates_order_and_typed_node_settings() {
     assert!(json["nodes"][0]["scriptId"].is_string());
     assert_eq!(valid, serde_json::from_value(json).unwrap());
     assert!(serde_json::from_str::<crate::Node>(r#"{"kind":"Backup","command":"extra"}"#).is_err());
+    assert!(definition(vec![backup, script, script]).validate().is_ok());
+    assert!(
+        definition(vec![script, backup, deploy, health, script])
+            .validate()
+            .is_ok()
+    );
     for invalid in [
         vec![],
         vec![deploy, backup, health],
@@ -339,7 +349,12 @@ fn workflow_validates_order_and_typed_node_settings() {
             Delay { seconds: 175 },
             health,
         ],
-        vec![backup, script, script],
+        vec![
+            backup,
+            Script {
+                script_id: Uuid::nil(),
+            },
+        ],
         vec![backup, deployment, deployment],
         vec![backup; 33],
     ] {
@@ -383,11 +398,13 @@ fn workflow_advances_by_position_and_never_skips_failure_or_cancellation() {
     r.outcome = Outcome::Succeeded;
     r.advance_node(Step::Delay);
     assert_eq!((r.cursor, r.outcome), (2, Outcome::Succeeded));
-    let event = r.observation(
-        "counter".into(),
-        r.outcome.alert_type().unwrap(),
-        Utc::now(),
-    );
+    let event = r
+        .observation(
+            "counter".into(),
+            r.outcome.alert_type().unwrap(),
+            Utc::now(),
+        )
+        .unwrap();
     assert_eq!(event.info["WorkflowName"], "Before maintenance");
 }
 
@@ -426,4 +443,67 @@ fn workflow_checks_the_actual_remaining_health_window_and_reconciles_accepted_ch
     r.children.clear();
     r.healthy_at = Some(now);
     assert!(r.check_health_window(expired));
+}
+
+#[test]
+fn independent_actions_require_real_targets_and_layout_cannot_change_execution() {
+    use crate::Node::*;
+    let id = Uuid::now_v7();
+    let mut d = definition(vec![Delay { seconds: 1 }, Script { script_id: id }]);
+    assert!(d.validate().is_err());
+    d.targets.stack = None;
+    assert!(d.validate().is_err());
+    d.targets.policy = None;
+    assert!(d.validate().is_ok());
+    d.positions = vec![[300, 0], [200, 0]];
+    assert!(d.validate().is_err());
+    d.positions.push([0, 0]);
+    assert!(d.validate().is_ok());
+    let mut r = run();
+    r.targets = d.targets;
+    r.plan = Some(crate::Plan {
+        definition: d.clone(),
+        revisions: Default::default(),
+    });
+    assert_eq!(r.current_node(), Some(Delay { seconds: 1 }));
+    assert_eq!(r.alert_target(), Some(("Script", id)));
+    d.positions.clear();
+    d.nodes = vec![Deployment { deployment_id: id }];
+    assert!(d.validate().is_ok());
+    for invalid in [
+        vec![Backup {}],
+        vec![Deploy {}, Health {}],
+        vec![Delay { seconds: 2 }],
+    ] {
+        d.nodes = invalid;
+        assert!(d.validate().is_err());
+    }
+}
+
+#[test]
+fn script_revision_progress_is_scoped_to_later_uses_of_that_script() {
+    use crate::Node::*;
+    let id = Uuid::now_v7();
+    let script = Script { script_id: id };
+    let mut plan = crate::Plan {
+        definition: definition(vec![
+            script,
+            Deployment { deployment_id: id },
+            Script {
+                script_id: Uuid::now_v7(),
+            },
+            script,
+            script,
+        ]),
+        revisions: (0..5).map(|i| (i, 42)).collect(),
+    };
+    assert!(!plan.advance_script_revision(1, id, 43));
+    assert!(!plan.advance_script_revision(0, id, 44));
+    assert!(plan.advance_script_revision(0, id, 43));
+    assert!(!plan.advance_script_revision(0, id, 43));
+    assert!(plan.advance_script_revision(3, id, 44));
+    assert_eq!(
+        plan.revisions,
+        [(0, 42), (1, 42), (2, 42), (3, 43), (4, 44)].into()
+    );
 }

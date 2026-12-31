@@ -75,7 +75,12 @@ function SearchSection() {
   const alertTypeOptions = useMemo(() => {
     const all = Object.values(AlertType);
     if (query.resourceType === 'All') return all;
-    return all.filter((type) => getAlertTypeResourceType(type) === query.resourceType);
+    const resource = query.resourceType;
+    return all.filter((type) =>
+      type.startsWith('Workflow')
+        ? [AlertResourceType.Stack, AlertResourceType.Script, AlertResourceType.Deployment].includes(resource)
+        : getAlertTypeResourceType(type) === resource,
+    );
   }, [query.resourceType]);
 
   const handleResourceTypeChange = (value: string) => {
@@ -162,7 +167,6 @@ function getAlertTypeResourceType(type: AlertType): AlertResourceType {
   if (type.startsWith('Build')) return AlertResourceType.Build;
   if (type.startsWith('Deployment')) return AlertResourceType.Deployment;
   if (type.startsWith('SwarmService')) return AlertResourceType.SwarmService;
-  if (type.startsWith('Workflow')) return AlertResourceType.Stack;
   if (type.startsWith('Stack')) return AlertResourceType.Stack;
   return AlertResourceType.Platform;
 }

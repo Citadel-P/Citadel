@@ -109,6 +109,23 @@ async fn start_workflow(
 ) -> HttpResult {
     let actor = actor(p, &h)?;
     let Json(i) = api_result(input.map_err(invalid_json), &h)?;
+    let (stack_version, policy_version) = match (
+        i.stack_id,
+        i.backup_policy_id,
+        i.stack_version,
+        i.backup_policy_version,
+    ) {
+        (Some(_), Some(_), Some(s), Some(p)) => (s, p),
+        (None, None, None, None) => (0, 0),
+        _ => {
+            return result(
+                Err(WorkflowError::Invalid(
+                    "Supply both Stack and backup policy IDs and versions, or omit all four.",
+                )),
+                &h,
+            );
+        }
+    };
     let run = result(
         s.workflows
             .start(
@@ -124,8 +141,8 @@ async fn start_workflow(
                         unconfirmed: i.unconfirmed_rule_id,
                     },
                 },
-                i.stack_version,
-                i.backup_policy_version,
+                stack_version,
+                policy_version,
                 i.workflow.map(|v| (v.id, v.version)),
             )
             .await,

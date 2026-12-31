@@ -127,7 +127,14 @@ impl PostgresScriptRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(database)?;
-            sqlx::query("UPDATE scripts SET controlstate='Queued',currentrunid=$2,rowversion=rowversion+1 WHERE id=$1").bind(id).bind(run_id).execute(&mut *tx).await.map_err(storage)?;
+            let version = sqlx::query_scalar::<_, i64>("UPDATE scripts SET controlstate='Queued',currentrunid=$2,rowversion=rowversion+1 WHERE id=$1 RETURNING rowversion").bind(id).bind(run_id).fetch_optional(&mut *tx).await.map_err(storage)?;
+            if matches!(mode, EnqueueMode::Workflow { .. })
+                && let Some(version) = version
+            {
+                super::super::workflows::advance_script_revision(&mut tx, id, run_id, version)
+                    .await
+                    .map_err(storage)?;
+            }
             let run = get_run_tx(&mut tx, run_id).await?;
             add_run_activity(&mut tx, &run).await?;
             tx.commit().await.map_err(storage)?;
@@ -255,7 +262,19 @@ impl PostgresScriptRepository {
             if affected == 1 {
                 sqlx::query("DELETE FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$2 AND cleanupconfirmed")
                     .bind(claim.run.id).bind(claim.run.attempt_id).execute(&mut *tx).await.map_err(storage)?;
-                sqlx::query("UPDATE scripts SET controlstate='Idle',controlstartedat=NULL,currentrunid=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2 AND NOT EXISTS(SELECT 1 FROM scriptexecutorreservations WHERE runid=$2)").bind(claim.run.script_id).bind(claim.run.id).execute(&mut *tx).await.map_err(storage)?;
+                let version = sqlx::query_scalar::<_, i64>("UPDATE scripts SET controlstate='Idle',controlstartedat=NULL,currentrunid=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2 AND NOT EXISTS(SELECT 1 FROM scriptexecutorreservations WHERE runid=$2) RETURNING rowversion").bind(claim.run.script_id).bind(claim.run.id).fetch_optional(&mut *tx).await.map_err(storage)?;
+                if claim.run.trigger == "Workflow"
+                    && let Some(version) = version
+                {
+                    super::super::workflows::advance_script_revision(
+                        &mut tx,
+                        claim.run.script_id,
+                        claim.run.id,
+                        version,
+                    )
+                    .await
+                    .map_err(storage)?;
+                }
                 let run = get_run_tx(&mut tx, claim.run.id).await?;
                 add_run_activity(&mut tx, &run).await?;
             }

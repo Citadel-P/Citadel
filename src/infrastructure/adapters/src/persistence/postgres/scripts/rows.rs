@@ -15,8 +15,15 @@ pub(super) async fn start_run(
     .execute(&mut **tx)
     .await
     .map_err(storage)?;
-    sqlx::query("UPDATE scripts SET controlstate='Processing',controlstartedat=$2,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$3").bind(script_id).bind(started.timestamp()).bind(run_id).execute(&mut **tx).await.map_err(storage)?;
+    let version = sqlx::query_scalar::<_, i64>("UPDATE scripts SET controlstate='Processing',controlstartedat=$2,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$3 RETURNING rowversion").bind(script_id).bind(started.timestamp()).bind(run_id).fetch_optional(&mut **tx).await.map_err(storage)?;
     let run = get_run_tx(tx, run_id).await?;
+    if run.trigger == "Workflow"
+        && let Some(version) = version
+    {
+        super::super::workflows::advance_script_revision(tx, script_id, run_id, version)
+            .await
+            .map_err(storage)?;
+    }
     if matches!(run.executor, citadel_scripts::ScriptExecutor::Core) {
         add_run_activity(tx, &run).await?;
     }

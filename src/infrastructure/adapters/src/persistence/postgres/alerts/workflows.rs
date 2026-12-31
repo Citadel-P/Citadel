@@ -11,14 +11,14 @@ fn failure(error: impl std::fmt::Display) -> WorkflowError {
     WorkflowError::Storage(error.to_string())
 }
 
-fn compatible(rule: &AlertRule, kind: AlertType, stack: Uuid) -> bool {
+fn compatible(rule: &AlertRule, kind: AlertType, stack: Option<Uuid>) -> bool {
     rule.alert_type == kind.as_str()
         && rule.status == AlertRuleStatus::Enabled
-        && rule_applies(rule, stack)
+        && stack.map_or_else(|| rule.limited_to.is_empty(), |id| rule_applies(rule, id))
 }
 
 impl WorkflowAlerts for PostgresAlertRepository {
-    fn validate(&self, id: Uuid, kind: AlertType, stack: Uuid) -> ResultOf<'_, ()> {
+    fn validate(&self, id: Uuid, kind: AlertType, stack: Option<Uuid>) -> ResultOf<'_, ()> {
         Box::pin(async move {
             let rule = match self.get_rule(id).await {
                 Ok(rule) => rule,
@@ -64,11 +64,16 @@ impl WorkflowAlerts for PostgresAlertRepository {
                 false
             };
             let mut tx = self.pool.begin().await.map_err(failure)?;
-            let stack:Option<Option<String>>=sqlx::query_scalar(
-                "SELECT s.name FROM workflowruns w LEFT JOIN stacks s ON s.id=w.stackid
+            let (resource_type, target) = run.alert_target().ok_or(WorkflowError::NotFound)?;
+            let target_name:Option<Option<String>>=sqlx::query_scalar(
+                "SELECT CASE $3::text
+                    WHEN 'Stack' THEN (SELECT name FROM stacks WHERE id=w.stackid)
+                    WHEN 'Script' THEN (SELECT name FROM scripts WHERE id=$4)
+                    WHEN 'Deployment' THEN (SELECT name FROM deployments WHERE id=$4)
+                 END FROM workflowruns w
                  WHERE w.id=$1 AND w.rowversion=$2 AND w.alertstatus='Pending' AND w.finishedat IS NOT NULL FOR UPDATE OF w")
-                .bind(run.id).bind(run.version).fetch_optional(&mut *tx).await.map_err(failure)?;
-            let Some(name) = stack else {
+                .bind(run.id).bind(run.version).bind(resource_type).bind(target).fetch_optional(&mut *tx).await.map_err(failure)?;
+            let Some(name) = target_name else {
                 return Ok(());
             };
             let mut result = "Failed";
@@ -81,7 +86,9 @@ impl WorkflowAlerts for PostgresAlertRepository {
                     && rule.alert_type == kind.as_str()
                 {
                     result = "Suppressed";
-                    let observation = run.observation(name, kind, observed_at);
+                    let observation = run
+                        .observation(name, kind, observed_at)
+                        .ok_or(WorkflowError::NotFound)?;
                     if compatible(&rule, kind, run.targets.stack)
                         && select_observation_rules(
                             std::slice::from_ref(&rule),
@@ -98,7 +105,7 @@ impl WorkflowAlerts for PostgresAlertRepository {
                                 &rule,
                                 &observation,
                                 None,
-                                run.targets.stack,
+                                observation.resource_id,
                             )
                             .await
                             .map_err(failure)?

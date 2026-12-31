@@ -114,12 +114,29 @@ impl WorkflowRepository for PostgresWorkflows {
         plan: Option<citadel_workflows::Plan>,
     ) -> ResultOf<'_, Run> {
         Box::pin(async move {
+            if t.stack_pair()?.is_none() && (plan.is_none() || sv != 0 || pv != 0) {
+                return Err(Error::Changed);
+            }
             let mut tx = self.0.begin().await.map_err(storage)?;
             let first = if let Some(plan) = &plan {
                 let d = &plan.definition;
                 d.validate()?;
-                if d.targets!=t || sqlx::query_scalar::<_,Uuid>("SELECT id FROM workflowdefinitions WHERE id=$1 AND actorid=$2 AND definition=$3 FOR SHARE")
-                    .bind(d.id).bind(actor.value()).bind(sqlx::types::Json(d)).fetch_optional(&mut *tx).await.map_err(storage)?.is_none() {
+                // Serialize starts across revisions, even if an edit changed or
+                // removed the Stack. Check active snapshots in the next statement
+                // so a waiting start sees the preceding admission after commit.
+                if d.targets != t
+                    || sqlx::query_scalar::<_, Uuid>(
+                        "SELECT id FROM workflowdefinitions
+                     WHERE id=$1 AND actorid=$2 AND definition=$3 FOR UPDATE",
+                    )
+                    .bind(d.id)
+                    .bind(actor.value())
+                    .bind(sqlx::types::Json(d))
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(storage)?
+                    .is_none()
+                {
                     return Err(Error::Changed);
                 }
                 d.nodes[0].step()
@@ -129,8 +146,12 @@ impl WorkflowRepository for PostgresWorkflows {
             let inserted=sqlx::query("INSERT INTO workflowruns(id,actorid,stackid,policyid,stackversion,policyversion,stage,
                 successruleid,failureruleid,cancellationruleid,unconfirmedruleid,plan)
                 SELECT $1,$2,$3,$4,$5,$6,$11,$7,$8,$9,$10,$12
-                WHERE EXISTS (SELECT FROM stacks WHERE id=$3 AND rowversion=$5)
-                AND EXISTS (SELECT FROM backuppolicies WHERE id=$4 AND rowversion=$6)
+                WHERE ($3::uuid IS NULL OR (
+                    EXISTS (SELECT FROM stacks WHERE id=$3 AND rowversion=$5)
+                    AND EXISTS (SELECT FROM backuppolicies WHERE id=$4 AND rowversion=$6)))
+                AND ($12::jsonb IS NULL OR NOT EXISTS (
+                    SELECT FROM workflowruns WHERE finishedat IS NULL
+                    AND plan->'definition'->>'id' = $12->'definition'->>'id'))
                 ON CONFLICT DO NOTHING RETURNING *")
                 .bind(id).bind(actor.value()).bind(t.stack).bind(t.policy).bind(sv).bind(pv)
                 .bind(t.rules.success).bind(t.rules.failure).bind(t.rules.cancellation).bind(t.rules.unconfirmed).bind(first.as_str()).bind(plan.as_ref().map(sqlx::types::Json))

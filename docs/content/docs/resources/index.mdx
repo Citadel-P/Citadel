@@ -110,21 +110,35 @@ New to Citadel? Start with the [quick start](/getting-started/quick-start).
 
 ## Back up and deploy a Stack
 
-Open **Automation → Workflows** to run **Back up and deploy** once. Choose
-a running Docker Standalone Stack created with the Web Editor and an
-enabled Backup Policy for that Stack. You need Apply access to the Stack
-and Execute access to the policy. Every container needs a working health
-check. Stacks with host commands are excluded.
+Open **Automation → Workflows**. Choose **Back up and deploy once** for
+a single run or **Back up and deploy** to start a reusable workflow from
+the Stack template. Choose a running Docker Standalone Stack created with
+the Web Editor and an enabled Backup Policy for that Stack. You need Apply
+access to the Stack and Execute access to the policy. Every container needs
+a working health check. Stacks with host commands are excluded.
 
 ### Save a workflow
 
-Choose **New workflow**, enter a name and select the Stack and its backup
-policy. The graph starts with **Manual start → Back up → Deploy Stack →
-Check health**. Use **Add step** to add an action. Drag a step by its handle
-or use the up and down arrows to move it. Use the × on a step to remove it.
+Choose **New workflow** to start with just **Manual start**. Enter a name.
+For example, click **Run Script**, choose a Script, add a **Delay**, then
+add **Apply Deployment** and select a Deployment. This path needs no Stack
+or backup policy.
 
-- Keep one **Back up** step. To skip Stack deployment, remove both
-  **Deploy Stack** and **Check health**. When included, they must follow
+- Click a node in the palette or choose **Add step** to append an action.
+  To insert a step, use **+** on a connection or drop a node onto it.
+- Drag an action onto empty space to place it separately. Drag from an
+  output on the right to an input on the left, or select the detached
+  step and choose **Connect after**. Connect every action in one path
+  starting at **Manual start** before saving.
+- Click a step or use **Go to step** to configure it. Use the arrow buttons
+  to change execution order. Moving a card only changes its position.
+  Use **Disconnect** to rewire the path or **Remove step** to close the gap.
+  **Undo** and **Redo** apply to graph edits. **Auto layout** arranges the
+  path horizontally. The zoom and fit controls change the view.
+- Select **Back up** to configure the Stack and policy. Removing this step
+  clears both selections. Use **Undo** to restore them. The template includes
+  **Back up → Deploy Stack → Check health**. To back up without deploying,
+  remove both **Deploy Stack** and **Check health**. When included, they must follow
   the backup in that order. Health must pass within five minutes of Apply,
   including time spent in any intervening steps. Delays in that interval
   must total less than five minutes. Put longer waits after **Check health**.
@@ -138,10 +152,16 @@ or use the up and down arrows to move it. Use the × on a step to remove it.
 - **Delay** waits between one second and 24 hours. Closing the page or
   restarting Core does not restart the countdown.
 
-A workflow can have up to 32 actions. Each Script and Deployment can
-appear once. Steps run in order and stop on failure. For example, put
-a smoke test Script after **Check health** to test the application
-before sending the final outcome alert.
+A workflow can have up to 32 actions and needs at least one backup, Script or
+Deployment. You can run the same Script more than once. For example, run a
+smoke test before deployment and again after **Check health**. **Duplicate
+step** keeps the selected Script. Each execution has its own logs. Each
+Deployment can appear once. Steps run in order and stop on failure.
+
+If **Save workflow** is disabled, hover over it or focus it with the keyboard
+to see why. Choose **Review step** to select the first invalid step and read
+the explanation in its settings. A red outline and warning icon mark steps
+that need attention.
 
 Choose **Save workflow**, review the graph, then choose **Run workflow**.
 Saving alone never starts a run. Use the **Run workflow** button to
@@ -151,15 +171,19 @@ health again when it reaches **Back up**, even if you placed other actions
 before it. From **Your workflows**, open a workflow
 to edit or run it, duplicate it to make an independent copy, or delete it.
 The workflow icon on a linked Stack or Deployment opens your saved workflows.
-Workflows are personal. Runs keep the steps and settings they started
-with, even after edits or deletion. If a Script or Deployment changes
+Workflows are personal. Each saved workflow can have one active run,
+even if you change the Stack. Runs keep the steps and settings they started
+with, even after edits or deletion. If another tab saves changes, choose
+**Open latest version** and review the steps before running.
+If a Script or Deployment changes
 between starting the workflow and reaching its step, that step is blocked.
 
 ### Optional alerts
 
 Expand **Alerts** to choose a rule for each outcome you care about.
 Each selector lists enabled Workflow rules for that outcome and Stack
-that you can execute. Leave **None** selected to skip that alert.
+that you can execute. Without a Stack, only rules with no resource restriction
+are available. Leave **None** selected to skip that alert.
 Changing the Stack keeps your selections. If a rule no longer applies,
 expand **Alerts** and replace it or choose **None** before starting.
 Custom rules require Advanced Alerting. Built-in rules remain available
@@ -174,7 +198,7 @@ scope, delivery and quiet hours.
 
 ### Start and follow a run
 
-Review the detected storage before choosing **Run workflow**. If the Stack
+For a workflow with a backup, review the detected storage before choosing **Run workflow**. If the Stack
 or policy changes after selection, choose **Refresh settings** and review
 the targets again. Citadel checks the selected versions at submission.
 

@@ -9358,9 +9358,12 @@ export interface StartProfileMfaSetupInput {
 
 export interface StartWorkflowInput {
   /** @format uuid */
-  backupPolicyId: string;
-  /** @format int64 */
-  backupPolicyVersion: number;
+  backupPolicyId?: string | null;
+  /**
+   * Required for workflows with a Stack.
+   * @format int64
+   */
+  backupPolicyVersion?: number | null;
   /** @format uuid */
   cancellationRuleId?: string | null;
   /** @format uuid */
@@ -9371,9 +9374,12 @@ export interface StartWorkflowInput {
    */
   requestId: string;
   /** @format uuid */
-  stackId: string;
-  /** @format int64 */
-  stackVersion: number;
+  stackId?: string | null;
+  /**
+   * Required for workflows with a Stack.
+   * @format int64
+   */
+  stackVersion?: number | null;
   /** @format uuid */
   successRuleId?: string | null;
   /** @format uuid */
@@ -10594,7 +10600,7 @@ export interface WebhookView {
 
 export interface WorkflowDefinitionView {
   /** @format uuid */
-  backupPolicyId: string;
+  backupPolicyId?: string | null;
   /** @format uuid */
   cancellationRuleId?: string | null;
   /** @format uuid */
@@ -10603,8 +10609,10 @@ export interface WorkflowDefinitionView {
   id: string;
   name: string;
   nodes: WorkflowNodeSchema[];
+  /** Optional [x, y] coordinates for Start followed by each action in path order. */
+  positions?: number[][];
   /** @format uuid */
-  stackId: string;
+  stackId?: string | null;
   /** @format uuid */
   successRuleId?: string | null;
   /** @format uuid */
@@ -10657,7 +10665,7 @@ export interface WorkflowRunView {
   alertEventId?: string | null;
   alertStatus?: string | null;
   /** @format uuid */
-  backupPolicyId: string;
+  backupPolicyId?: string | null;
   /** @format uuid */
   backupRunId?: string | null;
   cancelRequested: boolean;
@@ -10680,7 +10688,7 @@ export interface WorkflowRunView {
   resumeAt?: string | null;
   snapshotIds: string[];
   /** @format uuid */
-  stackId: string;
+  stackId?: string | null;
   /** @format date-time */
   startedAt: string;
   status: string;

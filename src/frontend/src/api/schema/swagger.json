@@ -30863,11 +30863,18 @@
         "properties": {
           "backupPolicyId": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "backupPolicyVersion": {
+            "description": "Required for workflows with a Stack.",
             "format": "int64",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "cancellationRuleId": {
             "format": "uuid",
@@ -30890,11 +30897,18 @@
           },
           "stackId": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "stackVersion": {
+            "description": "Required for workflows with a Stack.",
             "format": "int64",
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "successRuleId": {
             "format": "uuid",
@@ -30922,11 +30936,7 @@
           }
         },
         "required": [
-          "requestId",
-          "stackId",
-          "stackVersion",
-          "backupPolicyVersion",
-          "backupPolicyId"
+          "requestId"
         ],
         "type": "object"
       },
@@ -35900,7 +35910,10 @@
         "properties": {
           "backupPolicyId": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "cancellationRuleId": {
             "format": "uuid",
@@ -35929,9 +35942,23 @@
             },
             "type": "array"
           },
+          "positions": {
+            "description": "Optional [x, y] coordinates for Start followed by each action in path order.",
+            "items": {
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
           "stackId": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "successRuleId": {
             "format": "uuid",
@@ -35957,9 +35984,7 @@
           "id",
           "version",
           "name",
-          "nodes",
-          "stackId",
-          "backupPolicyId"
+          "nodes"
         ],
         "type": "object"
       },
@@ -36102,7 +36127,10 @@
           },
           "backupPolicyId": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "backupRunId": {
             "format": "uuid",
@@ -36201,7 +36229,10 @@
           },
           "stackId": {
             "format": "uuid",
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "startedAt": {
             "format": "date-time",
@@ -36216,8 +36247,6 @@
         },
         "required": [
           "id",
-          "stackId",
-          "backupPolicyId",
           "status",
           "step",
           "cancelRequested",

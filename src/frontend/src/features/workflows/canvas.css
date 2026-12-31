@@ -1,0 +1,32 @@
+.workflow-designer .react-flow {
+  --xy-background-color: color-mix(in srgb, var(--muted) 24%, var(--background));
+  --xy-handle-background-color-default: var(--primary);
+  --xy-handle-border-color-default: var(--background);
+  --xy-controls-button-background-color-default: var(--card);
+  --xy-controls-button-background-color-hover-default: var(--muted);
+  --xy-controls-button-color-default: var(--foreground);
+  --xy-controls-button-border-color-default: var(--border);
+  --xy-connectionline-stroke-default: var(--primary);
+}
+.workflow-designer .react-flow__node:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+}
+.workflow-designer .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.workflow-designer .react-flow__controls-button {
+  width: 30px;
+  height: 30px;
+  border: 0;
+}
+.workflow-designer .react-flow__handle {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+.workflow-designer .react-flow__handle:not(.connectable) {
+  background: var(--muted-foreground);
+}

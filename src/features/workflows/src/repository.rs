@@ -57,7 +57,12 @@ pub trait WorkflowRepository: WorkflowDefinitions {
 }
 
 pub trait WorkflowAlerts: Send + Sync {
-    fn validate(&self, id: Uuid, kind: citadel_alerts::AlertType, stack: Uuid) -> ResultOf<'_, ()>;
+    fn validate(
+        &self,
+        id: Uuid,
+        kind: citadel_alerts::AlertType,
+        stack: Option<Uuid>,
+    ) -> ResultOf<'_, ()>;
     /// Commit the selected rule's evaluation and the run's alert result together.
     fn evaluate<'a>(&'a self, run: &'a Run, authorized: bool) -> ResultOf<'a, ()>;
 }

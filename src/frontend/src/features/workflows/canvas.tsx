@@ -1,254 +1,518 @@
-import { useState } from 'react';
-import { Link } from 'react-router';
-import { ArrowDown, ArrowUp, GripVertical, Play, Plus, X } from 'lucide-react';
-import type { WorkflowRunView } from '@/api/generated/api.types';
-import { SelectField } from '@/components/custom/common';
-import { StateBadge } from '@/components/custom/state-badge';
-import { Input } from '@/components/ui/input';
+import { AppearanceContext } from '@/lib/appearance/appearance-context';
+import { useContext, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import {
+  Background,
+  BaseEdge,
+  Controls,
+  EdgeLabelRenderer,
+  Handle,
+  MarkerType,
+  Position,
+  ReactFlow,
+  getSmoothStepPath,
+  type Edge,
+  type EdgeProps,
+  type Node as FlowNode,
+  type NodeProps,
+  type ReactFlowInstance,
+} from '@xyflow/react';
+import {
+  CircleAlert,
+  GripVertical,
+  LayoutPanelLeft,
+  ListOrdered,
+  Play,
+  Plus,
+  Redo2,
+  Search,
+  Undo2,
+  Unlink,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import type { useNodeTargets } from './targets';
 import { cn } from '@/lib/utils';
-import { registry, progress, type Kind, type Node } from './nodes';
+import {
+  type Designer,
+  type Point,
+  type Step,
+  arrange,
+  canvasPoint,
+  connect,
+  canConnect,
+  coordinateLimit,
+  height,
+  remove,
+  singleton,
+  startId,
+  width,
+} from './designer';
+import { describe, type Labels } from './steps';
+import { registry, type Kind } from './nodes';
+import '@xyflow/react/dist/style.css';
+import './canvas.css';
 
-function AddAction({ nodes, add }: { nodes: Node[]; add: (node: Node) => void }) {
-  const [open, setOpen] = useState(false);
+const mime = 'application/x-citadel-workflow-node';
+const kinds = Object.keys(registry) as Kind[];
+type Card = FlowNode<
+  { step: Step; label: string; active: boolean; detached: boolean; inputFree: boolean; error?: string },
+  'action'
+>;
+type LinkEdge = Edge<{ editor: Designer }, 'path'>;
+
+function Action({ data: { step, label, active, detached, inputFree, error } }: NodeProps<Card>) {
+  const { Icon, title } = step.node ? registry[step.node.kind] : { Icon: Play, title: 'Manual start' };
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button size="sm" type="button" variant="outline" disabled={nodes.length >= 32}>
-          <Plus />
-          Add step
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-56 p-1">
-        {(Object.keys(registry) as Kind[]).map((kind) => {
-          const { title, Icon, initial } = registry[kind];
-          const used = ['Backup', 'Deploy', 'Health'].includes(kind) && nodes.some((n) => n.kind === kind);
-          return (
-            <Button
-              key={kind}
-              type="button"
-              className="w-full justify-start"
-              variant="ghost"
-              size="sm"
-              disabled={used}
-              onClick={() => {
-                add(initial);
-                setOpen(false);
-              }}>
-              <Icon />
-              {title}
-            </Button>
-          );
-        })}
-      </PopoverContent>
-    </Popover>
+    <div
+      title={error}
+      aria-invalid={!!error}
+      className={cn(
+        'flex h-full items-center gap-2.5 rounded-lg border bg-card px-3 text-card-foreground shadow-sm',
+        active && 'border-primary ring-2 ring-primary/15',
+        detached && 'border-dashed',
+        error && 'border-destructive ring-destructive/15',
+      )}>
+      {step.node && <Handle type="target" position={Position.Left} isConnectable={inputFree} />}
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+        <Icon className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium">{title}</div>
+        <div className="mt-0.5 truncate text-xs text-muted-foreground" title={error ?? label}>
+          {label}
+        </div>
+      </div>
+      {error && <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden />}
+      <Handle type="source" position={Position.Right} isConnectable={!step.next} />
+    </div>
   );
 }
 
-type CanvasProps = {
-  targets: ReturnType<typeof useNodeTargets>;
-  nodes: Node[];
-  update?: (nodes: Node[]) => void;
-  stack: string;
-  policy: string;
-  run?: WorkflowRunView;
-};
-export function Canvas({ targets, nodes, update, stack, policy, run }: CanvasProps) {
-  const [drag, setDrag] = useState<number>();
-  const [over, setOver] = useState<number>();
-  function move(from: number, to: number) {
-    if (from === to || to < 0 || to >= nodes.length) return;
-    const next = nodes.slice();
-    const [node] = next.splice(from, 1);
-    next.splice(to, 0, node);
-    update?.(next);
-  }
-  const card = 'flex items-center gap-3 rounded-lg border bg-background p-3 shadow-xs';
+function Palette({
+  editor,
+  after,
+  compact = false,
+  done,
+}: {
+  editor: Designer;
+  after: string;
+  compact?: boolean;
+  done?: () => void;
+}) {
+  const [filter, setFilter] = useState('');
+  const choices = kinds.filter((k) => registry[k].title.toLowerCase().includes(filter.trim().toLowerCase()));
   return (
-    <div className="mx-auto w-full max-w-md text-sm">
-      <ol aria-label="Workflow steps">
-        <li className={card}>
-          <Play className="size-4 text-primary" />
-          <span className="mr-auto font-medium">Manual start</span>
-          {run && <StateBadge kind="run" value="Succeeded" />}
-        </li>
-        {nodes.map((node, index) => {
-          const { title, Icon } = registry[node.kind];
-          const state = run && progress(index, run);
-          const choose = update ? (next: Node) => update(nodes.map((n, i) => (i === index ? next : n))) : undefined;
-          const log =
-            node.kind === 'Backup'
-              ? run?.backupRunId
-              : node.kind === 'Deploy'
-                ? run?.operationId
-                : run?.nodeOperations?.[String(index)];
-          return (
-            <li
-              key={index + node.kind}
-              onDragOver={(e) => {
-                if (drag !== undefined) {
-                  e.preventDefault();
-                  setOver(index);
-                }
-              }}
-              onDrop={(e) => {
-                if (drag !== undefined) {
-                  e.preventDefault();
-                  move(drag, index);
-                  setDrag(undefined);
-                  setOver(undefined);
-                }
-              }}>
-              <ArrowDown className="ml-5 size-5 text-muted-foreground" aria-hidden />
-              <div
-                className={cn(
-                  card,
-                  (state === 'Running' || over === index) && 'border-primary',
-                  state === 'Failed' && 'border-destructive',
-                  drag === index && 'opacity-50',
-                )}>
-                {update && (
-                  <span
-                    draggable
-                    title="Drag to reorder"
-                    className="cursor-grab text-muted-foreground"
-                    onDragStart={(e) => {
-                      e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('text/plain', String(index));
-                      setDrag(index);
-                    }}
-                    onDragEnd={() => {
-                      setDrag(undefined);
-                      setOver(undefined);
-                    }}>
-                    <GripVertical className="size-4" />
-                  </span>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <Icon className="size-4 text-primary" />
-                    <span className="mr-auto font-medium">{title}</span>
-                    {state && (
-                      <StateBadge kind="run" value={state} tone={state === 'Unconfirmed' ? 'warning' : undefined} />
-                    )}
-                    {update && (
-                      <div className="flex">
-                        <Button
-                          type="button"
-                          size="icon"
-                          className="size-7"
-                          variant="ghost"
-                          aria-label={'Move ' + title + ' up'}
-                          disabled={!index}
-                          onClick={() => move(index, index - 1)}>
-                          <ArrowUp />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon"
-                          className="size-7"
-                          variant="ghost"
-                          aria-label={'Move ' + title + ' down'}
-                          disabled={index === nodes.length - 1}
-                          onClick={() => move(index, index + 1)}>
-                          <ArrowDown />
-                        </Button>
-                        <Button
-                          type="button"
-                          size="icon"
-                          className="size-7"
-                          variant="ghost"
-                          aria-label={'Remove ' + title}
-                          onClick={() => update(nodes.filter((_, i) => i !== index))}>
-                          <X />
-                        </Button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="mt-1 space-y-1 break-words text-xs text-muted-foreground">
-                    {node.kind === 'Backup' && policy}
-                    {node.kind === 'Deploy' && stack}
-                    {node.kind === 'Health' && 'All Stack containers · within 5 min of deployment'}
-                    {node.kind === 'Delay' &&
-                      (choose ? (
-                        <label className="flex items-center gap-2">
-                          <Input
-                            type="number"
-                            aria-label="Delay in seconds"
-                            className="h-8 w-24"
-                            min={1}
-                            max={86400}
-                            value={node.seconds || ''}
-                            onChange={(e) => choose({ kind: 'Delay', seconds: Number(e.target.value) })}
-                          />{' '}
-                          seconds
-                        </label>
-                      ) : (
-                        node.seconds + ' seconds'
-                      ))}
-                    {node.kind === 'Script' &&
-                      (choose ? (
-                        <>
-                          <SelectField
-                            aria-label="Script"
-                            value={node.scriptId}
-                            options={targets.scriptOptions}
-                            selectableLabel={false}
-                            placeholder="Choose a Script"
-                            allLabel="Enabled Scripts"
-                            onChange={(scriptId) => choose({ kind: 'Script', scriptId })}
-                          />
-                          <div>
-                            {node.scriptId && !targets.scriptOptions.some((s) => s.value === node.scriptId)
-                              ? 'Script unavailable. Choose another.'
-                              : 'Uses the saved code and default arguments.'}
-                          </div>
-                        </>
-                      ) : (
-                        (targets.scripts.find((s) => s.id === node.scriptId)?.name ?? node.scriptId)
-                      ))}
-                    {node.kind === 'Deployment' &&
-                      (choose ? (
-                        <>
-                          <SelectField
-                            aria-label="Deployment"
-                            value={node.deploymentId}
-                            options={targets.deploymentOptions}
-                            selectableLabel={false}
-                            placeholder="Choose a Deployment"
-                            allLabel="Deployments"
-                            onChange={(deploymentId) => choose({ kind: 'Deployment', deploymentId })}
-                          />
-                          <div>
-                            {node.deploymentId && !targets.deploymentOptions.some((d) => d.value === node.deploymentId)
-                              ? 'Deployment unavailable. Choose another.'
-                              : 'The Stack backup does not cover this Deployment.'}
-                          </div>
-                        </>
-                      ) : (
-                        (targets.deployments.find((d) => d.id === node.deploymentId)?.name ?? node.deploymentId)
-                      ))}
-                  </div>
-                  {log && (
-                    <Link
-                      className="text-xs text-primary hover:underline"
-                      to={'/activities?view=operations&operation=' + encodeURIComponent(log)}>
-                      View logs
-                    </Link>
-                  )}
-                </div>
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      {update && (
-        <div className="ml-1 mt-3">
-          <AddAction nodes={nodes} add={(node) => update([...nodes, node])} />
+    <div className="space-y-2">
+      {!compact && (
+        <div className="relative">
+          <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+          <Input
+            aria-label="Search nodes"
+            placeholder="Search nodes…"
+            className="h-8 pl-8 text-xs"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
         </div>
       )}
+      {!choices.length && <p className="p-2 text-xs text-muted-foreground">No matching nodes</p>}
+      {choices.map((kind) => {
+        const { title, Icon, initial } = registry[kind];
+        const used = singleton(kind) && editor.steps.some((s) => s.node?.kind === kind);
+        const disabled = used || editor.steps.length >= 33;
+        return (
+          <Button
+            key={kind}
+            type="button"
+            className={cn('w-full justify-start gap-2', !compact && 'cursor-grab border bg-background shadow-xs')}
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            title={
+              used ? 'Already in this workflow' : compact ? 'Insert step' : 'Click to append or drag onto the canvas'
+            }
+            draggable={!compact && !disabled}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = 'copy';
+              e.dataTransfer.setData(mime, kind);
+            }}
+            onClick={() => {
+              editor.add(initial, after);
+              done?.();
+            }}>
+            <Icon className="text-primary" />
+            {title}
+            {!compact && <GripVertical className="ml-auto size-3.5 text-muted-foreground" />}
+          </Button>
+        );
+      })}
+    </div>
+  );
+}
+
+function PathEdge(props: EdgeProps<LinkEdge>) {
+  const [open, setOpen] = useState(false);
+  const [d, x, y] = getSmoothStepPath(props);
+  const editor = props.data!.editor;
+  return (
+    <>
+      <BaseEdge id={props.id} path={d} style={props.style} markerEnd={props.markerEnd} interactionWidth={32} />
+      <EdgeLabelRenderer>
+        <div
+          data-after={props.source}
+          className="nodrag nopan absolute pointer-events-auto"
+          style={{ transform: 'translate(-50%, -50%) translate(' + x + 'px,' + y + 'px)' }}>
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                aria-label="Insert step"
+                title="Insert step or disconnect"
+                className="size-6 rounded-full bg-card">
+                <Plus className="size-3.5" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-52 space-y-2 p-2">
+              <Palette compact editor={editor} after={props.source} done={() => setOpen(false)} />
+              <div className="border-t pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    editor.update(connect(editor.steps, props.source));
+                    editor.select(props.target);
+                    setOpen(false);
+                  }}>
+                  <Unlink />
+                  Disconnect
+                </Button>
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+      </EdgeLabelRenderer>
+    </>
+  );
+}
+const nodeTypes = { action: Action };
+const edgeTypes = { path: PathEdge };
+const fit = { padding: 0.12, maxZoom: 1 };
+
+// Keep labels readable on long paths and narrow screens. The explicit Fit
+// control still zooms out to show the entire workflow.
+function framePath(flow: ReactFlowInstance<Card, LinkEdge>, host: HTMLElement, focus?: string) {
+  const cards = flow.getNodes();
+  const active = cards.find((c) => (focus ? c.id === focus : c.data.active));
+  if (!active || !host.clientWidth) return;
+  const xs = cards.map((n) => n.position.x);
+  const ys = cards.map((n) => n.position.y);
+  const w = Math.max(...xs) - Math.min(...xs) + width;
+  const h = Math.max(...ys) - Math.min(...ys) + height;
+  if (w * 0.76 < host.clientWidth && h * 0.76 < host.clientHeight) {
+    void flow.fitView(fit);
+  } else {
+    const zoom = 0.9;
+    // At either end keep the free space on the side with more steps.
+    const half = (host.clientWidth / 2 - 24) / zoom;
+    const min = Math.min(...xs) + half;
+    const max = Math.max(...xs) + width - half;
+    const x = min > max ? (min + max) / 2 : Math.min(max, Math.max(min, active.position.x + width / 2));
+    void flow.setCenter(x, active.position.y + height / 2, { zoom });
+  }
+}
+
+export function Canvas({ editor, labels, errors }: { editor: Designer; labels: Labels; errors: Map<string, string> }) {
+  const { steps, selected, select, update, ordered, detached, undo, redo } = editor;
+  const appearance = useContext(AppearanceContext);
+  const host = useRef<HTMLDivElement>(null);
+  const flow = useRef<ReactFlowInstance<Card, LinkEdge> | null>(null);
+  const [drag, setDrag] = useState<{ id: string; position: Point }>();
+  const [adding, setAdding] = useState(false);
+  const [jumping, setJumping] = useState(false);
+  const last = ordered[ordered.length - 1];
+  function fitAll() {
+    requestAnimationFrame(() => void flow.current?.fitView(fit));
+  }
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+    let frame = 0;
+    let previousWidth = element.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (previousWidth === element.clientWidth) return;
+      previousWidth = element.clientWidth;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (flow.current) framePath(flow.current, element);
+      });
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  const previous = useRef({ size: steps.length, id: selected.id });
+  useEffect(() => {
+    const added = steps.length > previous.current.size;
+    const changed = selected.id !== previous.current.id;
+    previous.current = { size: steps.length, id: selected.id };
+    if (!added && !changed) return;
+    // Let React Flow commit its controlled nodes before measuring the new card.
+    const frame = requestAnimationFrame(() => {
+      const instance = flow.current;
+      const element = host.current;
+      if (!instance || !element) return;
+      const card = instance.getNode(selected.id);
+      if (!card || card.dragging) return;
+      const { x, y, zoom } = instance.getViewport();
+      const left = card.position.x * zoom + x;
+      const top = card.position.y * zoom + y;
+      if (
+        (added && !card.data.detached) ||
+        left < 0 ||
+        top < 0 ||
+        left + width * zoom > element.clientWidth ||
+        top + height * zoom > element.clientHeight
+      )
+        framePath(instance, element, selected.id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [steps.length, selected.id]);
+  const cards: Card[] = steps.map((step) => ({
+    id: step.id,
+    type: 'action',
+    selected: step === selected,
+    position: drag?.id === step.id ? drag.position : step.position,
+    width,
+    height,
+    measured: { width, height },
+    ariaLabel: step.node
+      ? ['Configure ' + registry[step.node.kind].title, errors.get(step.id)].filter(Boolean).join(' · ')
+      : 'Manual start',
+    data: {
+      step,
+      error: errors.get(step.id),
+      active: step === selected,
+      inputFree: !steps.some((s) => s.next === step.id),
+      detached: detached.includes(step),
+      label: step.node ? describe(step.node, labels) : 'Run on demand',
+    },
+  }));
+  const edges: LinkEdge[] = steps.flatMap((s) =>
+    s.next
+      ? [
+          {
+            id: s.id,
+            source: s.id,
+            target: s.next,
+            type: 'path',
+            data: { editor },
+            style: { stroke: 'var(--muted-foreground)', strokeWidth: 1.5 },
+            markerEnd: { type: MarkerType.ArrowClosed, color: 'var(--muted-foreground)' },
+          },
+        ]
+      : [],
+  );
+  function drop(event: DragEvent) {
+    const type = event.dataTransfer.getData(mime) as Kind;
+    if (!kinds.includes(type) || !flow.current) return;
+    event.preventDefault();
+    const target = (event.target as Element).closest<HTMLElement>('[data-after],.react-flow__edge,.react-flow__node');
+    const after = target?.dataset.after ?? target?.dataset.id;
+    const { x, y } = flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    editor.add(registry[type].initial, after, { x: x - width / 2, y: y - height / 2 });
+  }
+  function shortcut(e: KeyboardEvent) {
+    const el = e.target as HTMLElement;
+    if (el.closest('input,textarea,[contenteditable=true],[role=dialog]')) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redo?.();
+      else undo?.();
+    } else if (
+      (e.key === 'Backspace' || e.key === 'Delete') &&
+      selected.node &&
+      el.closest<HTMLElement>('.react-flow__node')?.dataset.id === selected.id
+    ) {
+      e.preventDefault();
+      update(remove(steps, selected.id));
+      select(startId);
+    }
+  }
+  return (
+    <div className="workflow-designer flex min-w-0 flex-1 flex-col md:flex-row" onKeyDown={shortcut}>
+      <aside className="hidden w-52 shrink-0 space-y-3 border-r p-3 md:block">
+        <h3 className="font-medium">Nodes</h3>
+        <Palette editor={editor} after={last.id} />
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Click to append a step or drag it onto the canvas. Drop on a connection to insert.
+        </p>
+      </aside>
+      <div
+        ref={host}
+        className="relative h-[52vh] min-h-96 min-w-0 flex-none md:h-auto md:flex-1"
+        onDrop={drop}
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes(mime)) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+          }
+        }}>
+        <div className="absolute inset-0">
+          <ReactFlow<Card, LinkEdge>
+            colorMode={appearance?.effectiveMode ?? 'light'}
+            nodes={cards}
+            edges={edges}
+            nodeTypes={nodeTypes}
+            edgeTypes={edgeTypes}
+            onInit={(instance) => {
+              flow.current = instance;
+              if (host.current) framePath(instance, host.current);
+            }}
+            onNodeClick={(_, n) => select(n.id)}
+            onNodeDragStart={(_, n) => select(n.id)}
+            onNodeDrag={(_, n) => setDrag({ id: n.id, position: n.position })}
+            onNodeDragStop={(_, n) => {
+              setDrag(undefined);
+              update(steps.map((s) => (s.id === n.id ? { ...s, position: canvasPoint(n.position) } : s)));
+            }}
+            onNodesChange={(changes) => {
+              for (const c of changes) {
+                if (c.type === 'select' && c.selected) select(c.id);
+                if (c.type === 'position' && c.position && c.dragging === undefined) {
+                  const pos = canvasPoint(c.position);
+                  update(steps.map((s) => (s.id === c.id ? { ...s, position: pos } : s)));
+                }
+              }
+            }}
+            isValidConnection={({ source, target }) => canConnect(steps, source, target)}
+            onConnect={({ source, target }) => {
+              update(connect(steps, source, target));
+              select(target);
+            }}
+            onPaneClick={() => select(startId)}
+            edgesReconnectable={false}
+            deleteKeyCode={null}
+            multiSelectionKeyCode={null}
+            selectionKeyCode={null}
+            nodeExtent={[
+              [-coordinateLimit, -coordinateLimit],
+              [coordinateLimit + width, coordinateLimit + height],
+            ]}
+            minZoom={0.04}
+            maxZoom={1.6}
+            attributionPosition="bottom-left"
+            aria-label="Workflow designer">
+            <Background gap={20} size={1} color="var(--border)" />
+            <Controls position="bottom-right" orientation="horizontal" showInteractive={false} fitViewOptions={fit} />
+          </ReactFlow>
+        </div>
+        <div className="absolute left-3 top-3 flex items-center gap-1 rounded-lg border bg-card p-1 shadow-xs">
+          <Popover open={adding} onOpenChange={setAdding}>
+            <PopoverTrigger asChild>
+              <Button type="button" size="sm" variant="ghost" disabled={steps.length >= 33}>
+                <Plus />
+                Add step
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-52 p-2">
+              <Palette compact editor={editor} after={last.id} done={() => setAdding(false)} />
+            </PopoverContent>
+          </Popover>
+          <Popover open={jumping} onOpenChange={setJumping}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                className="size-8"
+                variant="ghost"
+                title="Go to step"
+                aria-label="Go to step">
+                <ListOrdered />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-64 max-h-80 overflow-y-auto p-1">
+              {[...ordered, ...detached].map((s, i) => (
+                <Button
+                  key={s.id}
+                  type="button"
+                  variant="ghost"
+                  className="h-auto w-full justify-start py-2 text-left"
+                  onClick={() => {
+                    select(s.id);
+                    setJumping(false);
+                    void flow.current?.setCenter(s.position.x + width / 2, s.position.y + height / 2, {
+                      zoom: 1,
+                      duration: 150,
+                    });
+                  }}>
+                  <span className="w-5 text-xs text-muted-foreground">{detached.includes(s) ? '–' : i || ''}</span>
+                  {errors.has(s.id) && <CircleAlert className="size-4 text-destructive" aria-label="Needs attention" />}
+                  <span className="min-w-0">
+                    <span className="block truncate">{s.node ? registry[s.node.kind].title : 'Manual start'}</span>
+                    {s.node && (
+                      <span className="block truncate text-xs font-normal text-muted-foreground">
+                        {describe(s.node, labels)}
+                      </span>
+                    )}
+                  </span>
+                </Button>
+              ))}
+            </PopoverContent>
+          </Popover>
+          <span className="h-4 border-l" />
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            aria-label="Undo"
+            title="Undo"
+            disabled={!undo}
+            onClick={undo}>
+            <Undo2 />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            aria-label="Redo"
+            title="Redo"
+            disabled={!redo}
+            onClick={redo}>
+            <Redo2 />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-8"
+            aria-label="Auto layout"
+            title="Auto layout"
+            onClick={() => {
+              update(arrange(steps));
+              fitAll();
+            }}>
+            <LayoutPanelLeft />
+          </Button>
+        </div>
+        {!!detached.length && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="absolute bottom-14 left-3"
+            onClick={() => select(detached.find((s) => !steps.some((o) => o.next === s.id))!.id)}>
+            Connect detached steps ({detached.length})
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

@@ -8,9 +8,23 @@ status_enum! {pub enum Outcome { Running, Succeeded, Failed, Cancelled, Unconfir
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Targets {
-    pub stack: Uuid,
-    pub policy: Uuid,
+    pub stack: Option<Uuid>,
+    pub policy: Option<Uuid>,
     pub rules: OutcomeRules,
+}
+
+impl Targets {
+    pub fn stack_pair(self) -> Result<Option<(Uuid, Uuid)>, WorkflowError> {
+        match (self.stack, self.policy) {
+            (None, None) => Ok(None),
+            (Some(stack), Some(policy)) if !stack.is_nil() && !policy.is_nil() => {
+                Ok(Some((stack, policy)))
+            }
+            _ => Err(WorkflowError::Invalid(
+                "Choose both a Stack and its backup policy.",
+            )),
+        }
+    }
 }
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -94,7 +108,7 @@ pub enum WorkflowError {
     NotFound,
     #[error("{0}")]
     Invalid(&'static str),
-    #[error("A workflow is already active for this Stack or the request key was reused.")]
+    #[error("This workflow or Stack is already active, or the request key was reused.")]
     Conflict,
     #[error("Workflow or target changed. Refresh the settings and review them before starting.")]
     Changed,

@@ -54,3 +54,40 @@ pub(crate) async fn link_child<P: PermissionPolicy>(
     .await.map_err(|e|e.to_string())?;
     Ok(linked.rows_affected() == 1)
 }
+
+/// Only the exact native child can advance the revision expected by a
+/// later use of this Script. A gap (an edit or an unrelated run) leaves
+/// that pin stale, so the next native admission fails closed.
+pub(crate) async fn advance_script_revision(
+    tx: &mut Transaction<'_, Postgres>,
+    script: Uuid,
+    child: Uuid,
+    version: i64,
+) -> Result<(), sqlx::Error> {
+    use citadel_workflows::Plan;
+    use sqlx::types::Json;
+
+    // Cleanup of a remote executor may release the Script after the workflow
+    // has moved on. Match the durable child ID, not just the current cursor.
+    let row = sqlx::query_as::<_, (Uuid, i32, Json<Plan>)>(
+        "SELECT w.id, child.key::int, w.plan
+         FROM workflowruns w
+         CROSS JOIN LATERAL jsonb_each_text(w.children) child
+         WHERE w.finishedat IS NULL AND child.value = $1::uuid::text
+           AND w.actorid = (SELECT triggeredbyactorid FROM scriptruns
+                            WHERE id=$1 AND scriptid=$2 AND trigger='Workflow')
+         FOR UPDATE OF w",
+    )
+    .bind(child)
+    .bind(script)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((id, index, Json(mut plan))) = row else {
+        return Ok(());
+    };
+    if plan.advance_script_revision(index, script, version) {
+        sqlx::query("UPDATE workflowruns SET plan=jsonb_set(plan,'{revisions}',$2),rowversion=rowversion+1 WHERE id=$1")
+            .bind(id).bind(Json(&plan.revisions)).execute(&mut **tx).await?;
+    }
+    Ok(())
+}

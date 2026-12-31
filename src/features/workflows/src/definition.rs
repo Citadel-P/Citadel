@@ -39,6 +39,9 @@ pub struct Definition {
     pub name: String,
     pub targets: Targets,
     pub nodes: Vec<Node>,
+    /// Canvas coordinates in path order, including Manual start. Never used for dispatch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<[i32; 2]>,
 }
 
 impl Definition {
@@ -56,6 +59,18 @@ impl Definition {
         }
         if !(1..=32).contains(&self.nodes.len()) {
             return Err(Invalid("A workflow needs 1–32 actions."));
+        }
+        if !self.positions.is_empty()
+            && (self.positions.len() != self.nodes.len() + 1
+                || self
+                    .positions
+                    .iter()
+                    .flatten()
+                    .any(|v| v.unsigned_abs() > 100_000))
+        {
+            return Err(Invalid(
+                "Provide one valid canvas position per step including Start.",
+            ));
         }
         let mut stack_steps = vec![];
         let mut health_wait = 0;
@@ -77,16 +92,28 @@ impl Definition {
                         }
                     }
                 }
-                Node::Script { script_id: id } | Node::Deployment { deployment_id: id } => {
-                    if id.is_nil() || self.nodes[..index].contains(node) {
+                Node::Script { script_id } => {
+                    if script_id.is_nil() {
+                        return Err(Invalid("Select a Script."));
+                    }
+                }
+                Node::Deployment { deployment_id } => {
+                    if deployment_id.is_nil() || self.nodes[..index].contains(node) {
                         return Err(Invalid(
-                            "Select a different target for each Script or Deployment.",
+                            "Select a different Deployment for each Apply step.",
                         ));
                     }
                 }
             }
         }
-        if !matches!(
+        if self.targets.stack_pair()?.is_none() {
+            if !stack_steps.is_empty() {
+                return Err(Invalid("Stack actions require a Stack and backup policy."));
+            }
+            if self.nodes.iter().all(|n| matches!(n, Node::Delay { .. })) {
+                return Err(Invalid("Add a backup, Script or Deployment."));
+            }
+        } else if !matches!(
             stack_steps.as_slice(),
             [Step::Backup] | [Step::Backup, Step::Deploy, Step::Health]
         ) {
@@ -103,6 +130,28 @@ pub struct Plan {
     pub definition: Definition,
     /// Expected resource revisions for additional native claims, by node.
     pub revisions: std::collections::BTreeMap<i32, i64>,
+}
+
+impl Plan {
+    /// Called within a linked child transaction. An unexpected revision gap
+    /// leaves the original pin in place to reject any later execution.
+    pub fn advance_script_revision(&mut self, index: i32, script: Uuid, version: i64) -> bool {
+        let target = Node::Script { script_id: script };
+        if self.definition.nodes.get(index as usize) != Some(&target) {
+            return false;
+        }
+        let mut changed = false;
+        for (&next, pin) in &mut self.revisions {
+            if next > index
+                && self.definition.nodes.get(next as usize) == Some(&target)
+                && pin.checked_add(1) == Some(version)
+            {
+                *pin = version;
+                changed = true;
+            }
+        }
+        changed
+    }
 }
 
 impl Run {

@@ -55,14 +55,16 @@ impl WorkflowService {
             .execution_principal(actor)
             .await
             .map_err(access)?;
-        self.identity
-            .require_resource::<citadel_backups::permissions::ExecuteBackupPolicy>(&p, t.policy)
-            .await
-            .map_err(access)?;
-        self.identity
-            .require_resource::<citadel_stacks::permissions::ApplyStack>(&p, t.stack)
-            .await
-            .map_err(access)?;
+        if let Some((stack, policy)) = t.stack_pair()? {
+            self.identity
+                .require_resource::<citadel_backups::permissions::ExecuteBackupPolicy>(&p, policy)
+                .await
+                .map_err(access)?;
+            self.identity
+                .require_resource::<citadel_stacks::permissions::ApplyStack>(&p, stack)
+                .await
+                .map_err(access)?;
+        }
         Ok(p)
     }
 
@@ -146,53 +148,59 @@ impl WorkflowService {
         } else {
             None
         };
-        let policy = self
-            .backups
-            .store()
-            .get_policy(t.policy)
-            .await
-            .map_err(|_| Error::NotFound)?;
-        if policy.row_version != policy_version {
-            return Err(Error::Changed);
-        }
-        if policy.archived_at.is_some()
-            || !policy.enabled
-            || !policy.control_state.is_idle()
-            || !matches!(policy.source,BackupSourceSpec::Stack{stack_id} if stack_id==t.stack)
-        {
+        if let Some((stack_id, policy_id)) = t.stack_pair()? {
+            let policy = self
+                .backups
+                .store()
+                .get_policy(policy_id)
+                .await
+                .map_err(|_| Error::NotFound)?;
+            if policy.row_version != policy_version {
+                return Err(Error::Changed);
+            }
+            if policy.archived_at.is_some()
+                || !policy.enabled
+                || !policy.control_state.is_idle()
+                || !matches!(policy.source,BackupSourceSpec::Stack{stack_id:id} if id==stack_id)
+            {
+                return Err(Error::Invalid(
+                    "Choose an idle, enabled backup policy for this Stack.",
+                ));
+            }
+            let stack = self
+                .stacks
+                .get(actor, p.is_administrator(), stack_id)
+                .await
+                .map_err(|_| Error::NotFound)?
+                .resource;
+            if stack.row_version != stack_version {
+                return Err(Error::Changed);
+            }
+            if stack.stack_source != StackSource::WebEditor
+                || stack.platform_type != citadel_platforms::PlatformKind::Docker
+                || !stack.has_applied
+                || stack.import_reference.is_some()
+                || !stack.control_state.is_idle()
+                || stack.status != StackReleaseStatus::Healthy
+                || stack.spec.as_ref().is_none_or(|s| s.has_host_commands())
+            {
+                return Err(Error::Invalid(
+                    "Choose an idle, deployed Standalone Web Editor Stack without host commands.",
+                ));
+            }
+            if !evidence::ready(&stack.probe_health, Utc::now().timestamp_millis()) {
+                return Err(Error::Invalid(
+                    "The Stack needs complete, healthy container checks before backup.",
+                ));
+            }
+        } else if plan.is_none() || stack_version != 0 || policy_version != 0 {
             return Err(Error::Invalid(
-                "Choose an idle, enabled backup policy for this Stack.",
-            ));
-        }
-        let stack = self
-            .stacks
-            .get(actor, p.is_administrator(), t.stack)
-            .await
-            .map_err(|_| Error::NotFound)?
-            .resource;
-        if stack.row_version != stack_version {
-            return Err(Error::Changed);
-        }
-        if stack.stack_source != StackSource::WebEditor
-            || stack.platform_type != citadel_platforms::PlatformKind::Docker
-            || !stack.has_applied
-            || stack.import_reference.is_some()
-            || !stack.control_state.is_idle()
-            || stack.status != StackReleaseStatus::Healthy
-            || stack.spec.as_ref().is_none_or(|s| s.has_host_commands())
-        {
-            return Err(Error::Invalid(
-                "Choose an idle, deployed Standalone Web Editor Stack without host commands.",
-            ));
-        }
-        if !evidence::ready(&stack.probe_health, Utc::now().timestamp_millis()) {
-            return Err(Error::Invalid(
-                "The Stack needs complete, healthy container checks before backup.",
+                "Only saved workflows can run without a Stack.",
             ));
         }
         let run = self
             .store
-            .insert_plan(id, actor, t, stack.row_version, policy.row_version, plan)
+            .insert_plan(id, actor, t, stack_version, policy_version, plan)
             .await?;
         (self.changed)(actor);
         Ok(run)
@@ -220,14 +228,21 @@ impl WorkflowService {
         let before = (run.step, run.outcome, run.cursor, run.resume_at);
         if run.outcome != Outcome::Running {
             if let Some(rule) = run.selected_rule() {
-                let allowed = match self.authorize(actor, run.targets).await {
-                    Ok(p) => self
-                        .identity
+                let allowed = async {
+                    let p = self.authorize(actor, run.targets).await?;
+                    if run.targets.stack.is_none()
+                        && let Some(plan) = &run.plan
+                    {
+                        for &node in &plan.definition.nodes {
+                            self.authorize_node(&p, node).await?;
+                        }
+                    }
+                    self.identity
                         .require_resource::<citadel_alerts::permissions::ExecuteAlertRule>(&p, rule)
                         .await
-                        .map_err(access),
-                    Err(e) => Err(e),
-                };
+                        .map_err(access)
+                }
+                .await;
                 let authorized = match allowed {
                     Ok(_) => true,
                     Err(Error::Forbidden) => false,
@@ -315,8 +330,11 @@ impl WorkflowService {
     }
 
     async fn stack_ready(&self, run: &Run, admin: bool) -> bool {
+        let Some(stack) = run.targets.stack else {
+            return false;
+        };
         self.stacks
-            .get(run.actor, admin, run.targets.stack)
+            .get(run.actor, admin, stack)
             .await
             .is_ok_and(|s| {
                 s.row_version == run.stack_version
@@ -334,7 +352,12 @@ impl WorkflowService {
         }
         match self
             .backups
-            .queue_workflow_backup(run.actor, t.policy, run.policy_version, run.id)
+            .queue_workflow_backup(
+                run.actor,
+                t.policy.ok_or(Error::NotFound)?,
+                run.policy_version,
+                run.id,
+            )
             .await
         {
             Ok(()) => Ok(Transition::Committed),
@@ -397,7 +420,7 @@ impl WorkflowService {
             std::time::Duration::from_secs(30),
             self.backups.planner().preview(
                 BackupPreviewKind::Stack,
-                t.stack,
+                t.stack.ok_or(Error::NotFound)?,
                 run.actor,
                 admin,
                 &check,
@@ -444,7 +467,12 @@ impl WorkflowService {
         };
         if self
             .stacks
-            .apply_selected_tracked(run.actor, principal.is_administrator(), t.stack, options)
+            .apply_selected_tracked(
+                run.actor,
+                principal.is_administrator(),
+                t.stack.ok_or(Error::NotFound)?,
+                options,
+            )
             .await
             .is_ok()
         {
@@ -479,7 +507,10 @@ impl WorkflowService {
             run.step = Step::Health;
             run.block("The deployment did not capture container IDs. Health cannot be verified.");
         } else {
-            let stack = self.stacks.get(run.actor, admin, t.stack).await;
+            let stack = self
+                .stacks
+                .get(run.actor, admin, t.stack.ok_or(Error::NotFound)?)
+                .await;
             let now = Utc::now();
             let after = receipt.finished_at;
             match stack {

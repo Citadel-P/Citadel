@@ -2,7 +2,7 @@
     SELECT FROM (VALUES ($3::integer,t.stackid),($4::integer,t.policyid)
         UNION ALL SELECT $6::integer,(node->>'scriptId')::uuid FROM jsonb_array_elements(t.nodes) node WHERE node->>'kind'='Script'
         UNION ALL SELECT $7::integer,(node->>'deploymentId')::uuid FROM jsonb_array_elements(t.nodes) node WHERE node->>'kind'='Deployment') target(kind,id)
-    WHERE NOT EXISTS (
+    WHERE target.id IS NOT NULL AND NOT EXISTS (
         SELECT FROM resourceaccesses r JOIN actor_scope s ON r.actorid=s.actorid
         WHERE r.resourcetype=target.kind AND r.resourceid=target.id AND r.permissionlevel IN (1,2,4)
     ) AND NOT EXISTS (
