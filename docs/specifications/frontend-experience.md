@@ -16,7 +16,83 @@ for a workload with runtime state.
 | Complete one focused task | [Dialog primitives](../../src/frontend/src/components/ui/dialog.tsx). Keep the action and its consequences visible. Explain when a nested operation, such as creating a credential, persists independently. |
 | Review account or license state | [Profile](../../src/frontend/src/features/profile/index.tsx) and [License](../../src/frontend/src/features/license/index.tsx). Pair summaries with focused actions. Avoid a page-wide draft or preview for independently saved preferences. |
 
+## History
+
+The Activities resource keeps its URL and appears under Monitoring as History.
+The default view shows activity events. `?view=operations` selects attempts
+and `operation` resolves a copied ID through an authorized list read. The
+resource History tab defaults to operations, remembers the selected view and
+honors previous activity anchors. Resource filters remain fixed in both views.
+History groups the two tabs in a segmented switch, separate from the
+active view’s filters on the same row. Global Operations filters by resource
+type, resource and platform where applicable. Resource-specific Operations
+shows no filter controls. Both views use the
+shared resource icons. Narrow toolbars show a Filters button with the active
+count only when the view has filter choices.
+
+Global Operations uses the Activities target link and icon. A resource's
+own history omits that repeated target. Pulls link to the platform and
+copies to the source workload, keeping the image or destination name
+with the operation. Both views show the recorded initiator in User.
+An absent initiator displays a dash.
+
+Only the active view subscribes. An opened history entry reuses the operations
+provider, shares an existing observer for the same attempt, and closes back
+to the list. An entry opened from History alone stays out of session storage
+unless the user explicitly minimizes it. Hiding that card removes its reference.
+
+[History tests](../../src/frontend/src/features/activities/history.test.tsx)
+cover isolated resource filters, links, reconnect hints and reopening output.
+
 ## Operation progress
+
+The Operations and Alerts popups share the header, count badges, scrollable
+previews, empty state and footer layout. Operations keeps a separate button
+for each row action so users can pin or acknowledge a run without opening its
+details. Each operation preview shows the action and elapsed time above
+the current step or status and the resource name. The list uses existing
+session state and realtime updates. Opening the list does not fetch logs.
+Selecting a row closes the popup. Dismissing the sheet with Close or Escape
+leaves the popup closed until the user opens it again.
+Raw diagnostics stay in the detail view.
+
+Opening a run from the header or either History list opens the shared
+[operation details](../../src/frontend/src/layout/operations/details.tsx)
+sheet from the top, even while the run is active. Switching between logs
+and activity keeps that position. Launch progress opens from the bottom.
+Streamed tasks share the inspector's resource icon, name, status and
+action. Keep elapsed time and the available platform visible. For image
+pulls, Deployments and Stack changes, retain the compact stages on confirmed
+completion and show the result in the visible log or beside collapsed logs.
+Avoid a duplicate success banner. Preserve the error, expandable warnings
+and separate policy findings. Only mark a stage failed on a reported failure.
+Swarm acceptance must remain distinct from rollout completion.
+
+Group operation log controls above the output. Offer timestamps only when
+available. Pause live following while searching or reading earlier output.
+Escape in search returns focus to the search button and keeps the sheet open.
+
+In the inspector, show the resource name, action, status, initiating actor,
+available timing and output. Resolve missing actor and target metadata
+through the authorized History lookup for that attempt. Never infer the
+initiator from the signed-in user. Keep launch progress steps and success
+banners out of the inspector. Preserve failure diagnostics, policy findings,
+activity links and permitted cancellation and recovery actions.
+The operation header groups **Copy operation link** with **View activity**
+when the run has a linked event. The copied URL resolves the operation ID
+through History under the reader's permissions.
+
+Inspecting a live stream keeps its existing owner. Restoring a minimized
+sheet returns to the view that was minimized while that owner is available.
+Build output uses the same realtime log subscription as the Builds page.
+Copies show restore snapshots. Swarm actions link to the recorded event
+without inferring rollout completion or duration.
+
+Minimized runs and up to two desktop pins share a scrollable stack. Each
+attempt has at most one card. Restoring or hiding one leaves the others in
+place. Bottom notifications clear the visible height of the stack, including
+when the selection toolbar moves it up. The [Operations tests](../../src/frontend/src/layout/operations/operations.test.tsx)
+cover independent cards and recovery after a reload.
 
 Use the shared [task sheet](../../src/frontend/src/components/custom/task-sheet.tsx)
 for streamed operations. Identify the action and resource, show the platform

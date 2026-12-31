@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 const MAXIMUM_ACTIVITY_INFO_BYTES: usize = 256 * 1024;
 
+mod history;
+mod operations;
 mod volumes;
 mod webhooks;
 
@@ -121,6 +123,32 @@ impl PostgresActivityStore {
 }
 
 impl ActivityQueryStore for PostgresActivityStore {
+    fn operations<'a>(
+        &'a self,
+        principal: &'a ActivityAccess,
+        filter: citadel_activities::OperationFilter,
+    ) -> BoxFuture<'a, Result<citadel_activities::OperationPage, ActivityError>> {
+        Box::pin(history::list(&self.pool, principal, filter))
+    }
+    fn operation_logs<'a>(
+        &'a self,
+        principal: &'a ActivityAccess,
+        id: &'a str,
+        before: Option<i32>,
+        all: bool,
+    ) -> BoxFuture<'a, Result<Option<citadel_activities::operation_logs::Page>, ActivityError>>
+    {
+        Box::pin(operations::logs(&self.pool, principal, id, before, all))
+    }
+
+    fn operation<'a>(
+        &'a self,
+        principal: &'a ActivityAccess,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<citadel_activities::OperationReceipt>, ActivityError>> {
+        Box::pin(operations::get(&self.pool, principal, id))
+    }
+
     fn get_authorized<'a>(
         &'a self,
         principal: &'a ActivityAccess,

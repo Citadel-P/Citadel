@@ -10,6 +10,20 @@ impl ScriptService {
         timeout_seconds: Option<i32>,
         draft: Option<&ScriptDraft>,
     ) -> Result<mpsc::Receiver<ScriptProgress>, ScriptError> {
+        self.run_tracked(actor, id, trigger, args, timeout_seconds, draft)
+            .await
+            .map(|(_, receiver)| receiver)
+    }
+
+    pub async fn run_tracked(
+        self: &Arc<Self>,
+        actor: ActorId,
+        id: Uuid,
+        trigger: &str,
+        args: &Value,
+        timeout_seconds: Option<i32>,
+        draft: Option<&ScriptDraft>,
+    ) -> Result<(Uuid, mpsc::Receiver<ScriptProgress>), ScriptError> {
         if let Some(draft) = draft
             && (trigger != "Test" || draft.code.trim().is_empty() || draft.code.len() > 256 * 1024)
         {
@@ -49,7 +63,7 @@ impl ScriptService {
                 service.changed(Some(id));
                 let (sender, receiver) = mpsc::channel(16);
                 let _ = sender.try_send(ScriptProgress::state(&run, ScriptRunStatus::Queued));
-                let _ = started.send(Ok(receiver));
+                let _ = started.send(Ok((run.id,receiver)));
                 // A terminal database read also covers queued cancellation and a
                 // completion that raced admission or overflowed the progress ring.
                 let mut refresh = tokio::time::interval(Duration::from_secs(30));

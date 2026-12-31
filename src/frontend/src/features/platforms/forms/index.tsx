@@ -1,14 +1,13 @@
 import { AlertMessage } from '@/components/custom/alert-message';
 import { Button } from '@/components/ui/button';
 import { hasCapability, isPlatformPaused } from '@/lib/resource-capabilities';
-import { resourceTags, resourceActions } from '@/components/custom/resource-form-parts';
+import { historyTab, resourceTags, resourceActions } from '@/components/custom/resource-form-parts';
 import { useSwarmHostUpdateChanges } from './host-updates';
 import { PlatformSecurityCount, PlatformSecurityTab } from './platform-security';
-import { Activity, Boxes, Shield, ChartNoAxesCombined, SlidersHorizontal } from 'lucide-react';
+import { Boxes, Shield, ChartNoAxesCombined, SlidersHorizontal } from 'lucide-react';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import { PlatformType, PlatformView } from '@/api/generated/api.types';
 import { StateBadge } from '@/components/custom/state-badge';
-import { ActivitiesTab } from '@/features/activities';
 import {
   RequiredFormComponents,
   ResourceFormDataHookResult,
@@ -164,10 +163,8 @@ export const PlatformFormComponents: RequiredFormComponents<PlatformFormResource
         Content: ({ resource }) => <PlatformSecurityTab platform={resource} />,
       },
       {
-        label: 'Activity',
-        Icon: Activity,
-        route: { href: (platform) => `/platforms/edit/${platform.id}#activity` },
-        Content: ({ resource }) => <ActivitiesTab resourceId={resource.id} resourceType="Platform" />,
+        ...historyTab('Platform'),
+        route: { href: (platform) => `/platforms/edit/${platform.id}#history` },
       },
     ],
     useData: function (id: string): ResourceFormDataHookResult {

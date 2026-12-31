@@ -71,6 +71,7 @@ pub struct DeploymentService {
     apply_timeout: Duration,
     apply_slots: Arc<Semaphore>,
     review_slots: Arc<Semaphore>,
+    operation_logs: Option<citadel_activities::operation_logs::OperationLogs>,
     alerts: Option<Arc<dyn AlertEventSink>>,
     adoption: Option<Arc<dyn crate::adoption::ContainerAdoptionPort>>,
 }
@@ -97,6 +98,7 @@ impl DeploymentService {
             apply_timeout: Duration::from_secs(10 * 60),
             apply_slots: Arc::new(Semaphore::new(4)),
             review_slots: Arc::new(Semaphore::new(4)),
+            operation_logs: None,
             alerts: None,
             adoption: None,
         }
@@ -113,6 +115,15 @@ impl DeploymentService {
         adoption: Arc<dyn crate::adoption::ContainerAdoptionPort>,
     ) -> Self {
         self.adoption = Some(adoption);
+        self
+    }
+
+    #[must_use]
+    pub fn with_operation_logs(
+        mut self,
+        logs: citadel_activities::operation_logs::OperationLogs,
+    ) -> Self {
+        self.operation_logs = Some(logs);
         self
     }
 

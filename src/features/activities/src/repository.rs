@@ -15,6 +15,26 @@ pub trait WebhookActivitySink: Send + Sync {
 }
 
 pub trait ActivityQueryStore: Send + Sync {
+    fn operations<'a>(
+        &'a self,
+        principal: &'a ActivityAccess,
+        filter: crate::OperationFilter,
+    ) -> BoxFuture<'a, Result<crate::OperationPage, ActivityError>>;
+
+    fn operation_logs<'a>(
+        &'a self,
+        principal: &'a ActivityAccess,
+        id: &'a str,
+        before: Option<i32>,
+        all: bool,
+    ) -> BoxFuture<'a, Result<Option<crate::operation_logs::Page>, ActivityError>>;
+
+    fn operation<'a>(
+        &'a self,
+        principal: &'a ActivityAccess,
+        id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OperationReceipt>, ActivityError>>;
+
     fn get_authorized<'a>(
         &'a self,
         principal: &'a ActivityAccess,

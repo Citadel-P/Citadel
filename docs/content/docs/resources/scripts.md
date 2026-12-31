@@ -333,9 +333,11 @@ console.error()
 
 Citadel caps logs and redacts obvious sensitive values such as bearer tokens and password-like fields.
 
-## Activities Tab
+## History
 
-The Activities tab shows audit history for the script.
+**History → Operations** shows individual Script runs and their results.
+Use **Runs** for Script-specific controls and cleanup details.
+**History → Activities** shows the audit history for this Script.
 
 It records configuration changes and run outcomes. Open a configuration-change
 activity to compare the old and new values. The viewer separates settings,

@@ -415,6 +415,10 @@ impl PostgresDeploymentRepository {
                 existing_container_id: row.try_get("containerid").map_err(storage)?,
                 existing_docker_container_id: row.try_get("dockercontainerid").map_err(storage)?,
             };
+            sqlx::query("INSERT INTO operationreceipts(id,actorid,kind,targetid,platformid,name,claimversion)
+                VALUES($1,$2,'Deployment',$3,$4,$5,$6)")
+                .bind(format!("deployment-{id}-{row_version}")).bind(actor_id.value()).bind(id)
+                .bind(platform_id).bind(&claim.name).bind(row_version).execute(&mut *tx).await.map_err(storage)?;
             sqlx::query("SELECT pg_notify($1, '')")
                 .bind(citadel_runtime::RuntimeSignal::DeploymentRecovery.channel())
                 .execute(&mut *tx)

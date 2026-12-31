@@ -77,6 +77,9 @@ impl Group {
         event: &PublishedRuntimeEvent,
         lease: &crate::realtime::AuthorizationLease,
     ) -> bool {
+        if matches!(self.topic(), Topic::Operation(_)) {
+            return self.affected_by(event) && event.affects_resource(lease.scope(&self.name));
+        }
         if let (Topic::BuildRun(_), Some(project)) = (self.topic(), event.changed_build_project()) {
             return lease.matches_scope(&self.name, project);
         }
@@ -106,6 +109,34 @@ impl Group {
     }
 
     pub fn affected_by(&self, event: &PublishedRuntimeEvent) -> bool {
+        if matches!(self.topic(), Topic::OperationHistory) {
+            return match event.resource_type {
+                "Platform" => {
+                    event.payload["dockerResourceType"] == "platform"
+                        || event.event_kind == "deleted"
+                }
+                "Stack" | "Deployment" | "SwarmService" | "Script" | "BackupPolicy" | "Build"
+                | "ResourceCopy" => true,
+                _ => false,
+            };
+        }
+        if let Topic::OperationLogs(key) = self.topic() {
+            return event.resource_type == "OperationLog"
+                && event.payload["operationId"] == key.as_str();
+        }
+        // The target change only wakes a fresh, actor-authorized receipt read.
+        if let Topic::Operation(key) = self.topic() {
+            return match key.split_once('-') {
+                Some(("pull", _)) => {
+                    event.resource_type == "Platform"
+                        && (event.payload["dockerResourceType"] == "platform"
+                            || event.event_kind == "deleted")
+                }
+                Some(("stack", _)) => event.resource_type == "Stack",
+                Some(("deployment", _)) => event.resource_type == "Deployment",
+                _ => false,
+            };
+        }
         if let Some(dashboard) = &self.dashboard {
             return dashboard.affected_by(event);
         }
@@ -1736,6 +1767,28 @@ mod tests {
         assert!(subscription.apply(snapshot(&[]), 100).unwrap().is_empty());
     }
 
+    #[test]
+    fn operation_history_skips_log_batches_and_docker_telemetry() {
+        let group = Group::parse("operation-history").unwrap();
+        let mut event = PublishedRuntimeEvent {
+            platform_id: Some(Uuid::now_v7()),
+            resource_type: "Stack",
+            resource_id: Uuid::now_v7(),
+            event_kind: "applied",
+            resource_revision: 1,
+            reads: Default::default(),
+            containers: Default::default(),
+            payload: json!({}),
+        };
+        assert!(group.affected_by(&event));
+        event.resource_type = "OperationLog";
+        assert!(!group.affected_by(&event));
+        event.resource_type = "Platform";
+        event.payload = json!({"dockerResourceType":"containerStats"});
+        assert!(!group.affected_by(&event));
+        event.payload = json!({"dockerResourceType":"platform"});
+        assert!(group.affected_by(&event));
+    }
     #[test]
     fn alert_feed_rechecks_owner_deletions_only() {
         let group = Group::parse("alert-events").unwrap();

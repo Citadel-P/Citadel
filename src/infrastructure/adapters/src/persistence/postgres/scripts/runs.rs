@@ -261,6 +261,25 @@ impl PostgresScriptRepository {
 }
 
 impl PostgresScriptRepository {
+    pub(super) fn get_run_summary_impl(
+        &self,
+        script_id: Uuid,
+        run_id: Uuid,
+    ) -> BoxFuture<'_, Result<ScriptRun, ScriptError>> {
+        Box::pin(async move {
+            let query =
+                format!("SELECT {RUN_SUMMARY_COLUMNS} FROM scriptruns WHERE scriptid=$1 AND id=$2");
+            sqlx::query(AssertSqlSafe(query.as_str()))
+                .bind(script_id)
+                .bind(run_id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(storage)?
+                .ok_or(ScriptError::NotFound)
+                .and_then(map_run)
+        })
+    }
+
     pub(super) fn get_run_impl<'a>(
         &'a self,
         script_id: Uuid,

@@ -1,5 +1,9 @@
-import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from 'react';
-import { ChevronDown, SquareTerminal } from 'lucide-react';
+import { lazy, memo, Suspense, useState, type CSSProperties, type ReactNode } from 'react';
+import { Check, Copy, Download, ChevronDown, SquareTerminal } from 'lucide-react';
+import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { downloadText } from './workload-file-editor';
 import { cn } from '@/lib/utils';
 import type { LogEntry, LogViewerProps } from './log-viewer';
 import Loader from '@/components/ui/loader';
@@ -14,6 +18,90 @@ export function TaskLogs(props: LogViewerProps) {
     </Suspense>
   );
 }
+
+export const OperationOutput = memo(function OperationOutput({
+  logs,
+  live,
+  failed,
+  loadAll,
+  children,
+  emptyMessage,
+}: {
+  logs: LogEntry[] | string;
+  live: boolean;
+  failed: boolean;
+  loadAll?: () => Promise<LogEntry[] | undefined>;
+  children?: ReactNode;
+  emptyMessage?: string;
+}) {
+  const [copied, copy] = useCopyToClipboard(2000);
+  const timestamp = typeof logs === 'string' ? undefined : logs.find((entry) => entry.timestamp)?.timestamp;
+  const text = async () => {
+    const entries = loadAll ? await loadAll() : logs;
+    if (typeof entries === 'string') return entries;
+    return entries?.map(({ timestamp, message }) => (timestamp ? timestamp + ' ' : '') + message).join('\n');
+  };
+  return (
+    <section className="min-w-0 space-y-2" aria-label="Operation logs">
+      <TaskLogs
+        logs={logs}
+        autoScroll={live}
+        focusFirstError={failed}
+        enableSearch
+        onSearchOpen={loadAll ? () => void loadAll() : undefined}
+        timeStamps={!!timestamp}
+        showTimestamps
+        allowWrap
+        emptyMessage={emptyMessage}
+        className="max-h-[45dvh] bg-muted/40 font-mono"
+        renderToolbar={(controls) => (
+          <div className="flex flex-wrap items-center gap-1">
+            <h3 className="mr-auto flex items-center gap-2 text-sm font-medium">
+              <SquareTerminal className="size-4 text-muted-foreground" />
+              Logs
+              {timestamp && /(?:Z|\+00:00)$/.test(timestamp) && (
+                <span className="text-xs font-normal text-muted-foreground" title="Log timestamps are in UTC">
+                  UTC
+                </span>
+              )}
+            </h3>
+            {children}
+            <div className="flex items-center gap-1" role="group" aria-label="Log controls">
+              {controls}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                title="Copy logs"
+                aria-label="Copy logs"
+                disabled={!logs.length}
+                onClick={async () => {
+                  const contents = await text();
+                  if (contents != null && !(await copy(contents)))
+                    toast.error('Unable to copy logs. Try downloading them.');
+                }}>
+                {copied ? <Check /> : <Copy />}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                title="Download logs"
+                aria-label="Download logs"
+                disabled={!logs.length}
+                onClick={async () => {
+                  const contents = await text();
+                  if (contents != null) downloadText('operation.log', contents);
+                }}>
+                <Download />
+              </Button>
+            </div>
+          </div>
+        )}
+      />
+    </section>
+  );
+});
 
 export function TaskProgress({ label, percent, children }: { label: string; percent?: number; children?: ReactNode }) {
   return (

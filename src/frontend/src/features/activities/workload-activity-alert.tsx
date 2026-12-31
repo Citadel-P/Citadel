@@ -1,5 +1,7 @@
 import { ActivityStatus, PlatformPolicyMode, type LatestActivityView } from '@/api/generated/api.types';
-import { ActivityAlertZone } from '@/components/custom/task-sheet';
+import { Button } from '@/components/ui/button';
+import { useTaskSheet } from '@/lib/atoms';
+import { ActivityOperation, ActivityAlertZone } from '@/components/custom/task-sheet';
 import { useWorkloadProtections } from '@/features/platforms/forms/platform-security';
 
 type Props = {
@@ -8,10 +10,28 @@ type Props = {
   resource: { id: string; platformId?: string | null };
 };
 
+export function FailureActions({ activityId }: { activityId: string }) {
+  const { open } = useTaskSheet('Activity');
+  return (
+    <span className="inline-flex items-center gap-3">
+      <ActivityOperation activityId={activityId} />
+      <Button
+        type="button"
+        size="sm"
+        className="px-0"
+        variant="link"
+        onClick={() => open({ kind: 'activity', payload: { id: activityId } })}>
+        View activity
+      </Button>
+    </span>
+  );
+}
+
 function operationAlert(activity: LatestActivityView, info = activity.info) {
   return (
     <ActivityAlertZone
       activity={activity}
+      action={activity.status === ActivityStatus.Failure && <FailureActions activityId={activity.id} />}
       info={info}
       date={activity.createdAt}
       title={activity.status === ActivityStatus.Failure ? 'Last operation failed' : 'Last operation warning'}

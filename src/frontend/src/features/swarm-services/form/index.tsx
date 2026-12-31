@@ -1,7 +1,7 @@
 import { UploadedEnvironmentBindingsTab, UploadedEnvironmentRequired } from '@/features/bindings/uploaded-environment';
 import { SwarmServiceSummary } from './swarm-service-summary';
 import { WorkloadStatus, WorkloadDiagnostics, bindingsTab } from '@/components/custom/workload-form-parts';
-import { activitiesTab, configTab, resourceTags } from '@/components/custom/resource-form-parts';
+import { historyTab, configTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { ImageUpdate } from '@/components/custom/image-update';
 import { UpdateAvailableNotice } from '@/components/custom/common';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
@@ -103,7 +103,7 @@ export const SwarmServiceFormComponents: RequiredFormComponents<ManagedSwarmServ
         Content: ({ resource }) => <ServiceRuntime resource={resource} />,
       },
       bindingsTab(ResourceBindingScope.SwarmService, UploadedEnvironmentBindingsTab),
-      activitiesTab('SwarmService'),
+      historyTab('SwarmService'),
     ],
     useData: (id) => {
       const { service, isLoading, error, refetch, isFetching } = useSwarmServiceGroup(id);

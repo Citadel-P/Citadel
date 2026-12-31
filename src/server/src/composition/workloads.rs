@@ -115,6 +115,7 @@ pub(super) fn build(
                 realtime_hub.clone(),
             ),
         ))
+        .with_operation_logs(super::catalog::operation_logs(pool, realtime_hub))
         .with_adoption(Arc::new(
             citadel_adapters::persistence::postgres::deployments::PostgresContainerAdoption::new(
                 pool.clone(),
@@ -170,6 +171,7 @@ pub(super) fn build(
             cancellation.clone(),
         )
         .with_sops(Arc::new(runtime.secret_values.clone()))
+        .with_operation_logs(super::catalog::operation_logs(pool, realtime_hub))
         .with_source_materializer(Arc::new(GitStackSourceMaterializer::new(Arc::clone(
             git_execution,
         ))))

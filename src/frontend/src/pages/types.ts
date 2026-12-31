@@ -192,6 +192,7 @@ export type ResourceTabContentProps<T> = {
 };
 
 export interface ResourceTabElement<T> {
+  alternateHashes?: string[];
   /** Tab label shown in the UI */
   label: string;
   Icon?: React.ComponentType<{ className?: string }>;

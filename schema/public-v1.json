@@ -23386,6 +23386,12 @@
               }
             ]
           },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "type": {
             "$ref": "#/components/schemas/StackApplyEventType"
           }
@@ -62248,6 +62254,15 @@
             "schema": {
               "format": "uuid",
               "type": "string"
+            }
+          },
+          {
+            "description": "Omit script source and logs.",
+            "in": "query",
+            "name": "summary",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],

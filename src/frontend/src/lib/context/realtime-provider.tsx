@@ -82,6 +82,7 @@ const liveBackedQueryKeys = new Set([
   'getPlatfom',
   'getStackStats',
   'getStackDrift',
+  'listOperations',
   'listActivities',
   'listRecentActivities',
   'getDashboard',

@@ -50,13 +50,16 @@ it('shows live Swarm activity without policy findings and keeps acceptance disti
   expect(await screen.findByRole('progressbar', { name: 'Scaling to 3 replicas.' })).not.toHaveAttribute(
     'aria-valuenow',
   );
-  expect(screen.getByRole('heading', { name: 'Scaling API' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'API' })).toBeVisible();
+  expect(screen.getByText(/Scale service/)).toBeVisible();
   const message = 'Scale accepted. Rollout in progress.';
   stream.enqueue(
     encoder.encode(',' + JSON.stringify({ stage: 'Accepted', message, isCompleted: true, isWarning: true }) + ']'),
   );
   stream.close();
   expect(await screen.findByText(message, { selector: '[role="status"]' })).toBeVisible();
+  expect(screen.getByText('Accepted')).toBeVisible();
+  expect(screen.queryByText(/Succeeded/)).toBeNull();
   expect(screen.queryByRole('progressbar')).toBeNull();
   expect(screen.getByRole('button', { name: 'Technical logs' })).toHaveAttribute('aria-expanded', 'false');
 });
@@ -99,9 +102,8 @@ it('distinguishes a completed Swarm rollout with advisory findings from acceptan
     ),
   );
   renderCitadel(<TaskSheet type="SwarmService" />);
-  expect(
-    (await screen.findByText('Service rollout completed successfully.')).closest('.bg-status-success-subtle'),
-  ).toBeVisible();
+  expect(await screen.findByText('Service rollout completed successfully.')).toBeVisible();
+  expect(screen.getByText('Succeeded')).toBeVisible();
   expect(screen.getByText(violation).closest('.bg-status-warning-subtle')).toBeVisible();
   await waitFor(() => expect(success).toHaveBeenCalledWith('Service rollout completed with 1 policy finding.'));
 });
@@ -120,9 +122,8 @@ it('keeps Swarm operational warnings and notices visible alongside findings', as
     ),
   );
   renderCitadel(<TaskSheet type="SwarmService" />);
-  expect(
-    (await screen.findByText('Service rollout completed successfully.')).closest('.bg-status-warning-subtle'),
-  ).toBeVisible();
+  expect(await screen.findByText('Service rollout completed successfully.')).toBeVisible();
+  expect(screen.getByText('Succeeded With Warnings')).toBeVisible();
   expect(screen.getByText('Image digest unavailable.')).toBeVisible();
   expect(screen.getByText('A memory limit was applied.')).toBeVisible();
   expect(screen.getByText(violation)).toBeVisible();

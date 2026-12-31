@@ -1,16 +1,19 @@
-import { filterByNameAndId } from '@/lib/resource-search';
+import { TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { TabActionsSlot, TabsWithActions as Tabs } from '@/components/custom/tab-actions';
+import { ResourceListContent } from '@/pages/resource-list';
+import { HistoryFilters, OperationTable, operationTypes, type HistoryScope } from './operations';
 import { Activity, MoveUpRight, SquareStack } from 'lucide-react';
-import { useMemo } from 'react';
-import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
-import { useActivitiesGroup } from './hooks/useActivitiesGroup';
-import { ActivitiesTable } from './table';
+import { useMemo, useState } from 'react';
+import { RequiredComponents } from '@/pages/types';
+import { useActivitiesGroup, useScopedActivitiesGroup } from './hooks/useActivitiesGroup';
+import { ActivitiesTable, ScopedActivitiesTable } from './table';
 import { ActivityEventType, ActivityResourceType, LookupResourceType } from '@/api/generated/api.types';
-import { ActivityFiltersState, useActivityQuery } from '@/lib/atoms';
-import { FilterBar, filterFieldClassName, ResourceSelectorField, SelectField } from '@/components/custom/common';
-import { Link } from 'react-router';
-import { CitadelIcons } from '@/lib/icons';
+import { type ActivityQueryState, ActivityFiltersState, useActivityQuery } from '@/lib/atoms';
+import { filterFieldClassName, ResourceSelectorField, SelectField } from '@/components/custom/common';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { CitadelIcons, HistoryIcon, OperationsIcon } from '@/lib/icons';
 import { formatActivityEvent, humanizeResourceLabel } from '@/lib/utils';
-import { useRead } from '@/lib/hooks';
+import { useRead, useLocalStorage } from '@/lib/hooks';
 
 const activityEventPrefixes = {
   [ActivityResourceType.Deployment]: 'Deployment',
@@ -91,25 +94,133 @@ export const getActivityResourceOptions = (isAdministrator: boolean) =>
     }));
 
 export const ActivityComponents: RequiredComponents = {
-  Icon: Activity,
-  Content: ({ items, isLoading }) => {
-    return (
-      <ActivitiesTable pagedResult={items as any} isLoading={isLoading} displayTarget={true} displayPagging={true} />
-    );
-  },
+  Icon: HistoryIcon,
+  Content: () => <HistoryTabs />,
   header: {
+    title: 'History',
+    itemLabel: 'Activities',
+    joined: false,
     showSearch: false,
     showAdd: false,
-    subtitle: 'Review what happened across your resources.',
-    activeFilterParams: ['resourceType', 'eventType', 'resourceId'],
-    Filters: SearchSection,
+    subtitle: 'Review resource changes and follow operation progress and results.',
+    activeFilterParams: ['resourceType', 'resourceId', 'eventType'],
   },
-  useData: function (): ResourceDataHookResult<any> {
-    const { pagedActivities, isLoading, error, refetch, isFetching } = useActivitiesGroup();
-    return { error, refetch, isFetching, items: pagedActivities as any, isLoading, capabilities: undefined };
-  },
-  filterItems: filterByNameAndId,
 };
+
+function GlobalActivities() {
+  const { pagedActivities, isLoading, error, refetch, isFetching } = useActivitiesGroup();
+  return (
+    <div className="flex flex-col gap-3">
+      <SearchSection />
+      <ResourceListContent items={pagedActivities?.items} error={error} refetch={refetch} isFetching={isFetching}>
+        <ActivitiesTable pagedResult={pagedActivities} isLoading={isLoading} displayTarget displayPagging />
+      </ResourceListContent>
+    </div>
+  );
+}
+
+function ResourceActivities({ resourceType, resourceId }: HistoryScope) {
+  const [query, setQuery] = useState<ActivityQueryState>({
+    resourceType,
+    resourceId,
+    page: 1,
+    pageSize: 25,
+    eventType: 'All',
+  });
+  const { pagedActivities, isLoading, error, refetch, isFetching } = useScopedActivitiesGroup(query);
+  return (
+    <ResourceListContent items={pagedActivities?.items} error={error} refetch={refetch} isFetching={isFetching}>
+      <ScopedActivitiesTable
+        pagedResult={pagedActivities}
+        isLoading={isLoading}
+        displayPagging
+        query={query}
+        setQuery={(patch) => setQuery((prev) => ({ ...prev, ...patch }))}
+      />
+    </ResourceListContent>
+  );
+}
+
+export function HistoryTabs({ scope }: { scope?: HistoryScope }) {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const { hash } = useLocation();
+  const [saved, remember] = useLocalStorage('workload-history-view', 'operations');
+  const requested = scope
+    ? ['#activities', '#activity'].includes(hash)
+      ? 'activities'
+      : (params.get('history') ?? saved)
+    : params.get('view');
+  const view = requested === 'operations' ? 'operations' : 'activities';
+  const change = (next: string) => {
+    const query = new URLSearchParams(params);
+    if (scope) {
+      remember(next);
+      query.set('history', next);
+      navigate({ search: query.toString(), hash: '#history' }, { replace: true });
+    } else {
+      for (const field of ['page', 'eventType', 'kind', 'status', 'platformId', 'range', 'operation', 'since', 'until'])
+        query.delete(field);
+      if (next === 'operations') {
+        query.set('view', next);
+        if (!operationTypes.some((type) => type === query.get('resourceType'))) {
+          query.delete('resourceType');
+          query.delete('resourceId');
+        }
+      } else query.delete('view');
+      navigate({ search: query.toString() });
+    }
+  };
+  const global = scope && new URLSearchParams({ ...scope, view });
+  return (
+    <Tabs value={view} onValueChange={change} activationMode="manual" className="gap-3">
+      <div
+        role="group"
+        aria-label="History toolbar"
+        className="@container/history flex min-w-0 flex-wrap items-center gap-2">
+        <TabsList
+          aria-label="History views"
+          className="h-(--control-height) mr-auto shrink-0 gap-0.5 rounded-lg border-0 bg-secondary/60 p-0.5"
+          indicatorClassName="hidden">
+          {(['activities', 'operations'] as const).map((key) => (
+            <TabsTrigger
+              key={key}
+              value={key}
+              className="h-full gap-1.5 rounded-md px-2.5 text-foreground/80 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 data-[state=active]:bg-background data-[state=active]:font-normal data-[state=active]:shadow-sm data-[state=active]:hover:bg-background @max-[24rem]/history:px-2 @max-[24rem]/history:text-xs @max-[24rem]/history:[&>svg]:hidden">
+              {key === 'activities' ? (
+                <>
+                  <Activity />
+                  Activities
+                </>
+              ) : (
+                <>
+                  <OperationsIcon />
+                  Operations
+                </>
+              )}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabActionsSlot className="contents" />
+        {global && (
+          <Link
+            className="table-link inline-flex items-center gap-1 text-xs shrink-0 @max-[30rem]/history:p-1.5"
+            title="View global history"
+            to={'/activities?' + global}>
+            <span className="@max-[30rem]/history:sr-only">View global history</span>{' '}
+            <MoveUpRight className="size-3.5" />
+          </Link>
+        )}
+      </div>
+      <TabsContent value="activities">
+        {scope ? <ResourceActivities key={scope.resourceId} {...scope} /> : <GlobalActivities />}
+      </TabsContent>
+      <TabsContent value="operations">
+        <OperationTable key={scope?.resourceId} scope={scope} />
+      </TabsContent>
+    </Tabs>
+  );
+}
 
 export function getActivityEventOptions(resourceType: ActivityFiltersState['resourceType']) {
   // Historical exception events remain readable in the audit trail.
@@ -177,8 +288,10 @@ function SearchSection() {
   };
 
   return (
-    <FilterBar>
+    <HistoryFilters
+      count={[query.resourceType !== 'All', query.resourceId, query.eventType !== 'All'].filter(Boolean).length}>
       <SelectField
+        aria-label="Resource type"
         value={query.resourceType}
         options={resourceOptions}
         onChange={handleResourceTypeChange}
@@ -201,6 +314,7 @@ function SearchSection() {
         />
       )}
       <SelectField
+        aria-label="Event type"
         value={query.eventType}
         options={eventOptions}
         onChange={handleEventChange}
@@ -208,7 +322,7 @@ function SearchSection() {
         allLabel="All Events"
         className={filterFieldClassName}
       />
-    </FilterBar>
+    </HistoryFilters>
   );
 }
 

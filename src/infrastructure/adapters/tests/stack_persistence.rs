@@ -372,6 +372,32 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .await
         .unwrap();
     assert_eq!(rollback.project_name, first_claim.project_name);
+    let attempt = format!("stack-{}-{}", created.id, rollback.row_version);
+    store
+        .fail_apply(actor, &rollback, "outcome unknown", true)
+        .await
+        .unwrap();
+    let (_, recovered) = store
+        .stale_apply_claims(i64::MAX, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|(_, claim)| claim.stack_id == created.id)
+        .unwrap();
+    assert_eq!(recovered.operation, "Rollback");
+    assert_eq!(recovered.row_version, rollback.row_version + 1);
+    let pending: (String, i64, Uuid) = sqlx::query_as(
+        "SELECT status,claimversion,releaseid FROM operationreceipts WHERE id=$1 AND finishedat IS NULL")
+        .bind(&attempt).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        pending,
+        (
+            "Unconfirmed".into(),
+            recovered.row_version,
+            rollback.release_id
+        )
+    );
+    let rollback = recovered;
     store
         .complete_apply(
             actor,
@@ -392,9 +418,11 @@ async fn stack_crud_releases_rollback_import_and_delete_are_transactional() {
         .unwrap();
 
     let rollback_info: serde_json::Value = sqlx::query_scalar(
-        "SELECT info::jsonb FROM activityevents WHERE resourceid=$1 AND eventtype='StackRollback' ORDER BY createdat DESC LIMIT 1",
+        "SELECT e.info::jsonb FROM activityevents e JOIN operationreceipts o ON o.activityid=e.id
+         WHERE e.resourceid=$1 AND e.eventtype='StackRollback' AND o.id=$2 AND o.status='Succeeded' AND o.finishedat IS NOT NULL",
     )
     .bind(created.id)
+    .bind(&attempt)
     .fetch_one(&pool)
     .await
     .unwrap();
@@ -1402,7 +1430,7 @@ async fn stack_edits_preserve_only_the_last_fully_applied_release() {
         "failed retry",
         "failed edit",
     ] {
-        let (_pool, store, actor, stack) = concurrency_fixture().await;
+        let (pool, store, actor, stack) = concurrency_fixture().await;
         let id = stack.id;
         let initial = stack.spec.as_ref().unwrap().compose_file();
         let apply = async |rollback, services| {
@@ -1422,6 +1450,22 @@ async fn stack_edits_preserve_only_the_last_fully_applied_release() {
                 .complete_apply(actor, &claim, &success, &[], None, None)
                 .await
                 .unwrap();
+            let receipt: (Uuid,String,String) = sqlx::query_as(
+              "SELECT releaseid,status,kind FROM operationreceipts WHERE activityid IS NOT NULL AND id=$1")
+              .bind(format!("stack-{id}-{}",claim.row_version)).fetch_one(&pool).await.unwrap();
+            assert_eq!(
+                receipt,
+                (
+                    claim.release_id,
+                    "Succeeded".into(),
+                    if rollback.is_some() {
+                        "Rollback"
+                    } else {
+                        "Stack"
+                    }
+                    .into()
+                )
+            );
             claim.spec
         };
         let state = async |action, status| {

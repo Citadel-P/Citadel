@@ -53,6 +53,7 @@ export interface LogViewerProps {
   logs: string | string[] | LogEntry[];
   emptyMessage?: string;
   autoScroll?: boolean;
+  focusFirstError?: boolean;
   className?: string;
   showTimestamps?: boolean;
   wrapLines?: boolean;
@@ -60,6 +61,8 @@ export interface LogViewerProps {
   allowWrap?: boolean;
   onClear?: () => void;
   enableSearch?: boolean;
+  onSearchOpen?: () => void;
+  renderToolbar?: (controls: React.ReactNode) => React.ReactNode;
   containerFilters?: string[];
   enableContainerFilter?: boolean;
 }
@@ -69,12 +72,12 @@ interface QuickActionProps {
   icon: React.ReactNode;
   active?: boolean;
   disabled?: boolean;
-  side?: 'left' | 'top' | 'right' | 'bottom';
+  inline?: boolean;
   onClick: () => void;
   ref?: React.Ref<HTMLButtonElement>;
 }
 
-const QuickAction = ({ label, icon, active, disabled, side = 'left', onClick, ref }: QuickActionProps) => (
+const QuickAction = ({ label, icon, active, disabled, inline, onClick, ref }: QuickActionProps) => (
   <TooltipProvider delayDuration={200}>
     <Tooltip>
       <TooltipTrigger asChild>
@@ -84,13 +87,16 @@ const QuickAction = ({ label, icon, active, disabled, side = 'left', onClick, re
           aria-label={label}
           disabled={disabled}
           size="icon-sm"
-          variant={active ? 'secondary' : 'outline'}
-          className={'rounded-full h-7 w-7 shadow-sm'}
+          aria-pressed={active}
+          variant={inline ? 'ghost' : active ? 'secondary' : 'outline'}
+          className={
+            inline ? cn('text-muted-foreground', active && 'bg-muted text-primary') : 'rounded-full h-7 w-7 shadow-sm'
+          }
           onClick={onClick}>
           {icon}
         </Button>
       </TooltipTrigger>
-      <TooltipContent side={side}>{label}</TooltipContent>
+      <TooltipContent side={inline ? 'top' : 'left'}>{label}</TooltipContent>
     </Tooltip>
   </TooltipProvider>
 );
@@ -139,6 +145,7 @@ function highlightLog(html: string, query: string) {
 }
 
 function LogSearch({
+  inline,
   query,
   current,
   total,
@@ -146,6 +153,7 @@ function LogSearch({
   onStep,
   onClose,
 }: {
+  inline: boolean;
   query: string;
   current: number;
   total: number;
@@ -158,13 +166,18 @@ function LogSearch({
 
   return (
     <div
+      data-slot="log-search"
       onKeyDown={(event) => {
         if (event.key === 'Escape') {
           event.stopPropagation();
           onClose();
         }
       }}
-      className="absolute top-0 right-full z-10 mr-2 w-[min(18rem,calc(100vw-8rem))] animate-in rounded-md bg-popover shadow-md duration-200 fade-in slide-in-from-right-8 motion-reduce:animate-none">
+      className={
+        inline
+          ? 'relative ml-auto w-full sm:max-w-sm'
+          : 'absolute top-0 right-full z-10 mr-2 w-[min(18rem,calc(100vw-8rem))] animate-in rounded-md bg-popover shadow-md duration-200 fade-in slide-in-from-right-8 motion-reduce:animate-none'
+      }>
       <Input
         ref={inputRef}
         aria-label="Search logs"
@@ -229,9 +242,9 @@ const LogRow = memo(
       <div
         ref={ref}
         data-index={index}
-        className={cn('flex gap-2 min-h-[1.2rem]', wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre')}>
+        className={cn('flex gap-2 min-h-[1.2rem]', wrapLines ? 'whitespace-pre-wrap wrap-anywhere' : 'whitespace-pre')}>
         {showTimestamps && log.timestamp && (
-          <span className="text-foreground/30 shrink-0 select-none tabular-nums">
+          <span className="text-muted-foreground shrink-0 select-none tabular-nums">
             {log.timestamp.includes('T') ? log.timestamp.split('T')[1].slice(0, 8) : log.timestamp}
           </span>
         )}
@@ -373,6 +386,7 @@ export const LogViewer = memo(
     logs,
     emptyMessage = 'No logs available...',
     autoScroll = true,
+    focusFirstError = false,
     className,
     showTimestamps: initialShowTimestamps = false,
     wrapLines: initialWrapLines = true,
@@ -380,6 +394,8 @@ export const LogViewer = memo(
     allowWrap = false,
     onClear,
     enableSearch = true,
+    onSearchOpen,
+    renderToolbar,
     containerFilters,
     enableContainerFilter,
   }: LogViewerProps) => {
@@ -520,7 +536,7 @@ export const LogViewer = memo(
     const revealCurrent = useEffectEvent(() => {
       if (matches.length > 0) showMatch(matches[currentMatch]);
     });
-    useEffect(() => revealCurrent(), [search]);
+    useEffect(() => revealCurrent(), [search, matches.length]);
 
     const stepMatch = (direction: 1 | -1) => {
       if (matches.length === 0) return;
@@ -543,94 +559,130 @@ export const LogViewer = memo(
     };
 
     useLayoutEffect(() => {
-      if (autoScroll && isAtBottom && scrollRef.current) {
+      if (autoScroll && isAtBottom && !searchOpen && scrollRef.current) {
         scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
       }
-    }, [filteredLogs.length, totalSize, autoScroll, isAtBottom, wrapLines, showTimestamps]);
+    }, [filteredLogs.length, totalSize, autoScroll, isAtBottom, searchOpen, wrapLines, showTimestamps]);
+
+    const focusedError = useRef(false);
+    useLayoutEffect(() => {
+      if (!focusFirstError || focusedError.current || !scrollRef.current) return;
+      const line = filteredLogs.findIndex((entry) => entry.severity === 'error');
+      if (line < 0) return;
+      focusedError.current = true;
+      virtualizer.scrollToIndex(line, { align: 'center' });
+    }, [filteredLogs, focusFirstError, virtualizer]);
 
     const hasActions = enableSearch || enableTimestamps || availableContainers.length > 0 || allowWrap || !!onClear;
 
-    return (
-      <div data-slot="log-viewer" className="grid h-full min-w-0 overflow-hidden rounded-md border text-xs">
-        <div
-          ref={scrollRef}
-          onScroll={handleScroll}
-          className={cn('col-start-1 row-start-1 min-h-0 min-w-0 max-h-150 overflow-auto', className)}>
-          <div className={cn('pl-4', hasActions ? 'pr-14' : 'pr-4', !wrapLines && 'w-max min-w-full')}>
-            {renderedLogs.length > 0 ? (
-              <>
-                <div style={{ height: rows[0]?.start ?? 0 }} aria-hidden />
-                {rows.map(({ index }) => (
-                  <LogRow
-                    key={index}
-                    ref={virtualizer.measureElement}
-                    index={index}
-                    log={filteredLogs[index]}
-                    showTimestamps={showTimestamps}
-                    wrapLines={wrapLines}
-                    query={matchingRows.has(index) ? search : ''}
-                    active={index === matches[currentMatch]}
-                  />
-                ))}
-                <div style={{ height: totalSize - (rows.at(-1)?.end ?? 0) }} aria-hidden />
-              </>
-            ) : (
-              <div className="py-4 text-muted-foreground italic">{emptyMessage}</div>
-            )}
+    const searchBox = searchOpen && (
+      <LogSearch
+        inline={!!renderToolbar}
+        query={query}
+        current={currentMatch}
+        total={matches.length}
+        onQueryChange={setQuery}
+        onStep={stepMatch}
+        onClose={closeSearch}
+      />
+    );
+    const controls = (
+      <>
+        {enableTimestamps && (
+          <QuickAction
+            inline={!!renderToolbar}
+            label="Timestamps"
+            icon={<Timer className="h-3.5 w-3.5" />}
+            active={showTimestamps}
+            onClick={() => setShowTimestamps(!showTimestamps)}
+          />
+        )}
+        {availableContainers.length > 0 && (
+          <LogContainerFilter
+            containers={availableContainers}
+            selectedContainers={selectedContainers}
+            onToggle={toggleContainerFilter}
+          />
+        )}
+        {allowWrap && (
+          <QuickAction
+            inline={!!renderToolbar}
+            label="Wrap Lines"
+            icon={<WrapText className="h-3.5 w-3.5" />}
+            active={wrapLines}
+            onClick={() => setWrapLines(!wrapLines)}
+          />
+        )}
+        {onClear && (
+          <QuickAction
+            inline={!!renderToolbar}
+            label="Clear Console"
+            icon={<Eraser className="h-3.5 w-3.5" />}
+            onClick={onClear}
+          />
+        )}
+        {enableSearch && (
+          <div className="relative">
+            {!renderToolbar && searchBox}
+            <QuickAction
+              inline={!!renderToolbar}
+              ref={searchButtonRef}
+              label="Search logs"
+              icon={<Search className="h-3.5 w-3.5" />}
+              active={searchOpen}
+              onClick={() => {
+                if (searchOpen) closeSearch();
+                else {
+                  setSearchOpen(true);
+                  onSearchOpen?.();
+                }
+              }}
+            />
           </div>
-        </div>
-        <div
-          className={cn(
-            'relative col-start-1 row-start-1 mr-1 flex flex-col gap-2 self-start justify-self-end p-2',
-            !hasActions && 'hidden',
-          )}>
-          {enableTimestamps && (
-            <QuickAction
-              label="Timestamps"
-              icon={<Timer className="h-3.5 w-3.5" />}
-              active={showTimestamps}
-              onClick={() => setShowTimestamps(!showTimestamps)}
-            />
-          )}
-          {availableContainers.length > 0 && (
-            <LogContainerFilter
-              containers={availableContainers}
-              selectedContainers={selectedContainers}
-              onToggle={toggleContainerFilter}
-            />
-          )}
-          {allowWrap && (
-            <QuickAction
-              label="Wrap Lines"
-              icon={<WrapText className="h-3.5 w-3.5" />}
-              active={wrapLines}
-              onClick={() => setWrapLines(!wrapLines)}
-            />
-          )}
-          {onClear && <QuickAction label="Clear Console" icon={<Eraser className="h-3.5 w-3.5" />} onClick={onClear} />}
-          {enableSearch && (
-            <div className="relative">
-              {searchOpen && (
-                <LogSearch
-                  query={query}
-                  current={currentMatch}
-                  total={matches.length}
-                  onQueryChange={setQuery}
-                  onStep={stepMatch}
-                  onClose={closeSearch}
-                />
+        )}
+      </>
+    );
+
+    return (
+      <>
+        {renderToolbar?.(controls)}
+        {renderToolbar && searchBox}
+        <div data-slot="log-viewer" className="grid h-full min-w-0 overflow-hidden rounded-md border text-xs">
+          <div
+            ref={scrollRef}
+            onScroll={handleScroll}
+            className={cn('col-start-1 row-start-1 min-h-0 min-w-0 max-h-150 overflow-auto', className)}>
+            <div
+              className={cn('pl-4', hasActions && !renderToolbar ? 'pr-14' : 'pr-4', !wrapLines && 'w-max min-w-full')}>
+              {renderedLogs.length > 0 ? (
+                <>
+                  <div style={{ height: rows[0]?.start ?? 0 }} aria-hidden />
+                  {rows.map(({ index }) => (
+                    <LogRow
+                      key={index}
+                      ref={virtualizer.measureElement}
+                      index={index}
+                      log={filteredLogs[index]}
+                      showTimestamps={showTimestamps}
+                      wrapLines={wrapLines}
+                      query={matchingRows.has(index) ? search : ''}
+                      active={index === matches[currentMatch]}
+                    />
+                  ))}
+                  <div style={{ height: totalSize - (rows.at(-1)?.end ?? 0) }} aria-hidden />
+                </>
+              ) : (
+                <div className="py-4 text-muted-foreground italic">{emptyMessage}</div>
               )}
-              <QuickAction
-                ref={searchButtonRef}
-                label="Search logs"
-                icon={<Search className="h-3.5 w-3.5" />}
-                active={searchOpen}
-                onClick={() => (searchOpen ? closeSearch() : setSearchOpen(true))}
-              />
+            </div>
+          </div>
+          {!renderToolbar && hasActions && (
+            <div className="relative col-start-1 row-start-1 mr-1 flex flex-col gap-2 self-start justify-self-end p-2">
+              {controls}
             </div>
           )}
         </div>
-      </div>
+      </>
     );
   },
 );

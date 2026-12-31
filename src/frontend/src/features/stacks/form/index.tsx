@@ -9,7 +9,7 @@ import {
   workloadConfigTab,
 } from '@/components/custom/workload-form-parts';
 import { GenericActionBarButtons } from '@/components/custom/action-bar';
-import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
+import { historyTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { ResourceRemovalActions } from '@/components/custom/resource-deletion';
 import { ImageUpdate } from '@/components/custom/image-update';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
@@ -46,7 +46,7 @@ import { hasCapability } from '@/lib/resource-capabilities';
 import { updateActionLabel } from '@/lib/workload-apply';
 import { AlertMessage } from '@/components/custom/alert-message';
 import { StateBadge } from '@/components/custom/state-badge';
-import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
+import { FailureActions, WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
 import { useStackInfoGroup } from './hooks/useStackInfoGroup';
 import { DataTable } from '@/components/ui/data-table';
 import { StockFeatures, CellContext, ColumnDef } from '@tanstack/react-table';
@@ -180,7 +180,7 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
         },
       },
       bindingsTab(ResourceBindingScope.Stack, StackBindingsTab),
-      activitiesTab('Stack'),
+      historyTab('Stack'),
     ],
     useData: function (id: string): ResourceFormDataHookResult {
       const { stack, isLoading, error, refetch, isFetching } = useStackGroup(id);
@@ -313,8 +313,12 @@ const StackLatestActivity = ({
     (latestActivity.info.$type === 'StackApplied' || latestActivity.info.$type === 'StackRollback')
   ) {
     return (
-      <AlertMessage title="Previous stack operation failed" date={latestActivity.createdAt} type="warning">
-        The stack is currently healthy. The last operation failed; see Activities for details.
+      <AlertMessage
+        title="Previous stack operation failed"
+        date={latestActivity.createdAt}
+        type="warning"
+        action={<FailureActions activityId={latestActivity.id} />}>
+        The stack is currently healthy. The last operation failed.
       </AlertMessage>
     );
   }

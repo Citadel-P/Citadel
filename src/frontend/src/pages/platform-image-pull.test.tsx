@@ -99,7 +99,7 @@ it('starts pulling from image details immediately and keeps one stream when navi
       await vi.dynamicImportSettled();
     });
     await user.click(await screen.findByRole('button', { name: 'Pull latest' }));
-    const sheet = await screen.findByRole('dialog', { name: 'Pull Image' });
+    const sheet = await screen.findByRole('dialog', { name: 'nginx:17' });
     await waitFor(() =>
       expect(requests).toEqual([{ platformId: 'platform-1', sourceImageId: imageId, imageTag: 'nginx:17' }]),
     );
@@ -111,7 +111,7 @@ it('starts pulling from image details immediately and keeps one stream when navi
       await vi.dynamicImportSettled();
     });
     await listed;
-    expect(screen.getByRole('dialog', { name: 'Pull Image' })).toBe(sheet);
+    expect(screen.getByRole('dialog', { name: 'nginx:17' })).toBe(sheet);
     expect(requests).toHaveLength(1);
     expect(aborted).toBe(false);
     finish();
@@ -119,7 +119,7 @@ it('starts pulling from image details immediately and keeps one stream when navi
       await navigate('/platforms/platform-1/images/aaaaaaaaaaaa');
     });
     expect(await screen.findByText('Image overview')).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Pull Image' })).toBe(sheet);
+    expect(screen.getByRole('dialog', { name: 'nginx:17' })).toBe(sheet);
     expect(requests).toHaveLength(1);
     expect(screen.queryByRole('link', { name: 'Review workload usage' })).not.toBeInTheDocument();
   } finally {

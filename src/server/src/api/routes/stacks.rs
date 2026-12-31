@@ -1169,10 +1169,10 @@ async fn apply(
     let principal = api_result(require_actor(principal), &headers)?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize::<policy::ApplyStack>(&state, &principal, input.id, &headers).await?;
-    let receiver = api_result(
+    let (version, receiver) = api_result(
         state
             .stacks
-            .apply_selected(
+            .apply_selected_tracked(
                 principal.actor_id,
                 principal.is_administrator(),
                 input.id,
@@ -1191,7 +1191,10 @@ async fn apply(
             .map_err(stack_error),
         &headers,
     )?;
-    Ok(progress_response(receiver))
+    Ok(crate::api::progress::tracked(
+        progress_response(receiver),
+        format!("stack-{}-{version}", input.id),
+    ))
 }
 
 #[utoipa::path(
@@ -1219,15 +1222,19 @@ async fn rollback(
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
     authorize::<policy::RollbackStack>(&state, &principal, input.stack_id, &headers).await?;
     let caller = stack_move_caller(&state, &principal, caller, true, &headers).await?;
-    let receiver = api_result(
+    let stack_id = input.stack_id;
+    let (version, receiver) = api_result(
         state
             .stacks
-            .rollback(caller, principal.is_administrator(), input.into())
+            .rollback_tracked(caller, principal.is_administrator(), input.into())
             .await
             .map_err(stack_error),
         &headers,
     )?;
-    Ok(progress_response(receiver))
+    Ok(crate::api::progress::tracked(
+        progress_response(receiver),
+        format!("stack-{stack_id}-{version}"),
+    ))
 }
 
 #[utoipa::path(

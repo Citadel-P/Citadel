@@ -211,7 +211,7 @@ changes that affect that resource:
 - rename;
 - deletion.
 
-The main **Activities** page can be filtered by User, Team, or Role. These
+The **History → Activities** view can be filtered by User, Team, or Role. These
 identity activity records are visible only to administrators.
 
 Activity records contain the affected enabled state, assignment identifiers,

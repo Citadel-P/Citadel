@@ -6,7 +6,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
@@ -18,7 +17,7 @@ import { useRead } from '@/lib/hooks';
 import { useAlertFeed } from '@/lib/context/app-context';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { jwtDecode } from 'jwt-decode';
-import { ArrowRight, Bell, BellOff, LogOut, User } from 'lucide-react';
+import { Bell, BellOff, LogOut, User } from 'lucide-react';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import { BreadcrumbTrail } from './breadcrumb';
@@ -27,6 +26,8 @@ import { useOpenAlertEventSheet } from '@/features/alerters/alert-events/alert-t
 import { CitadelIcons } from '@/lib/icons';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { cn, formatActivityEvent } from '@/lib/utils';
+import { HeaderFeed, HeaderFeedPreview, headerFeedClass, headerFeedRowClass } from './header-feed';
+import { OperationsPanel } from './operations/panel';
 import { LiveConnectionIndicator } from './live-connection-indicator';
 import { ThemeToggle } from './theme-toggle';
 import { quietIconButtonClass } from './quiet-icon-button';
@@ -51,6 +52,7 @@ export function Header() {
       </div>
       <div className="ml-auto flex items-center sm:gap-2">
         <GlobalSearch />
+        <OperationsPanel />
         <AlertBell />
         <ThemeToggle className={quietIconButtonClass} />
         <HeaderAccountMenu />
@@ -101,7 +103,6 @@ function HeaderAccountMenu() {
 }
 
 export function AlertBell() {
-  const navigate = useNavigate();
   const openAlertSheet = useOpenAlertEventSheet();
   const formatDateTime = useProfileDateTimeFormatter();
   const { unresolvedAlertCount, liveAlertEvents } = useAlertFeed();
@@ -133,46 +134,29 @@ export function AlertBell() {
           ) : null}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-96 max-w-[calc(100vw-1rem)] overflow-hidden p-0">
-        <DropdownMenuLabel className="flex items-center justify-between gap-3 px-4 py-3">
-          <span className="min-w-0">
-            <span className="block text-sm font-semibold">Alerts</span>
-            <span className="block text-xs font-normal text-muted-foreground">Recent unresolved events</span>
-          </span>
-          {unresolvedAlertCount > 0 ? (
-            <span className="shrink-0 rounded-full border bg-muted/50 px-2 py-0.5 text-2xs font-medium tabular-nums text-muted-foreground">
-              {unresolvedAlertCount} unresolved
-            </span>
-          ) : null}
-        </DropdownMenuLabel>
-        <DropdownMenuSeparator className="m-0" />
-        {latestEvents.length > 0 ? (
-          <div className="max-h-96 divide-y divide-border/60 overflow-y-auto">
-            {latestEvents.map((event) => (
-              <AlertEventPreview
-                key={event.id}
-                event={event}
-                formatDateTime={formatDateTime}
-                onOpen={() => openAlertSheet(event.id)}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center px-6 py-8 text-center">
-            <span className="mb-3 flex size-9 items-center justify-center rounded-full border bg-muted/40 text-muted-foreground">
-              <BellOff className="size-4" />
-            </span>
-            <span className="text-sm font-medium">No unresolved alerts</span>
-            <span className="mt-1 text-xs text-muted-foreground">New operational alerts will appear here.</span>
-          </div>
-        )}
-        <DropdownMenuSeparator className="m-0" />
-        <DropdownMenuItem
-          onClick={() => navigate('/alerts')}
-          className="h-10 justify-between rounded-none px-4 text-xs font-medium">
-          <span>View all alerts</span>
-          <ArrowRight className="size-3.5" />
-        </DropdownMenuItem>
+      <DropdownMenuContent align="end" collisionPadding={8} className={headerFeedClass}>
+        <HeaderFeed
+          menu
+          title="Alerts"
+          subtitle="Recent unresolved events"
+          counts={unresolvedAlertCount > 0 ? [unresolvedAlertCount + ' unresolved'] : []}
+          empty={{
+            icon: BellOff,
+            title: 'No unresolved alerts',
+            description: 'New operational alerts will appear here.',
+          }}
+          to="/alerts">
+          {latestEvents.length
+            ? latestEvents.map((event) => (
+                <AlertEventPreview
+                  key={event.id}
+                  event={event}
+                  formatDateTime={formatDateTime}
+                  onOpen={() => openAlertSheet(event.id)}
+                />
+              ))
+            : null}
+        </HeaderFeed>
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -192,42 +176,28 @@ function AlertEventPreview({
   const severityStyle = alertSeverityStyles[event.severity] ?? alertSeverityStyles[AlertSeverity.Info];
 
   return (
-    <DropdownMenuItem
-      onSelect={onOpen}
-      className="h-auto cursor-pointer items-center gap-3 rounded-none px-4 py-3 focus:bg-accent/60">
-      <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-full', resourceIconClassName)}>
-        <Icon className="size-3.5" />
-      </span>
-
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground">{formatActivityEvent(event.type)}</span>
-          <span
-            className="ml-auto shrink-0 text-2xs font-normal text-muted-foreground"
-            title={formatDateTime(event.createdAt, 'exact')}>
-            {formatDateTime(event.createdAt)}
-          </span>
-        </div>
-
-        <p className="mt-1 line-clamp-2 text-xs font-normal leading-4 text-muted-foreground">{event.message}</p>
-
-        <div className="mt-2 flex min-w-0 items-center gap-1.5 text-2xs font-normal">
-          <span className={cn('inline-flex shrink-0 items-center gap-1.5 font-medium', severityStyle.text)}>
-            <span className={cn('size-1.5 rounded-full', severityStyle.dot)} />
-            {event.severity}
-          </span>
-          <span className="size-0.5 shrink-0 rounded-full bg-border" />
-          <span className="truncate text-muted-foreground">
-            {event.resourceName || formatActivityEvent(event.resourceType)}
-          </span>
-          {event.status === AlertEventStatus.Acknowledged ? (
-            <>
-              <span className="size-0.5 shrink-0 rounded-full bg-border" />
-              <span className="shrink-0 text-muted-foreground">Acknowledged</span>
-            </>
-          ) : null}
-        </div>
-      </div>
+    <DropdownMenuItem onSelect={onOpen} className={cn(headerFeedRowClass, 'cursor-pointer focus:bg-accent/60')}>
+      <HeaderFeedPreview
+        icon={Icon}
+        iconClassName={resourceIconClassName}
+        title={formatActivityEvent(event.type)}
+        time={<span title={formatDateTime(event.createdAt, 'exact')}>{formatDateTime(event.createdAt)}</span>}
+        message={event.message}>
+        <span className={cn('inline-flex shrink-0 items-center gap-1.5 font-medium', severityStyle.text)}>
+          <span className={cn('size-1.5 rounded-full', severityStyle.dot)} />
+          {event.severity}
+        </span>
+        <span className="size-0.5 shrink-0 rounded-full bg-border" />
+        <span className="truncate text-muted-foreground">
+          {event.resourceName || formatActivityEvent(event.resourceType)}
+        </span>
+        {event.status === AlertEventStatus.Acknowledged ? (
+          <>
+            <span className="size-0.5 shrink-0 rounded-full bg-border" />
+            <span className="shrink-0 text-muted-foreground">Acknowledged</span>
+          </>
+        ) : null}
+      </HeaderFeedPreview>
     </DropdownMenuItem>
   );
 }

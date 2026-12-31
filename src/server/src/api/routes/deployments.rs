@@ -167,10 +167,10 @@ async fn apply_deployment(
             .await,
         &headers,
     )?;
-    let receiver = api_result(
+    let (version, receiver) = api_result(
         state
             .deployments
-            .apply(
+            .apply_tracked(
                 principal.actor_id,
                 principal.is_administrator(),
                 input.id,
@@ -180,7 +180,10 @@ async fn apply_deployment(
             .map_err(deployment_error),
         &headers,
     )?;
-    Ok(progress_response(receiver))
+    Ok(crate::api::progress::tracked(
+        progress_response(receiver),
+        format!("deployment-{}-{version}", input.id),
+    ))
 }
 
 fn progress_response(

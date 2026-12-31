@@ -100,6 +100,11 @@ export function useBreadcrumbItems() {
         continue;
       }
 
+      if (segment === 'activities' && i === 0) {
+        result.push({ title: 'History', link: pathAcc });
+        continue;
+      }
+
       // Known static collections
       if (segment === 'platforms') {
         result.push({ title: 'Platforms', link: '/platforms' });

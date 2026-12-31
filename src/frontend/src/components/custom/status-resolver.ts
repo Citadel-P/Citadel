@@ -434,6 +434,7 @@ export type StateBadgeKind =
   | 'license'
   | 'job'
   | 'run'
+  | 'operation'
   | 'security'
   | 'swarmNode'
   | 'swarmTask'
@@ -549,6 +550,12 @@ export const resolveBadgeTone = (value: StateBadgeValue, kind: StateBadgeKind): 
   }
   if (kind === 'activity') return getActivityStyle(normalized);
   if (kind === 'alertEvent') return getAlertEventStyle(normalized);
+  if (kind === 'operation') {
+    if (['starting', 'checking', 'review'].includes(normalized)) return 'queued';
+    if (normalized === 'cleaned') return 'success';
+    if (normalized === 'processing' || normalized === 'accepted') return 'info';
+    return getRunStyle(normalized);
+  }
   if (kind === 'run') return getRunStyle(normalized);
   return getDefaultStyle(normalized);
 };

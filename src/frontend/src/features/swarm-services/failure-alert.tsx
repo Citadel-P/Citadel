@@ -49,8 +49,7 @@ export const SwarmServiceFailureAlert = ({
         ? 'Service ownership conflict'
         : 'Service operation outcome unknown';
     message =
-      (operationState === review && result) ||
-      'Check the Service in Docker Swarm and review Activities before retrying.';
+      (operationState === review && result) || 'Check the Service in Docker Swarm and review History before retrying.';
   } else {
     title = !healthy
       ? 'Service operation failed'
@@ -61,7 +60,7 @@ export const SwarmServiceFailureAlert = ({
       (operationFailed && result) ||
       (!operationFailed && resource.updateMessage?.trim()) ||
       (healthy || !resource.dockerServiceId
-        ? 'Review the last operation in Activities for details.'
+        ? 'Review the last operation in History for details.'
         : 'Docker could not complete the Service rollout. Check the Runtime tasks for details.');
   }
 

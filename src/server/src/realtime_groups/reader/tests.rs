@@ -33,6 +33,29 @@ fn health_history_ignores_statistics_and_unrelated_state_patches() {
 }
 
 #[test]
+fn operation_logs_wake_only_the_selected_attempt_without_broadcasting_output() {
+    let hub = crate::realtime::RealtimeHub::new(8, Arc::new(crate::metrics::Metrics::default()));
+    let mut receiver = hub.subscribe();
+    let target = Uuid::now_v7();
+    let id = format!("stack-{target}-2");
+    hub.publish_operation_logs(&id);
+    let update = receiver.try_recv().unwrap();
+    assert_eq!(update.payload, json!({"operationId":id}));
+    assert!(
+        Group::parse(&format!("operation-logs:{id}"))
+            .unwrap()
+            .affected_by(&update)
+    );
+    for name in [
+        format!("operation-logs:stack-{target}-1"),
+        format!("operation:{id}"),
+        format!("stack:{target}"),
+    ] {
+        assert!(!Group::parse(&name).unwrap().affected_by(&update));
+    }
+}
+
+#[test]
 fn build_log_events_only_target_the_matching_run_group() {
     let run = Uuid::now_v7();
     let event = PublishedRuntimeEvent {

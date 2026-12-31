@@ -5,7 +5,7 @@ import {
   bindingsTab,
   workloadConfigTab,
 } from '@/components/custom/workload-form-parts';
-import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
+import { historyTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { WorkloadBindingNotice } from '@/components/custom/workload-binding-notice';
 import { cn } from '@/lib/utils';
 import { initialRuntimeTab } from '@/lib/monitoring-link';
@@ -44,7 +44,7 @@ import { useContainerInfoGroup } from '@/features/docker-resources/containers/ho
 import { DeploymentExec } from '@/features/docker-resources/containers/container-info/container-exec';
 import { DeploymentStats } from '@/features/docker-resources/containers/container-info/container-stats';
 import { AlertMessage } from '@/components/custom/alert-message';
-import { WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
+import { FailureActions, WorkloadActivityAlert } from '@/features/activities/workload-activity-alert';
 import { DeploymentLogs } from '@/features/docker-resources/containers/container-info/container-logs';
 import { hasCapability } from '@/lib/resource-capabilities';
 import { updateActionLabel } from '@/lib/workload-apply';
@@ -104,7 +104,7 @@ export const DeploymentFormComponents: RequiredFormComponents<DeploymentView> = 
         },
       },
       bindingsTab(ResourceBindingScope.Deployment, UploadedEnvironmentBindingsTab),
-      activitiesTab('Deployment'),
+      historyTab('Deployment'),
     ],
     useData: function (id: string): ResourceFormDataHookResult {
       const { deployment, isLoading, error, refetch, isFetching } = useDeploymentGroup(id);
@@ -187,8 +187,12 @@ const DeploymentLatestActivity = ({
     latestActivity.info.$type === 'DeploymentApplied'
   ) {
     return (
-      <AlertMessage title="Previous deployment attempt failed" date={latestActivity.createdAt} type="warning">
-        The container is currently healthy. The last deployment attempt failed; see Activities for details.
+      <AlertMessage
+        title="Previous deployment attempt failed"
+        date={latestActivity.createdAt}
+        type="warning"
+        action={<FailureActions activityId={latestActivity.id} />}>
+        The container is currently healthy. The last deployment attempt failed.
       </AlertMessage>
     );
   }
@@ -263,16 +267,14 @@ const DeploymentRuntime = ({ deployment }: { deployment: DeploymentView }) => {
         type="info"
         title={deployment.status === DeploymentStatus.Created ? 'Not deployed' : 'Container unavailable'}>
         {deployment.status === DeploymentStatus.Created
-          ? 'Apply this Deployment to create its container. Configuration and Activities are still available.'
-          : 'No container is currently linked. Review Activities for previous operations. Logs and inspection of a deleted container may no longer be available.'}
+          ? 'Apply this Deployment to create its container. Configuration and History are still available.'
+          : 'No container is currently linked. Review History for previous operations. Logs and inspection of a deleted container may no longer be available.'}
       </AlertMessage>
     );
   }
   if (error && [401, 403].includes(requestErrorStatus(error) ?? 0)) {
     return (
-      <AlertMessage type="warning">
-        {requestErrorMessage(error)} Review Activities for previous operations.
-      </AlertMessage>
+      <AlertMessage type="warning">{requestErrorMessage(error)} Review History for previous operations.</AlertMessage>
     );
   }
 
@@ -287,7 +289,7 @@ const DeploymentRuntime = ({ deployment }: { deployment: DeploymentView }) => {
               : 'Container details unavailable'
           }>
           {!online ? 'The Platform is offline.' : requestErrorMessage(error)} Container: {deployment.dockerContainerId}.
-          Retained statistics and Activities remain available. Any displayed container metadata is last known.
+          Retained statistics and History remain available. Any displayed container metadata is last known.
           {summary && dataUpdatedAt > 0 && (
             <span className="block mt-1">
               Details last loaded:{' '}

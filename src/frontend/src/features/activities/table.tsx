@@ -14,7 +14,7 @@ import { formatActivityTitle } from '@/lib/utils';
 const EMPTY_ROWS: ActivityView[] = [];
 
 type ActivitiesTableProps = {
-  pagedResult: PagedActivityView;
+  pagedResult: PagedActivityView | undefined;
   isLoading: boolean;
   displayTarget?: boolean;
   displayPagging?: boolean;

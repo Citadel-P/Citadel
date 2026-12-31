@@ -197,6 +197,14 @@ impl ScriptRepository for PostgresScriptRepository {
         self.list_runs_impl(script_id, limit)
     }
 
+    fn get_run_summary(
+        &self,
+        script_id: Uuid,
+        run_id: Uuid,
+    ) -> BoxFuture<'_, Result<ScriptRun, ScriptError>> {
+        self.get_run_summary_impl(script_id, run_id)
+    }
+
     fn get_run<'a>(
         &'a self,
         script_id: Uuid,

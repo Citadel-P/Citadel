@@ -26,13 +26,39 @@ impl ImageMutationStore for PostgresImageMutationStore {
     ) -> BoxFuture<'a, Result<PreparedImagePull, RuntimeCapabilityError>> {
         Box::pin(prepare(&self.0, registry, reference, self.1.as_deref()))
     }
-    fn persist_pull<'a>(
+    fn begin_pull<'a>(
         &'a self,
+        id: Uuid,
+        actor: Uuid,
+        platform: Uuid,
+        reference: &'a str,
+    ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
+        Box::pin(async move {
+            sqlx::query("INSERT INTO operationreceipts(id,actorid,kind,targetid,platformid,name) VALUES($1,$2,'Pull',$3,$3,$4)")
+                .bind(format!("pull-{id}")).bind(actor).bind(platform).bind(reference).execute(&self.0).await.map_err(db)?;
+            Ok(())
+        })
+    }
+    fn end_failed_pull(
+        &self,
+        id: Uuid,
+        uncertain: bool,
+    ) -> BoxFuture<'_, Result<(), RuntimeCapabilityError>> {
+        Box::pin(async move {
+            // A lost commit acknowledgement must not overwrite registered inventory.
+            sqlx::query("UPDATE operationreceipts SET status=$2,finishedat=clock_timestamp() WHERE id=$1 AND status='Running'")
+                .bind(format!("pull-{id}")).bind(if uncertain {"Unconfirmed"} else {"Failed"}).execute(&self.0).await.map_err(db)?;
+            Ok(())
+        })
+    }
+    fn persist_observed_pull<'a>(
+        &'a self,
+        operation: Option<Uuid>,
         platform: Uuid,
         registry: Option<Uuid>,
         image: &'a RuntimeImageSummary,
     ) -> BoxFuture<'a, Result<(), RuntimeCapabilityError>> {
-        Box::pin(persist(&self.0, platform, registry, image))
+        Box::pin(persist(&self.0, operation, platform, registry, image))
     }
     fn claim_deletion<'a>(
         &'a self,
@@ -218,6 +244,7 @@ fn normalize_reference(reference: &str) -> Result<String, RuntimeCapabilityError
 
 pub async fn persist(
     pool: &PgPool,
+    operation: Option<Uuid>,
     platform: Uuid,
     registry: Option<Uuid>,
     image: &RuntimeImageSummary,
@@ -260,6 +287,13 @@ pub async fn persist(
     // the old result. A null lastAttemptAt makes the background check due now.
     sqlx::query("UPDATE imageupdateobservations o SET attemptedat=clock_timestamp(),result=jsonb_build_object('reference',o.reference,'registryId',o.result->'registryId','status','NotChecked','reason','Image was pulled. A fresh update check is pending.','isStale',false) FROM images i WHERE o.imageid=i.id AND i.platformid=$1 AND i.dockerimageid=$2")
         .bind(platform).bind(&image.id).execute(&mut *tx).await.map_err(db)?;
+    if let Some(id) = operation {
+        let saved=sqlx::query("UPDATE operationreceipts SET status='Succeeded',finishedat=clock_timestamp() WHERE id=$1 AND platformid=$2 AND status='Running'")
+            .bind(format!("pull-{id}")).bind(platform).execute(&mut *tx).await.map_err(db)?;
+        if saved.rows_affected() != 1 {
+            return Err(failure("Image pull receipt is unavailable."));
+        }
+    }
     tx.commit().await.map_err(db)?;
     write.committed();
     Ok(())

@@ -5,10 +5,10 @@ import { serializeData } from '@/lib/serialize-data';
 import { ActivityConfiguration, ActivityConfigurationView } from './activity-configuration';
 import { TabActions } from './tab-actions';
 import { EmptyValue } from '@/features/tags/components';
-import { formatRunDuration } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
-import { memo, ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { OperationScope, Operations } from '@/lib/operations';
+import { memo, ReactNode, useContext, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import {
   ArrowRight,
@@ -19,7 +19,6 @@ import {
   GitBranch,
   GitCommitHorizontal,
   KeyRound,
-  Link2,
   LoaderCircle,
   NotepadText,
   RotateCw,
@@ -73,10 +72,11 @@ import { cn, formatActivityEvent, formatActivityTitle } from '@/lib/utils';
 import Loader from '../ui/loader';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
+import { SheetClose } from '@/components/ui/sheet';
 import { Label } from '@/components/ui/label';
 import { DetailSection } from './resource-detail';
 import { AlertMessage } from './alert-message';
-import { CitadelIcons } from '@/lib/icons';
+import { OperationsIcon } from '@/lib/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { StateIndicator } from './state-indicator';
 import { useBackupRunCompletion, useBackupRunDetail } from '@/hooks/useBackupRunDetail';
@@ -86,9 +86,9 @@ import { FindingList } from './finding-list';
 import { PolicyFindings } from './policy-findings';
 import { DockerTaskProgress, type DockerOperation } from './docker-task-progress';
 import { BackupRunSheet } from './backup-run-sheet';
-import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { TaskLogs } from './task-progress';
+import { OperationHeader } from './operation-header';
+import { SheetLinkActions } from './sheet-link-actions';
+import { OperationOutput, TaskLogs } from './task-progress';
 
 interface PullImageParams {
   platformId?: string;
@@ -152,69 +152,64 @@ export interface TaskSheetState {
 }
 
 interface TaskStreamLayoutProps {
-  title: string;
+  title?: string;
   refName: string;
-  type: ResourceType;
+  kind: DockerOperation | 'scriptRun' | 'swarmNodeAgents';
   state: StreamProgressState;
-  dockerProgress?: DockerOperation;
   platformName?: string | null;
   stages?: ReactNode;
   actions?: ReactNode;
 }
 
-function TaskStreamLayout({
-  title,
-  refName,
-  type,
-  state,
-  dockerProgress,
-  platformName,
-  stages,
-  actions,
-}: TaskStreamLayoutProps) {
-  const { status, elapsedMs } = state;
-  const running = !state.isSuccess && !state.error;
-  const resourceLabel = type === 'SwarmService' ? 'Swarm Service' : type;
-  const Icon = CitadelIcons[type] ?? CitadelIcons.Platform;
-  const iconClassName = getTaskStreamIconClassName(state);
-
+function TaskStreamLayout({ title, refName, kind, state, platformName, stages, actions }: TaskStreamLayoutProps) {
+  const operation = useContext(OperationScope);
+  if (operation?.renderDetails)
+    return operation.renderDetails({
+      logs: state.logs,
+      error: state.error,
+      actions,
+      policyFindings: state.policyFindings,
+      warnings: state.warnings,
+    });
+  const dockerProgress = kind === 'scriptRun' || kind === 'swarmNodeAgents' ? undefined : kind;
+  const { operationStatus, completionMessage } = state;
+  const status =
+    operationStatus !== 'Succeeded'
+      ? operationStatus
+      : kind === 'swarmService' && state.stage === 'Accepted'
+        ? 'Accepted'
+        : state.warnings.length
+          ? 'SucceededWithWarnings'
+          : 'Succeeded';
+  const failed = !!state.error && operationStatus !== 'Cancelled';
+  const output =
+    operation && kind !== 'swarmService' ? (
+      <OperationOutput
+        logs={
+          kind === 'pull' && completionMessage && !state.logs.some((entry) => entry.message === completionMessage)
+            ? [...state.logs, { message: completionMessage, severity: 'success' }]
+            : state.logs
+        }
+        live={state.isPending}
+        failed={failed}
+      />
+    ) : undefined;
   return (
     <>
-      <SheetHeader className="flex-row flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1 space-y-1">
-          <SheetTitle className="flex items-center gap-2">
-            <Icon aria-hidden className={cn('size-4 shrink-0', iconClassName)} />
-            <span className="min-w-0 wrap-anywhere">
-              {dockerProgress ? (
-                <>
-                  {running && title + ' '}
-                  {refName}
-                </>
-              ) : (
-                title
-              )}
-            </span>
-          </SheetTitle>
-          <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs wrap-anywhere">
-            {status === 'pending' && !dockerProgress && !stages && (
-              <LoaderCircle aria-hidden className="size-3.5 motion-safe:animate-spin" />
-            )}
-            {dockerProgress ? resourceLabel : refName}
-            {platformName && <span className="border-l pl-2">{platformName}</span>}
-          </SheetDescription>
-        </div>
-        <span
-          className="mt-1 inline-flex shrink-0 items-center gap-1.5 self-start text-xs text-muted-foreground tabular-nums"
-          title="Elapsed time">
-          <Clock aria-hidden className="size-3.5" />
-          <span>{formatRunDuration(elapsedMs)}</span>
-        </span>
-        {actions}
-      </SheetHeader>
+      <OperationHeader
+        kind={kind}
+        name={refName}
+        status={status}
+        action={title}
+        platform={platformName}
+        elapsedMs={state.elapsedMs}
+        actions={actions}
+      />
       {stages}
       {dockerProgress || state.policyFindings.length ? (
         <DockerTaskProgress
           operation={dockerProgress}
+          output={output}
           stage={state.stage}
           reportedFailure={state.reportedFailure}
           logs={state.logs}
@@ -226,28 +221,62 @@ function TaskStreamLayout({
           isPending={state.isPending}
         />
       ) : (
-        <div className="pt-0 pb-4 px-4">
-          <TaskLogs logs={state.logs} autoScroll enableSearch={false} />
-        </div>
+        <div className="pt-0 pb-4 px-4">{output ?? <TaskLogs logs={state.logs} autoScroll enableSearch={false} />}</div>
       )}
     </>
   );
 }
 
-function getTaskStreamIconClassName(state: StreamProgressState) {
-  if (state.error) return 'text-destructive';
-  if (!state.isSuccess) return 'text-primary';
-  if (state.status === 'warning') return 'text-status-warning';
-  if (state.status === 'success') return 'text-status-success';
-  return '';
+export function ActivityOperation({ activityId, inSheet = false }: { activityId: string; inSheet?: boolean }) {
+  const inspect = useContext(Operations)?.inspect;
+  const scope = useContext(OperationScope);
+  if (!inspect || scope || !activityId) return null;
+  return <LinkedOperation activityId={activityId} inSheet={inSheet} inspect={inspect} />;
 }
 
-function TaskActivityLayout({ activityId }: { activityId: string }) {
+function LinkedOperation({
+  activityId,
+  inSheet,
+  inspect,
+}: {
+  activityId: string;
+  inSheet: boolean;
+  inspect: (item: import('@/api/generated/api.types').OperationHistoryItem) => void;
+}) {
+  const { data, error } = useRead(
+    'listOperations',
+    { query: { activityId, pageSize: 1 } },
+    { retry: false, gcTime: 0, meta: { suppressErrorToast: true } },
+  );
+  const item = data?.data.items[0];
+  if (error || !item || item.activityId !== activityId) return null;
+  const button = (
+    <Button
+      type="button"
+      className="px-0 has-[>svg]:px-0"
+      variant="link"
+      size={inSheet ? 'xs' : 'sm'}
+      onClick={() => inspect(item)}>
+      {inSheet && <OperationsIcon aria-hidden className="size-3.5" />}
+      {inSheet ? 'View operation' : 'View logs'}
+    </Button>
+  );
+  return inSheet ? <SheetClose asChild>{button}</SheetClose> : button;
+}
+
+export function TaskActivityLayout({ activityId }: { activityId: string }) {
   const { data, isLoading, isError } = useRead('getActivity', { id: activityId });
 
-  if (isLoading) return <Loader />;
-
-  if (isError || !data) return <div className="p-8 text-center text-muted-foreground">Activity unavailable.</div>;
+  if (isLoading || isError || !data)
+    return (
+      <div className="p-8 text-center text-muted-foreground">
+        <SheetTitle className="sr-only">Activity</SheetTitle>
+        <SheetDescription className="sr-only">
+          {isLoading ? 'Loading activity' : 'Activity unavailable'}
+        </SheetDescription>
+        {isLoading ? <Loader /> : 'Activity unavailable.'}
+      </div>
+    );
   const activity = data.data;
   const releaseSource = getActivityReleaseSource(activity);
 
@@ -258,8 +287,11 @@ function TaskActivityLayout({ activityId }: { activityId: string }) {
           title={formatActivityTitle(activity)}
           eventId={activity.id}
           routePrefix="activities"
-          eventLabel="activity"
-        />
+          eventLabel="activity">
+          {['StackApplied', 'StackRollback', 'DeploymentApplied'].includes(activity.eventType) && (
+            <ActivityOperation activityId={activity.id} inSheet />
+          )}
+        </EventSheetTitle>
         <SheetDescription asChild>
           <div
             className={
@@ -431,32 +463,20 @@ function EventSheetTitle({
   eventId,
   routePrefix,
   eventLabel,
+  children,
 }: {
   title: string;
   eventId: string;
   routePrefix: 'alerts' | 'activities';
   eventLabel: 'alert' | 'activity';
+  children?: ReactNode;
 }) {
-  const [copiedLink, copyLink] = useCopyToClipboard(3000);
-  const shareUrl = `${window.location.origin}/${routePrefix}/${encodeURIComponent(eventId)}`;
-  const isCopied = copiedLink === shareUrl;
-
   return (
-    <div className="flex min-w-0 items-center gap-3 pr-8">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 pr-8">
       <SheetTitle className="truncate">{title}</SheetTitle>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-xs"
-            aria-label={isCopied ? `${eventLabel} link copied` : `Copy ${eventLabel} link`}
-            onClick={() => copyLink(shareUrl)}>
-            {isCopied ? <Check className="text-status-success" /> : <Link2 />}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{isCopied ? 'Link copied' : `Copy ${eventLabel} link`}</TooltipContent>
-      </Tooltip>
+      <SheetLinkActions label={eventLabel} path={`/${routePrefix}/${encodeURIComponent(eventId)}`}>
+        {children}
+      </SheetLinkActions>
     </div>
   );
 }
@@ -1761,13 +1781,18 @@ function PullImageTaskRenderer({ payload, type }: { payload: PullImageParams; ty
 }
 
 function PullImageRetries({ payload, type }: { payload: PullImageParams; type: ResourceType }) {
+  const operations = useContext(Operations);
   const [attempt, setAttempt] = useState({ payload, number: 0 });
   return (
     <PullImageAttempt
       key={attempt.number}
       payload={attempt.payload}
       type={type}
-      onRetry={(registryId) => setAttempt({ payload: { ...payload, registryId }, number: attempt.number + 1 })}
+      onRetry={(registryId) =>
+        operations
+          ? operations.start(type, { kind: 'pull', payload: { ...payload, registryId } })
+          : setAttempt({ payload: { ...payload, registryId }, number: attempt.number + 1 })
+      }
     />
   );
 }
@@ -1781,13 +1806,14 @@ function PullImageAttempt({
   type: ResourceType;
   onRetry: (registryId: string) => void;
 }) {
-  const { close } = useTaskSheet(type);
+  const sheet = useTaskSheet(type);
+  const close = useContext(OperationScope)?.close ?? sheet.close;
   const registryInputId = useId();
   const [registry, setRegistry] = useState<Pick<AuthorizedRegistryView, 'id' | 'name'>>();
   const state = useImagePullProgress(payload);
   const queryClient = useQueryClient();
   const { currentPlatform } = usePlatformContext();
-  const platformId = payload.platformId ?? currentPlatform?.id;
+  const [platformId] = useState(payload.platformId ?? currentPlatform?.id);
   useEffect(() => {
     if (state.isSuccess && !state.error)
       void queryClient.invalidateQueries({
@@ -1797,127 +1823,117 @@ function PullImageAttempt({
       });
   }, [state.isSuccess, state.error, queryClient, platformId]);
   return (
-    <>
-      <TaskStreamLayout
-        dockerProgress="pull"
-        title="Pulling"
-        platformName={currentPlatform?.id === platformId ? currentPlatform?.name : undefined}
-        refName={payload.imageTag}
-        type={type}
-        state={state}
-      />
-      {state.error && payload.sourceImageId && (
-        <div className="px-4 pb-4">
-          <DetailSection
-            title="Retry with container registry credentials"
-            description="Choose a container registry that matches this image’s host and has access to the repository."
-            icon={KeyRound}>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-              <div className="min-w-0 flex-1 space-y-2">
-                <Label htmlFor={registryInputId}>Container Registry</Label>
-                <ResourceSelectorField
-                  id={registryInputId}
-                  sourceType={LookupResourceType.Image}
-                  targetType={LookupResourceType.Registry}
-                  selected={registry}
-                  onSelect={setRegistry}
-                  placeholder="Select a container registry"
-                  className="max-w-none"
-                />
+    <OperationSheet>
+      <>
+        <TaskStreamLayout
+          kind="pull"
+          platformName={currentPlatform?.id === platformId ? currentPlatform?.name : undefined}
+          refName={payload.imageTag}
+          state={state}
+        />
+        {state.error && payload.sourceImageId && (
+          <div className="px-4 pb-4">
+            <DetailSection
+              title="Retry with container registry credentials"
+              description="Choose a container registry that matches this image’s host and has access to the repository."
+              icon={KeyRound}>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <Label htmlFor={registryInputId}>Container Registry</Label>
+                  <ResourceSelectorField
+                    id={registryInputId}
+                    sourceType={LookupResourceType.Image}
+                    targetType={LookupResourceType.Registry}
+                    selected={registry}
+                    onSelect={setRegistry}
+                    placeholder="Select a container registry"
+                    className="max-w-none"
+                  />
+                </div>
+                <Button
+                  className="w-full shrink-0 sm:w-auto"
+                  disabled={
+                    !registry ||
+                    currentPlatform?.id !== platformId ||
+                    !currentPlatform?.capabilities?.canRead ||
+                    !currentPlatform.capabilities.canPull
+                  }
+                  onClick={() => {
+                    if (registry) onRetry(registry.id);
+                  }}>
+                  <RotateCw className="size-4" aria-hidden="true" />
+                  Retry pull
+                </Button>
               </div>
-              <Button
-                className="w-full shrink-0 sm:w-auto"
-                disabled={
-                  !registry ||
-                  currentPlatform?.id !== platformId ||
-                  !currentPlatform?.capabilities?.canRead ||
-                  !currentPlatform.capabilities.canPull
-                }
-                onClick={() => {
-                  if (registry) onRetry(registry.id);
-                }}>
-                <RotateCw className="size-4" aria-hidden="true" />
-                Retry pull
-              </Button>
-            </div>
-            <div className="flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-xs leading-relaxed text-muted-foreground">
-                Only images published to a container registry can be pulled.
-              </p>
-              <Button variant="link" size="sm" className="h-auto shrink-0 self-start p-0 text-xs" asChild>
-                <Link to="/registries" onClick={close}>
-                  Manage Container Registries
-                  <ArrowRight className="size-3.5" aria-hidden="true" />
-                </Link>
-              </Button>
-            </div>
-          </DetailSection>
-        </div>
-      )}
-    </>
+              <div className="flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  Only images published to a container registry can be pulled.
+                </p>
+                <Button variant="link" size="sm" className="h-auto shrink-0 self-start p-0 text-xs" asChild>
+                  <Link to="/registries" onClick={close}>
+                    Manage Container Registries
+                    <ArrowRight className="size-3.5" aria-hidden="true" />
+                  </Link>
+                </Button>
+              </div>
+            </DetailSection>
+          </div>
+        )}
+      </>
+    </OperationSheet>
   );
 }
 
-function ApplyDeployTaskRenderer({ payload, type }: { payload: DeployParams; type: ResourceType }) {
+function ApplyDeployTaskRenderer({ payload }: { payload: DeployParams; type: ResourceType }) {
   const state = useApplyDeploymentProgress(payload);
   return (
-    <TaskStreamLayout
-      dockerProgress="deploy"
-      title="Deploying"
-      platformName={payload.platformName}
-      refName={payload.name}
-      type={type}
-      state={state}
-    />
+    <OperationSheet>
+      <TaskStreamLayout kind="deploy" platformName={payload.platformName} refName={payload.name} state={state} />
+    </OperationSheet>
   );
 }
 
-function SwarmServiceTaskRenderer({ payload, type }: { payload: SwarmServiceMutationParams; type: ResourceType }) {
+function SwarmServiceTaskRenderer({ payload }: { payload: SwarmServiceMutationParams; type: ResourceType }) {
   const state = useSwarmServiceProgress(payload);
   const title =
-    payload.action === 'scale' ? 'Scaling' : payload.action === 'force-update' ? 'Restarting tasks for' : 'Deploying';
+    payload.action === 'scale'
+      ? 'Scale service'
+      : payload.action === 'force-update'
+        ? 'Restart tasks'
+        : 'Deploy service';
   return (
-    <TaskStreamLayout
-      dockerProgress="swarm"
-      platformName={payload.platformName}
-      title={title}
-      refName={payload.name}
-      type={type}
-      state={state}
-    />
+    <OperationSheet>
+      <TaskStreamLayout
+        kind="swarmService"
+        platformName={payload.platformName}
+        title={title}
+        refName={payload.name}
+        state={state}
+      />
+    </OperationSheet>
   );
 }
 
-function ApplyStackTaskRenderer({ payload, type }: { payload: StackDeployParams; type: ResourceType }) {
+function ApplyStackTaskRenderer({ payload }: { payload: StackDeployParams; type: ResourceType }) {
   const state = useApplyStackProgress(payload);
   return (
-    <TaskStreamLayout
-      dockerProgress="stack"
-      title="Deploying"
-      platformName={payload.platformName}
-      refName={payload.name}
-      type={type}
-      state={state}
-    />
+    <OperationSheet>
+      <TaskStreamLayout kind="stack" platformName={payload.platformName} refName={payload.name} state={state} />
+    </OperationSheet>
   );
 }
 
-function RollbackStackTaskRenderer({ payload, type }: { payload: StackRollbackParams; type: ResourceType }) {
+function RollbackStackTaskRenderer({ payload }: { payload: StackRollbackParams; type: ResourceType }) {
   const state = useRollbackStackProgress(payload);
   const refName = payload.version ? `${payload.name} · v${payload.version}` : payload.name;
   return (
-    <TaskStreamLayout
-      dockerProgress="rollback"
-      title="Rolling back"
-      platformName={payload.platformName}
-      refName={refName}
-      type={type}
-      state={state}
-    />
+    <OperationSheet>
+      <TaskStreamLayout kind="stackRollback" platformName={payload.platformName} refName={refName} state={state} />
+    </OperationSheet>
   );
 }
 
-function RecoveredBackupRun({
+export function RecoveredBackupRun({
   name,
   id,
   policyId,
@@ -1957,39 +1973,73 @@ function RecoveredBackupRun({
   );
 }
 
+// The caller may have lost Execute since starting the stream. Refresh
+// capabilities only while the user is looking at the cancellation action.
+function LiveRunCancel({
+  kind,
+  ownerId,
+  runId,
+}: {
+  kind: 'script' | 'backup' | 'restore';
+  ownerId: string;
+  runId: string;
+}) {
+  const operation = useContext(OperationScope);
+  const owner = useRead(
+    kind === 'script' ? 'getScript' : 'getBackupPolicy',
+    { id: ownerId },
+    {
+      enabled: !!operation,
+      refetchOnMount: 'always',
+      retry: false,
+      meta: { suppressErrorToast: true },
+    },
+  );
+  if (operation && (owner.isFetching || owner.error || !owner.data?.data.capabilities?.canExecute)) return null;
+  return kind === 'script' ? (
+    <RunCancelButton kind="script" runId={runId} scriptId={ownerId} />
+  ) : (
+    <RunCancelButton kind={kind} runId={runId} />
+  );
+}
+
 function BackupRunTaskRenderer({ payload }: { payload: BackupRunParams; type: ResourceType }) {
   const { state, event } = useBackupRunProgress(payload);
   const id = isFinalRunStatus(event?.status) ? event?.runId : undefined;
   const run = useRead('getBackupRun', { id }, { enabled: !!id });
   if (state.error && !id && event?.runId) {
     return (
-      <RecoveredBackupRun
-        name={payload.name}
-        id={event.runId}
-        policyId={payload.id}
-        trigger={payload.trigger ?? 'Manual'}
-        canCancel
-      />
+      <OperationSheet>
+        <RecoveredBackupRun
+          name={payload.name}
+          id={event.runId}
+          policyId={payload.id}
+          trigger={payload.trigger ?? 'Manual'}
+          canCancel
+        />
+      </OperationSheet>
     );
   }
   return (
-    <BackupRunSheet
-      name={payload.name}
-      actions={
-        state.isPending &&
-        !state.error &&
-        !id &&
-        event?.runId && <RunCancelButton key={event.runId} kind="backup" runId={event.runId} />
-      }
-      trigger={payload.trigger ?? 'Manual'}
-      status={state.error && !id ? undefined : (event?.status ?? undefined)}
-      backup={run.data?.data}
-      unavailable={run.isError}
-      live={!id && !state.error}
-      elapsedMs={state.elapsedMs}
-      streamError={state.error}
-      logs={state.logs}
-    />
+    <OperationSheet>
+      <BackupRunSheet
+        name={payload.name}
+        actions={
+          state.isPending &&
+          !state.error &&
+          !id &&
+          event?.runId && <LiveRunCancel key={event.runId} kind="backup" ownerId={payload.id} runId={event.runId} />
+        }
+        trigger={payload.trigger ?? 'Manual'}
+        status={state.error && !id ? undefined : (event?.status ?? undefined)}
+        backup={run.data?.data}
+        unavailable={run.isError}
+        live={!id && !state.error}
+        elapsedMs={state.elapsedMs}
+        streamError={state.error}
+        logs={state.logs}
+      />
+    </OperationSheet>
   );
 }
 
@@ -2017,35 +2067,46 @@ function BackupRestoreRunTaskRenderer({ payload }: { payload: BackupRestoreRunPa
   const run = useRead('getBackupRestoreRun', { id }, { enabled: !!id });
   if (state.error && !id && event?.restoreRunId) {
     return (
-      <RecoveredBackupRun
-        name={payload.name}
-        id={event.restoreRunId}
-        policyId={payload.policyId}
-        restoring
-        canCancel={payload.canCancel}
-      />
+      <OperationSheet>
+        <RecoveredBackupRun
+          name={payload.name}
+          id={event.restoreRunId}
+          policyId={payload.policyId}
+          restoring
+          canCancel={payload.canCancel}
+        />
+      </OperationSheet>
     );
   }
   return (
-    <BackupRunSheet
-      restoring
-      actions={
-        payload.canCancel &&
-        event?.status !== 'Processing' &&
-        state.isPending &&
-        !state.error &&
-        !id &&
-        event?.restoreRunId && <RunCancelButton key={event.restoreRunId} kind="restore" runId={event.restoreRunId} />
-      }
-      name={payload.name}
-      status={state.error && !id ? undefined : (event?.status ?? undefined)}
-      restore={run.data?.data}
-      unavailable={run.isError}
-      live={!id && !state.error}
-      elapsedMs={state.elapsedMs}
-      streamError={state.error}
-      logs={state.logs}
-    />
+    <OperationSheet>
+      <BackupRunSheet
+        restoring
+        actions={
+          payload.canCancel &&
+          event?.status !== 'Processing' &&
+          state.isPending &&
+          !state.error &&
+          !id &&
+          event?.restoreRunId && (
+            <LiveRunCancel
+              key={event.restoreRunId}
+              kind="restore"
+              ownerId={payload.policyId}
+              runId={event.restoreRunId}
+            />
+          )
+        }
+        name={payload.name}
+        status={state.error && !id ? undefined : (event?.status ?? undefined)}
+        restore={run.data?.data}
+        unavailable={run.isError}
+        live={!id && !state.error}
+        elapsedMs={state.elapsedMs}
+        streamError={state.error}
+        logs={state.logs}
+      />
+    </OperationSheet>
   );
 }
 
@@ -2071,44 +2132,58 @@ function ScriptRunTaskRenderer({ payload }: { payload: ScriptRunParams; type: Re
   const { state, event } = useScriptRunProgress(payload);
   const status = event?.status;
   const active = status === 'Queued' || status === 'Running';
-  const title = payload.mode === 'test' ? 'Test Action' : 'Run Action';
+  const title = payload.mode === 'test' ? 'Test Script' : 'Run Script';
+  const progress =
+    state.operationStatus === 'Cancelled'
+      ? 'cancelled'
+      : state.reportedFailure
+        ? 'failed'
+        : state.operationStatus === 'Succeeded'
+          ? 'complete'
+          : active && state.isPending && !state.error
+            ? 'active'
+            : undefined;
   return (
-    <TaskStreamLayout
-      title={title}
-      refName={payload.name}
-      type="Script"
-      state={state}
-      stages={
-        state.isPending &&
-        !state.error &&
-        active && (
-          <div className="mx-4 mb-3 rounded-lg border bg-background px-4 py-3">
-            <StepIndicator
-              label="Script stages"
-              progress="active"
-              currentStep={status}
-              steps={[
-                { id: 'Queued', title: 'Queue' },
-                { id: 'Running', title: 'Execute' },
-              ]}
-            />
-          </div>
-        )
-      }
-      actions={
-        state.isPending &&
-        !state.error &&
-        active &&
-        event?.runId && <RunCancelButton key={event.runId} kind="script" runId={event.runId} scriptId={payload.id} />
-      }
-    />
+    <OperationSheet>
+      <TaskStreamLayout
+        title={title}
+        refName={payload.name}
+        kind="scriptRun"
+        state={state}
+        stages={
+          progress && (
+            <div className="mx-4">
+              <StepIndicator
+                label="Script stages"
+                progress={progress}
+                currentStep={state.stage ?? (status === 'Rejected' ? 'Queued' : 'Running')}
+                steps={[
+                  { id: 'Queued', title: 'Queue' },
+                  { id: 'Running', title: 'Execute' },
+                ]}
+              />
+            </div>
+          )
+        }
+        actions={
+          state.isPending &&
+          !state.error &&
+          active &&
+          event?.runId && <LiveRunCancel key={event.runId} kind="script" runId={event.runId} ownerId={payload.id} />
+        }
+      />
+    </OperationSheet>
   );
 }
 
 function SwarmNodeAgentsTaskRenderer({ payload }: { payload: SwarmNodeAgentParams; type: ResourceType }) {
   const state = useSwarmNodeAgentProgress(payload);
   const title = `${payload.action[0].toUpperCase()}${payload.action.slice(1)} node data plane`;
-  return <TaskStreamLayout title={title} refName={payload.name} type="Platform" state={state} />;
+  return (
+    <OperationSheet>
+      <TaskStreamLayout title={title} refName={payload.name} kind="swarmNodeAgents" state={state} />
+    </OperationSheet>
+  );
 }
 
 function ActivityTaskRenderer({ payload }: { payload: Pick<ActivityView, 'id'>; type: ResourceType }) {
@@ -2134,6 +2209,65 @@ const taskRenderers: Record<string, (props: { payload: any; type: ResourceType }
   activity: ActivityTaskRenderer,
   alertEvent: AlertEventTaskRenderer,
 };
+
+export function OperationSheet({ children }: { children: ReactNode }) {
+  const operation = useContext(OperationScope);
+  if (!operation) return children;
+  if (!operation.selected) return null;
+  return <SelectedOperationSheet>{children}</SelectedOperationSheet>;
+}
+
+function SelectedOperationSheet({ children }: { children: ReactNode }) {
+  const operation = useContext(OperationScope)!;
+  const [showActivity, setShowActivity] = useState(false);
+  const side = operation.inspecting || showActivity ? 'top' : 'bottom';
+  return (
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open) operation.close();
+      }}>
+      <SheetContent
+        onOpenAutoFocus={(event) => {
+          // Keep the first log action's tooltip from intercepting Escape.
+          event.preventDefault();
+          if (event.target instanceof HTMLElement) event.target.focus();
+        }}
+        onEscapeKeyDown={(event) => {
+          if (event.target instanceof Element && event.target.closest('[data-slot="log-search"]'))
+            event.preventDefault();
+        }}
+        onMinimize={operation.minimize}
+        side={side}
+        className={cn(
+          'outline-none mx-auto max-h-[90dvh] w-300 max-w-full overflow-y-auto motion-reduce:animate-none',
+          side === 'top' ? 'rounded-b-md' : 'rounded-t-md',
+        )}>
+        {showActivity && operation.activityId ? (
+          <>
+            <div className="pl-4 pt-3">
+              <Button size="sm" variant="outline" onClick={() => setShowActivity(false)}>
+                Back to logs
+              </Button>
+            </div>
+            <TaskActivityLayout activityId={operation.activityId} />
+          </>
+        ) : (
+          <OperationScope.Provider
+            value={{ ...operation, viewActivity: operation.activityId ? () => setShowActivity(true) : undefined }}>
+            {children}
+          </OperationScope.Provider>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+// The renderer owns the stream. Only its presentation unmounts on dismissal.
+export function LiveTask({ type, task }: { type: ResourceType; task: TaskSpec }) {
+  const Renderer = taskRenderers[task.kind];
+  return <Renderer payload={task.payload} type={type} />;
+}
 
 export const TaskSheet = memo(function TaskSheet({ type, onClose }: { type: ResourceType; onClose?: () => void }) {
   const { state, close } = useTaskSheet(type);
@@ -2229,6 +2363,8 @@ function useApplyDeploymentProgress(params: DeployParams) {
     pendingMessage: 'Preparing the container image…',
     getStage: (item) => {
       switch (item.status) {
+        case 'Pulling':
+          return 'image';
         case 'Configuring':
           return 'configure';
         case 'Applying':
@@ -2257,6 +2393,7 @@ function useSwarmServiceProgress(params: SwarmServiceMutationParams) {
     pendingMessage: 'Preparing the service…',
     successMessage: 'Swarm Service request processed',
     errorMessageDefault: 'Swarm Service operation failed',
+    getStage: (item) => (item.isCompleted ? item.stage : undefined),
     getCompletionMessage: (item) => (item.isCompleted && !item.errorMessage ? (item.message ?? undefined) : undefined),
     getError: (item) => item.errorMessage,
     getPolicyFinding: (item) => (item.stage === 'PolicyFinding' ? item.message : undefined),
@@ -2288,12 +2425,9 @@ function useSwarmNodeAgentProgress(params: SwarmNodeAgentParams) {
   });
 }
 
-// Only Citadel's system messages delimit Compose work. Its service output can interleave.
+// Core supplies stage transitions independently of Docker output.
 function getStackStage(item: StackStreamItem) {
-  if (item.type === 'StdOut' || item.type === 'StdErr') return 'apply';
-  if (item.type !== 'SystemMessage') return;
-  if (item.progressMessage === 'Submitting Stack deployment to Docker...') return 'apply';
-  if (item.progressMessage === 'Saving Stack release...') return 'save';
+  return item.stage ?? undefined;
 }
 
 function useStackStreamReconciliation(stackId: string, settled: boolean) {
@@ -2499,6 +2633,7 @@ function useScriptRunProgress(params: ScriptRunParams) {
     request,
     successMessage,
     onStatus: setEvent,
+    getStage: (item) => (item.status === 'Queued' || item.status === 'Running' ? item.status : undefined),
     getCompletionMessage: (item) => (item.status === 'Succeeded' ? successMessage : undefined),
     unconfirmedMessage: 'The stream ended before Citadel confirmed the outcome. Check Runs before retrying.',
     errorMessageDefault: mode === 'test' ? 'Failed to run script test' : 'Failed to run script',

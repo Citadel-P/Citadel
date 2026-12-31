@@ -197,7 +197,7 @@ separately after the rollout.
 
 For ongoing review, **Policy findings** shows coverage and the next check.
 Citadel schedules the next check 15 minutes after the last complete check
-for each managed workload. **Platform Protections Changed** in **Activity**
+for each managed workload. **Platform Protections Changed** in **History → Activities**
 records policy edits.
 
 The host has its own maintenance cycle. On supported Linux hosts with

@@ -134,3 +134,54 @@ pub struct ActivitySummary {
     pub info: serde_json::Value,
     pub created_at: DateTime<Utc>,
 }
+
+/// A minimal receipt for a stream without a native run detail API.
+pub struct OperationReceipt {
+    pub id: String,
+    pub kind: String,
+    pub target_id: Uuid,
+    pub platform_id: Uuid,
+    pub name: String,
+    pub platform_name: Option<String>,
+    pub status: String,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub activity_id: Option<Uuid>,
+    pub release_id: Option<Uuid>,
+}
+
+/// A single attempt, projected from the receipt or the owning feature's run.
+pub struct OperationRecord {
+    pub id: String,
+    pub kind: String,
+    pub resource_type: ActivityResourceType,
+    pub resource_name: Option<String>,
+    pub actor_type: Option<String>,
+    pub actor_name: Option<String>,
+    pub resource_id: Uuid,
+    pub name: String,
+    pub platform_name: Option<String>,
+    pub status: String,
+    pub trigger: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: Option<DateTime<Utc>>,
+    pub activity_id: Option<Uuid>,
+}
+pub struct OperationPage {
+    pub items: Vec<OperationRecord>,
+    pub total_count: i64,
+}
+#[derive(Default)]
+pub struct OperationFilter {
+    pub resource_type: Option<String>,
+    pub resource_id: Option<Uuid>,
+    pub platform_id: Option<Uuid>,
+    pub kind: Option<String>,
+    pub status: Option<String>,
+    pub since: Option<DateTime<Utc>>,
+    pub until: Option<DateTime<Utc>>,
+    pub id: Option<String>,
+    pub activity_id: Option<Uuid>,
+    pub page: i32,
+    pub page_size: i32,
+}

@@ -32,8 +32,10 @@ During **Register**, Citadel checks Docker's inventory and saves the image recor
 Wait for confirmation before using the image. Expand **Technical logs** for details.
 The logs open automatically if the pull fails and details are available.
 
-Closing the pull sheet or losing its connection cancels the manual pull request. Docker may already have downloaded
-some or all of the image, so refresh inventory before retrying.
+You can close the pull sheet or navigate away while Core continues the pull.
+Open [Operations](/resources#follow-an-operation) to check that attempt again.
+If Citadel cannot confirm the result, refresh **Images** on the target Platform
+before retrying. Docker may have downloaded the image before registration finished.
 
 Pulling downloads an image; it does not start a container or update an existing
 application. Use a [Deployment](/resources/deployments#image-source) to run

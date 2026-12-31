@@ -79,7 +79,7 @@ beforeEach(() => {
     }),
     http.post('*/api/v1/stacks/sops', async ({ request }) => {
       const input = (await request.json()) as StackSopsReviewRequest;
-      review(input);
+      await review(input);
       return HttpResponse.json({
         files: [file],
         revision: 'inputs',
@@ -292,9 +292,17 @@ it.each(['WebEditor', 'Host', 'Git'])(
     await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
     await user.click(await screen.findByRole('combobox', { name: 'Credential' }));
     expect(screen.queryByText('Import age key')).toBeNull();
+    // Hold the review response until the pending state has been observed.
+    let finishReview!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishReview = resolve;
+    });
+    review.mockReturnValueOnce(pending);
     await user.click(await screen.findByRole('option', { name: /new-key/ }));
     const save = screen.getByRole('button', { name: 'Save changes' });
+    await waitFor(() => expect(review.mock.lastCall?.[0].spec.sops?.credentialId).toBe('new'));
     expect(save).toBeDisabled();
+    finishReview();
     await waitFor(() => expect(save).toBeEnabled());
     expect(review.mock.lastCall![0]).toMatchObject({
       test: true,

@@ -1,3 +1,5 @@
+#[path = "support/operation_logs.rs"]
+mod operation_logs;
 #[path = "support/tag_filters.rs"]
 mod tag_filters;
 use axum::{
@@ -255,6 +257,9 @@ async fn deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle() {
             Arc::new(citadel_adapters::persistence::postgres::deployments::bindings::PostgresDeploymentBindingResolver::new(pool.clone(), protector.clone()).unwrap()),
             CancellationToken::new(),
         )
+        .with_operation_logs(citadel_activities::operation_logs::OperationLogs::new(
+            Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())), |_| {}
+        ))
         .with_alerts(alerts.clone()),
     );
     let app = deployments::router(DeploymentsHttpState {
@@ -347,10 +352,28 @@ async fn deployment_endpoints_enforce_auth_and_persist_the_crud_lifecycle() {
         Some(json!({"id":deployment_id,"recreate":false})),
     )
     .await;
+    let attempt = apply_response.headers()["x-citadel-operation-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
     let apply_status = apply_response.status();
     let progress = response_json(apply_response).await;
     assert_eq!(apply_status, StatusCode::OK, "{progress}");
     assert!(applied.load(Ordering::Acquire));
+    operation_logs::wait_for_terminal(&pool, &attempt).await;
+    let saved: Vec<String> = sqlx::query_scalar(
+        "SELECT message FROM operationlogs WHERE operationid=$1 ORDER BY sequence",
+    )
+    .bind(&attempt)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        saved
+            .iter()
+            .any(|message| message == "Saving deployment result...")
+    );
+    assert_eq!(saved.last().unwrap(), "Deployment is now running.");
     assert_eq!(
         progress.as_array().unwrap().last().unwrap()["progressMessage"],
         "Deployment is now running."

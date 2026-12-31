@@ -6019,6 +6019,72 @@ export interface OidcProvidersView {
   providers: OidcProviderView[];
 }
 
+export interface OperationHistoryItem {
+  /** @format uuid */
+  activityId?: string | null;
+  actorName?: string | null;
+  actorType?: ActorType | null;
+  /** @format date-time */
+  finishedAt?: string | null;
+  id: string;
+  kind: string;
+  name: string;
+  platformName?: string | null;
+  /** @format uuid */
+  resourceId: string;
+  resourceName?: string | null;
+  resourceType: ActivityResourceType;
+  /** @format date-time */
+  startedAt: string;
+  status: string;
+  trigger?: string | null;
+}
+
+export interface OperationHistoryView {
+  items: OperationHistoryItem[];
+  /** @format int64 */
+  totalCount: number;
+}
+
+export interface OperationLogEntryView {
+  /** @format date-time */
+  createdAt: string;
+  kind: string;
+  message: string;
+  /** @format int32 */
+  sequence: number;
+  severity: string;
+  stage?: string | null;
+  truncated: boolean;
+}
+
+export interface OperationLogPage {
+  entries: OperationLogEntryView[];
+  expired: boolean;
+  hasMore: boolean;
+  id: string;
+}
+
+export interface OperationReceiptView {
+  /** @format uuid */
+  activityId?: string | null;
+  /** @format date-time */
+  finishedAt?: string | null;
+  id: string;
+  kind: string;
+  name: string;
+  /** @format uuid */
+  platformId: string;
+  platformName?: string | null;
+  /** @format uuid */
+  releaseId?: string | null;
+  /** @format date-time */
+  startedAt: string;
+  status: string;
+  /** @format uuid */
+  targetId: string;
+}
+
 export interface OverrideWorkload {
   /** @min 0 */
   count: number;
@@ -9203,6 +9269,7 @@ export interface StackStreamItem {
   service?: string | null;
   severity?: string | null;
   stackStatus?: StackReleaseStatus | null;
+  stage?: string | null;
   type: StackApplyEventType;
 }
 
@@ -17676,6 +17743,114 @@ export class Api<
     /**
      * No description
      *
+     * @tags Activities
+     * @name ListOperations
+     * @summary List accessible operation attempts, newest first
+     * @request GET:/api/v1/operations
+     * @secure
+     * @response `200` `OperationHistoryView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    listOperations: (
+      query?: {
+        resourceType?: string;
+        /** @format uuid */
+        resourceId?: string;
+        /** @format uuid */
+        platformId?: string;
+        kind?: string;
+        status?: string;
+        /** @format date-time */
+        since?: string;
+        /** @format date-time */
+        until?: string;
+        id?: string;
+        /** @format uuid */
+        activityId?: string;
+        /** @format int32 */
+        page?: number;
+        /** @format int32 */
+        pageSize?: number;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<OperationHistoryView, ProblemDetails>({
+        path: `/api/v1/operations`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Activities
+     * @name GetOperationReceipt
+     * @summary Reopen your exact workload or image pull attempt
+     * @request GET:/api/v1/operations/{id}
+     * @secure
+     * @response `200` `OperationReceiptView` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getOperationReceipt: (id: string, params: RequestParams = {}) =>
+      this.request<OperationReceiptView, ProblemDetails>({
+        path: `/api/v1/operations/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Activities
+     * @name GetOperationLogs
+     * @summary Read a page of 64 log entries or the full retained output
+     * @request GET:/api/v1/operations/{id}/logs
+     * @secure
+     * @response `200` `OperationLogPage` Success
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getOperationLogs: (
+      id: string,
+      query?: {
+        /** @format int32 */
+        before?: number;
+        /** Request the full retained attempt for search or export. Exclusive with before. */
+        all?: boolean;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<OperationLogPage, ProblemDetails>({
+        path: `/api/v1/operations/${id}/logs`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
      * @tags Platforms
      * @name DeletePlatforms
      * @summary Delete Platform registrations
@@ -21911,10 +22086,19 @@ export class Api<
      * @response `500` `ProblemDetails` Internal Server Error
      * @response `default` `ProblemDetails` Request failed
      */
-    getScriptRun: (id: string, runId: string, params: RequestParams = {}) =>
+    getScriptRun: (
+      id: string,
+      runId: string,
+      query?: {
+        /** Omit script source and logs. */
+        summary?: boolean;
+      },
+      params: RequestParams = {},
+    ) =>
       this.request<ScriptRunView, ProblemDetails>({
         path: `/api/v1/scripts/${id}/runs/${runId}`,
         method: "GET",
+        query: query,
         secure: true,
         format: "json",
         ...params,

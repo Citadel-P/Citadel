@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 import { byteTransform } from '@/lib/bytes.helper';
 import type { PullLayer, useStreamProgress } from '@/lib/hooks';
 import { AlertMessage } from './alert-message';
@@ -67,13 +67,13 @@ const operations = {
     ],
   },
   stack: { label: 'Stack stages', steps: stackSteps('Deploy') },
-  rollback: { label: 'Rollback stages', steps: stackSteps('Rollback') },
+  stackRollback: { label: 'Rollback stages', steps: stackSteps('Rollback') },
 };
-export type DockerOperation = keyof typeof operations | 'swarm';
+export type DockerOperation = keyof typeof operations | 'swarmService';
 
 function progressLabel(operation: DockerOperation, message?: string) {
   if (message === 'Submitting Stack deployment to Docker...') {
-    return operation === 'rollback' ? 'Restoring the selected release…' : 'Deploying services to Docker…';
+    return operation === 'stackRollback' ? 'Restoring the selected release…' : 'Deploying services to Docker…';
   }
   return message?.slice(0, 160) || 'Waiting for Docker…';
 }
@@ -86,6 +86,7 @@ const policyReceipt =
 
 export const DockerTaskProgress = memo(function DockerTaskProgress({
   operation,
+  output,
   stage,
   reportedFailure,
   logs,
@@ -95,7 +96,7 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
   isPending,
   error,
   completionMessage,
-}: { operation?: DockerOperation } & Pick<
+}: { operation?: DockerOperation; output?: ReactNode } & Pick<
   Progress,
   | 'stage'
   | 'reportedFailure'
@@ -108,11 +109,13 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
   | 'completionMessage'
 >) {
   const receipt = completionMessage?.match(policyReceipt);
-  const result = error || (receipt ? `${receipt[1]} successfully.` : completionMessage);
+  const result = receipt ? `${receipt[1]} successfully.` : completionMessage;
   const details = warnings.filter((message) => message !== completionMessage);
   const notices =
-    !operation || operation === 'swarm' ? logs.filter((log) => log.severity === 'info').map((log) => log.message) : [];
-  const stepper = operation && operation !== 'swarm' && operations[operation];
+    !operation || operation === 'swarmService'
+      ? logs.filter((log) => log.severity === 'info').map((log) => log.message)
+      : [];
+  const stepper = operation && operation !== 'swarmService' && operations[operation];
   const current = logs.at(-1);
   const progress = completionMessage
     ? 'complete'
@@ -124,14 +127,19 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
   const hasDetails = logs.length > 1 || (current && current.message !== error && current.message !== completionMessage);
   return (
     <div className="min-w-0 space-y-3 px-4 pb-4">
-      {result && (
-        <AlertMessage type={error ? 'error' : warnings.length ? 'warning' : 'success'} defaultExpanded>
-          <span role={error ? 'alert' : 'status'} className="font-medium wrap-anywhere text-foreground">
-            {result}
+      {error && (
+        <AlertMessage type="error" defaultExpanded>
+          <span role="alert" className="font-medium wrap-anywhere text-foreground">
+            {error}
           </span>
         </AlertMessage>
       )}
-      {operation === 'swarm' && progress === 'active' && (
+      {!error && result && !output && (
+        <p role="status" className="text-sm wrap-anywhere">
+          {result}
+        </p>
+      )}
+      {operation === 'swarmService' && progress === 'active' && (
         <TaskProgress
           label={
             current?.severity === 'warning' || current?.severity === 'info'
@@ -141,7 +149,7 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
         />
       )}
       {stepper && progress && (
-        <div className="space-y-3 rounded-lg border bg-background px-4 py-3">
+        <div className="space-y-3">
           <StepIndicator
             steps={stepper.steps}
             label={stepper.label}
@@ -166,12 +174,17 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
       )}
       <PolicyFindings findings={policyFindings} reportedCount={receipt ? Number(receipt[2]) : undefined} />
       {details.length > 0 && (
-        <AlertMessage type="warning" title="Warnings" defaultExpanded>
-          <ul className="max-h-40 overflow-auto space-y-1 wrap-anywhere">
-            {details.map((message) => (
-              <li key={message}>{message}</li>
-            ))}
-          </ul>
+        <AlertMessage type="warning" defaultExpanded>
+          <details open>
+            <summary className="cursor-pointer font-medium text-status-warning-foreground">
+              {details.length} {details.length === 1 ? 'warning' : 'warnings'}
+            </summary>
+            <ul className="mt-1 max-h-40 overflow-auto space-y-1 wrap-anywhere text-foreground">
+              {details.map((message) => (
+                <li key={message}>{message}</li>
+              ))}
+            </ul>
+          </details>
         </AlertMessage>
       )}
       {notices.length > 0 && (
@@ -179,7 +192,7 @@ export const DockerTaskProgress = memo(function DockerTaskProgress({
           <div className="whitespace-pre-wrap wrap-anywhere">{notices.join('\n')}</div>
         </AlertMessage>
       )}
-      {hasDetails && <TechnicalLogs logs={logs} live={isPending} failed={!!error} />}
+      {output ?? (hasDetails && <TechnicalLogs logs={logs} live={isPending} failed={!!error} />)}
     </div>
   );
 });

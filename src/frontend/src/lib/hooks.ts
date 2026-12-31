@@ -1,3 +1,4 @@
+import { OperationScope } from './operations';
 import { ownsErrorFeedback, runWithProgress } from '@/lib/action-feedback';
 import { notifyRequestError, requestErrorStatus, responseError } from '@/lib/request-error';
 import { resources } from '@/api/generated/resources';
@@ -340,9 +341,11 @@ const usePulledStream = (
   onMutate?: () => void,
   method: 'POST' | 'DELETE' = 'POST',
   suppressErrorToast = false,
+  identityRef?: React.RefObject<string | undefined>,
 ) => {
   const { apiClient } = useApiClientContext();
   const { accessToken } = useAuthContext();
+  const report = useContext(OperationScope)?.report;
 
   const mutationFn = async (param: PulledStreamProps & Cancellable) => {
     const { signal, ...body } = param;
@@ -363,6 +366,11 @@ const usePulledStream = (
 
     if (!response.ok) throw await responseError(response);
 
+    const operationId = response.headers?.get?.('x-citadel-operation-id');
+    if (operationId && report && identityRef) {
+      identityRef.current = operationId;
+      report({ id: operationId });
+    }
     const reader = response.body?.getReader();
     if (!reader) {
       throw new Error('ReadableStream is not supported or response body is null');
@@ -403,6 +411,7 @@ const usePulledStream = (
 
   const { mutate, mutateAsync, isPending, isSuccess, error } = useMutation({
     mutationFn,
+    ...(report && { gcTime: 0, retry: false, networkMode: 'always' as const }),
     onMutate,
     meta: { suppressErrorToast },
   });
@@ -440,6 +449,7 @@ const pullLayerStatus =
 export interface StreamProgressState {
   stage?: string;
   reportedFailure: boolean;
+  operationStatus: 'Running' | 'Succeeded' | 'Failed' | 'Cancelled' | 'Unconfirmed';
   layers?: PullLayer[];
   completionMessage?: string;
   logs: StreamLogEntry[];
@@ -675,6 +685,13 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   getCompletionMessage,
   method,
 }: UseStreamProgressOptions<TRequest, TItem>): StreamProgressState & { start: (input: TRequest) => Promise<void> } {
+  const operation = useContext(OperationScope);
+  const report = operation?.report;
+  const visible = operation?.selected ?? true;
+  const [initialRequest] = useState(request);
+  const submission = report ? initialRequest : request;
+  const nativeStatus = useRef<string | undefined>(undefined);
+  const nativeId = useRef<string | undefined>(undefined);
   const [history, setHistory] = useState<StreamLogEntry[]>([]);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [policyFindings, setPolicyFindings] = useState<string[]>([]);
@@ -685,7 +702,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
   const layersChanged = useRef(false);
   const [layers, setLayers] = useState<PullLayer[]>();
   const [stage, setStage] = useState<string>();
-  const [reportedFailure, setReportedFailure] = useState(false);
+  const [failure, setFailure] = useState<'Failed' | 'Cancelled'>();
   const [terminalMessage, setTerminalMessage] = useState<string>();
   const bufferRef = useRef('');
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -805,6 +822,17 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
                 type?: string;
                 severity?: string | null;
               };
+              const native = item as { runId?: string; restoreRunId?: string };
+              const run = native.restoreRunId ?? native.runId;
+              if (report && run && nativeId.current && run !== nativeId.current) {
+                setInternalError('Unexpected operation ID. Check the original run for its result.');
+                return true;
+              }
+              if (run && (nativeId.current !== run || (item.status && nativeStatus.current !== item.status))) {
+                nativeId.current = run;
+                nativeStatus.current = item.status;
+                report?.({ id: run, stage: item.status });
+              }
               const { id, status, progress, progressMessage, stream, message, type } = item;
               if (status) onStatus?.(item);
               const errorMessage = getError?.(item);
@@ -823,9 +851,10 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
                     if (key.startsWith('compose:')) updatedActive.delete(key);
                   }
                 }
-                newHistory.push({ message: errorMessage, severity: 'error' });
+                const cancelled = status === 'Cancelled' || nativeStatus.current === 'Cancelled';
+                newHistory.push({ message: errorMessage, severity: cancelled ? undefined : 'error' });
                 setInternalError(errorMessage);
-                setReportedFailure(true);
+                setFailure(cancelled ? 'Cancelled' : 'Failed');
                 continue;
               }
 
@@ -985,6 +1014,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
       compactImagePullOutput,
       getError,
       getIsComplete,
+      report,
       getStage,
       getCompletionMessage,
       getMessageSeverity,
@@ -1000,7 +1030,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     layersChanged.current = false;
     setLayers(undefined);
     setStage(undefined);
-    setReportedFailure(false);
+    setFailure(undefined);
     setTerminalMessage(undefined);
     setPolicyFindings((previous) => (previous.length ? [] : previous));
     setWarnings((previous) => (previous.length ? [] : previous));
@@ -1013,7 +1043,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     error: streamError,
     mutate,
     mutateAsync,
-  } = usePulledStream(handleChunkReceived, endpoint, resetTimer, method, suppressErrorToast);
+  } = usePulledStream(handleChunkReceived, endpoint, resetTimer, method, suppressErrorToast, nativeId);
 
   const outcomeError =
     internalError ||
@@ -1032,24 +1062,55 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     return combined;
   }, [history, activeItems, isPending, outcomeError, pendingMessage]);
 
+  // A capped browser history cannot support whole-attempt search. Keep
+  // draining the original stream while the viewer follows saved output.
+  const historyLimited = history.length >= MAX_STREAM_HISTORY_ENTRIES;
+  useEffect(() => {
+    if (historyLimited) report?.({ historyLimited: true });
+  }, [historyLimited, report]);
+
   // Advisory findings are displayed separately from the operation outcome.
   const hasWarning = warnings.length > 0;
 
+  const code = requestErrorStatus(streamError) ?? 0;
+  const operationStatus = outcomeError
+    ? (failure ?? (code >= 400 && code < 500 ? 'Failed' : 'Unconfirmed'))
+    : isSuccess
+      ? 'Succeeded'
+      : 'Running';
+
   useEffect(() => {
-    if (request) {
+    if (!report || (!isPending && !isSuccess && !streamError)) return;
+    report({
+      status: isPending ? 'Running' : operationStatus,
+      ...(stage && { stage }),
+      warning: hasWarning,
+      error: outcomeError,
+    });
+  }, [report, stage, isPending, isSuccess, operationStatus, outcomeError, hasWarning, streamError]);
+
+  useEffect(() => {
+    if (submission) {
       const controller = new AbortController();
       abortControllerRef.current = controller;
       startRef.current = null;
-      mutate({ ...request, signal: controller.signal });
+      // A discarded StrictMode mount must never submit a durable mutation.
+      const submit = () => mutate({ ...submission, signal: controller.signal });
+      if (report)
+        queueMicrotask(() => {
+          if (!controller.signal.aborted) submit();
+        });
+      else submit();
     }
     return () => abortControllerRef.current?.abort();
-  }, [mutate, request]);
+  }, [mutate, submission, report]);
 
   useEffect(() => {
     let intervalId: number | undefined;
 
     if (isPending) {
       if (startRef.current == null) startRef.current = performance.now();
+      if (!visible) return;
 
       intervalId = window.setInterval(() => {
         if (layersChanged.current) {
@@ -1067,7 +1128,7 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     return () => {
       if (intervalId) window.clearInterval(intervalId);
     };
-  }, [isPending]);
+  }, [isPending, visible]);
 
   useEffect(() => {
     if (isSuccess && !outcomeError && successMessage) {
@@ -1096,7 +1157,8 @@ export function useStreamProgress<TRequest extends PulledStreamProps, TItem>({
     policyFindings,
     layers,
     stage,
-    reportedFailure,
+    reportedFailure: !!failure,
+    operationStatus,
     completionMessage: isSuccess && !outcomeError ? (terminalMessage ?? successMessage) : undefined,
     isPending,
     isSuccess,

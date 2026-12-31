@@ -433,6 +433,12 @@ impl PostgresStackRepository {
                 operation: operation.to_owned(),
                 service_names: options.service_names,
             };
+            sqlx::query("INSERT INTO operationreceipts(id,actorid,kind,targetid,platformid,name,claimversion,releaseid)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8)")
+                .bind(format!("stack-{id}-{}",claim.row_version)).bind(actor.value())
+                .bind(if claim.operation=="Rollback" {"Rollback"} else {"Stack"})
+                .bind(id).bind(platform_id).bind(&claim.name).bind(claim.row_version).bind(release_id)
+                .execute(&mut *tx).await.map_err(storage)?;
             sqlx::query("SELECT pg_notify($1, '')")
                 .bind(citadel_runtime::RuntimeSignal::StackRecovery.channel())
                 .execute(&mut *tx)
@@ -686,7 +692,7 @@ impl PostgresStackRepository {
                 }
                 release["Source"] = git;
             }
-            insert_snapshot_activity(
+            let activity_id = insert_snapshot_activity(
                 &mut tx,
                 self.protector.as_deref(),
                 claim.platform_id,
@@ -703,6 +709,19 @@ impl PostgresStackRepository {
                     ActivityStatus::Success
                 },
                 |stack| apply_info(claim, stack, result),
+            )
+            .await?;
+            finish_receipt(
+                &mut tx,
+                claim,
+                activity_id,
+                if failed {
+                    "Failed"
+                } else if has_findings {
+                    "Warning"
+                } else {
+                    "Succeeded"
+                },
             )
             .await?;
             webhooks::settle(&mut tx, claim, None).await?;
@@ -740,7 +759,21 @@ impl PostgresStackRepository {
             if may_have_applied {
                 mark_mixed_files(&mut tx, claim).await?;
             }
-            if !keep_claim {
+            if keep_claim {
+                // Recovery takes the next version of this claim. The public attempt ID
+                // stays at the admission version even across multiple timeouts.
+                sqlx::query(
+                    "UPDATE operationreceipts SET claimversion=claimversion+1,status='Unconfirmed'
+                    WHERE targetid=$1 AND claimversion=$2 AND actorid=$3
+                    AND kind IN ('Stack','Rollback') AND finishedat IS NULL",
+                )
+                .bind(claim.stack_id)
+                .bind(claim.row_version)
+                .bind(claim.actor_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?;
+            } else {
                 release_pending_namespace(&mut tx, claim).await?;
                 webhooks::settle(&mut tx, claim, webhook_failure).await?;
                 let snapshot = stack_snapshot(
@@ -772,7 +805,7 @@ impl PostgresStackRepository {
                         notices: Vec::new(),
                     },
                 );
-                insert_snapshot_activity(
+                let activity_id = insert_snapshot_activity(
                     &mut tx,
                     self.protector.as_deref(),
                     claim.platform_id,
@@ -785,11 +818,27 @@ impl PostgresStackRepository {
                     |stack| apply_info(claim, stack, result),
                 )
                 .await?;
+                finish_receipt(&mut tx, claim, activity_id, "Failed").await?;
             }
             tx.commit().await.map_err(storage)?;
             Ok(())
         })
     }
+}
+
+// Git resolution may have advanced the release after admission.
+async fn finish_receipt(
+    tx: &mut Transaction<'_, Postgres>,
+    claim: &StackOperationClaim,
+    activity: Uuid,
+    status: &str,
+) -> Result<(), StackError> {
+    sqlx::query("UPDATE operationreceipts SET status=$4,releaseid=$5,activityid=$6,finishedat=clock_timestamp()
+        WHERE targetid=$1 AND claimversion=$2 AND actorid=$3
+        AND kind IN ('Stack','Rollback') AND finishedat IS NULL")
+        .bind(claim.stack_id).bind(claim.row_version).bind(claim.actor_id).bind(status)
+        .bind(claim.release_id).bind(activity).execute(&mut **tx).await.map_err(storage)?;
+    Ok(())
 }
 impl PostgresStackRepository {
     pub(super) fn stale_apply_claims_impl(
@@ -798,7 +847,12 @@ impl PostgresStackRepository {
         limit: i64,
     ) -> BoxFuture<'_, Result<Vec<(ActorId, StackOperationClaim)>, StackError>> {
         Box::pin(async move {
-            sqlx::query("SELECT s.id,s.name,s.rowversion,s.applyservices,s.controltriggeredby,s.currentstackreleaseid,r.platformid,r.spec,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.controlstate='Processing' AND s.containeroperationid IS NULL AND s.controlstartedat <= $1 AND r.status='Applying' AND s.controltriggeredby IS NOT NULL ORDER BY s.controlstartedat,s.id LIMIT $2")
+            sqlx::query("SELECT s.id,s.name,s.rowversion,s.applyservices,s.controltriggeredby,s.currentstackreleaseid,r.platformid,r.spec,p.platformdescriptor,
+                CASE WHEN o.kind='Rollback' THEN 'Rollback' ELSE 'Apply' END AS operation
+                FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid
+                LEFT JOIN operationreceipts o ON o.targetid=s.id AND o.claimversion=s.rowversion AND o.actorid=s.controltriggeredby
+                    AND o.kind IN ('Stack','Rollback') AND o.finishedat IS NULL
+                WHERE s.controlstate='Processing' AND s.containeroperationid IS NULL AND s.controlstartedat <= $1 AND r.status='Applying' AND s.controltriggeredby IS NOT NULL ORDER BY s.controlstartedat,s.id LIMIT $2")
                 .bind(started_before).bind(limit).fetch_all(&self.pool).await.map_err(storage)?.into_iter().map(|row| {
                     let id:Uuid=row.try_get("id").map_err(storage)?;
                     let spec=read_spec(self.protector.as_deref(), row.try_get("spec").map_err(storage)?)?;
@@ -806,7 +860,7 @@ impl PostgresStackRepository {
                     let platform_type=crate::persistence::postgres::platforms::classification::platform_kind(descriptor.get("$type").and_then(Value::as_str).unwrap_or("Docker")).map_err(storage)?;
                     let name:String=row.try_get("name").map_err(storage)?;
                     let actor=ActorId::new(row.try_get("controltriggeredby").map_err(storage)?);
-                    Ok((actor,StackOperationClaim {registry_association:None, stack_id:id,release_id:row.try_get("currentstackreleaseid").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,project_name:spec.common().project_name.clone().unwrap_or_else(|| normalize_project_name(&name,id)),platform_type,spec,row_version:row.try_get("rowversion").map_err(storage)?,actor_id:actor.value(),name,operation:"Apply".to_owned(),service_names:row.try_get("applyservices").map_err(storage)? }))
+                    Ok((actor,StackOperationClaim {registry_association:None, stack_id:id,release_id:row.try_get("currentstackreleaseid").map_err(storage)?,platform_id:row.try_get("platformid").map_err(storage)?,project_name:spec.common().project_name.clone().unwrap_or_else(|| normalize_project_name(&name,id)),platform_type,spec,row_version:row.try_get("rowversion").map_err(storage)?,actor_id:actor.value(),name,operation:row.try_get("operation").map_err(storage)?,service_names:row.try_get("applyservices").map_err(storage)? }))
                 }).collect()
         })
     }

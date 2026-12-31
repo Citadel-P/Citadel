@@ -1,4 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { requestErrorStatus } from '@/lib/request-error';
+import { clearOperations } from '@/lib/operations';
 import { jwtDecode } from 'jwt-decode';
 import { useEffect, useCallback, useReducer, useRef } from 'react';
 import { useApiClientContext } from '@/api/api-client-context';
@@ -55,6 +57,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode }> = ({ childre
         identity = JSON.stringify([apiClient.baseUrl, claims.iss, claims.sub]);
       }
       if (!token || identity !== identityRef.current) {
+        if (!token || identityRef.current) clearOperations();
         authEpoch.current += 1;
         identityRef.current = identity;
         // Cancellation takes effect synchronously. Removing the cache also prevents
@@ -113,6 +116,7 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode }> = ({ childre
     if (authState.status !== 'loading') return;
     if (!isSetupReady || setupError) return;
     if (requiresSetup) {
+      clearOperations();
       dispatch({ type: 'INIT_FAILED' });
       return;
     }
@@ -127,12 +131,14 @@ export const AuthProvider: React.FC<{ children?: React.ReactNode }> = ({ childre
           if (newToken) {
             applyToken(newToken);
           } else {
+            clearOperations();
             dispatch({ type: 'INIT_FAILED' });
           }
         }
       } catch (err) {
         console.error('Bootstrap refresh failed:', err);
         if (!signal.aborted) {
+          if ([401, 403].includes(requestErrorStatus(err) ?? 0)) clearOperations();
           dispatch({ type: 'INIT_FAILED' });
         }
       }

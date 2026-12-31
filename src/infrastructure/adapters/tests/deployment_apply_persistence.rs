@@ -84,6 +84,19 @@ async fn failed_first_apply_survives_inventory_and_rename_until_retry() {
         .complete_apply(actor, &retry, &runtime, None, &[])
         .await
         .unwrap();
+    let attempts: Vec<(i64,String,Uuid)> = sqlx::query_as(
+        "SELECT claimversion,status,activityid FROM operationreceipts WHERE targetid=$1 ORDER BY claimversion")
+        .bind(id).fetch_all(&pool).await.unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(
+        (attempts[0].0, attempts[0].1.as_str()),
+        (claim.row_version, "Failed")
+    );
+    assert_eq!(
+        (attempts[1].0, attempts[1].1.as_str()),
+        (retry.row_version, "Succeeded")
+    );
+    assert_ne!(attempts[0].2, attempts[1].2);
     assert!(
         !store
             .get_authorized(actor, true, id)

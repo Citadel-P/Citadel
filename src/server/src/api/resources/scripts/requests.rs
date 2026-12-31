@@ -89,6 +89,12 @@ pub(crate) struct RenameInput {
 }
 
 #[derive(Deserialize, Default)]
+pub(crate) struct RunQuery {
+    #[serde(default)]
+    pub(crate) summary: bool,
+}
+
+#[derive(Deserialize, Default)]
 pub(crate) struct LimitQuery {
     pub(crate) limit: Option<usize>,
 }

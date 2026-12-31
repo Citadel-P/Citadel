@@ -4,7 +4,8 @@ import { AuthorizedProject, QueueBuildTrigger } from '@/api/generated/api.types'
 import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useActionMutation, useRead } from '@/lib/hooks';
 import { Play } from 'lucide-react';
-import { useRef } from 'react';
+import { Operations } from '@/lib/operations';
+import { useContext, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { isBuildProjectActive } from './build-run-state';
@@ -25,11 +26,17 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
     requiredCapabilities: ['canExecute'],
     useHandler: ({ resources, title }) => {
       const { selected, multiSelect } = singleSelection(resources);
+      const operations = useContext(Operations);
       const reconcile = useReconcileBuildRun();
       const queueRun = useActionMutation(
         'queueBuildRun',
         { title, resources },
-        { onSuccess: (run, { id }) => reconcile(id, run.data.id) },
+        {
+          onSuccess: (run, { id }) => {
+            operations?.track('build', run.data.id, id);
+            return reconcile(id, run.data.id);
+          },
+        },
       );
       const navigate = useNavigate();
       const startPendingRef = useRef(false);
@@ -48,7 +55,7 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
               id: selected.id,
               data: { trigger: QueueBuildTrigger.Manual },
             } as any);
-            navigate(`/builds/edit/${selected.id}?runId=${queuedRun.data.id}#runs`);
+            if (!operations) navigate(`/builds/edit/${selected.id}?runId=${queuedRun.data.id}#runs`);
             toast.success(`Build run queued for "${selected.name}"`);
           } finally {
             startPendingRef.current = false;

@@ -1,5 +1,8 @@
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { RunCancelButton } from '../run-cancel-button';
+import { Operations } from '@/lib/operations';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ArrowLeft, ArrowRight, Check, Copy, Database, Loader2, ShieldCheck, Trash2 } from 'lucide-react';
 import { ActionWithDialog } from '@/components/custom/action-with-dialog';
@@ -26,7 +29,7 @@ import { DescribedSelect } from '@/components/custom/described-select';
 import { useMutate, useRead } from '@/lib/hooks';
 import { hasCapabilities } from '@/lib/resource-capabilities';
 import { copyDataDisabledReason, duplicateConfigurationPath, type CopySource } from './duplicate-actions';
-import { useResourceCopyGroup } from './useResourceCopyGroup';
+import { useResourceCopyGroup, updateCopyProgress } from './useResourceCopyGroup';
 import { requestErrorMessage } from '@/lib/request-error';
 import { ResourceCopyDataMode } from '@/api/generated/api.types';
 import type {
@@ -131,14 +134,14 @@ export function DuplicateWorkload({
   const heading = useRef<HTMLHeadingElement>(null);
   const previewCopy = useMutate('previewResourceCopy');
   const startCopy = useMutate('startResourceCopy');
-  const cancelCopy = useMutate('cancelResourceCopy');
+  const client = useQueryClient();
   const cleanupCopy = useMutate('cleanupResourceCopy');
+  const operations = useContext(Operations);
   const operation = useResourceCopyGroup(operationId, open);
-  const busy = previewCopy.isPending || startCopy.isPending || cancelCopy.isPending || cleanupCopy.isPending;
+  const busy = previewCopy.isPending || startCopy.isPending || cleanupCopy.isPending;
   const error =
     previewCopy.error ||
     startCopy.error ||
-    cancelCopy.error ||
     cleanupCopy.error ||
     (operationId ? operation.error : targets.error || nodes.error);
   const progress = operation.data?.data;
@@ -172,6 +175,7 @@ export function DuplicateWorkload({
   async function start() {
     const id = operationId || preview?.id;
     if (!id) return;
+    operations?.track('copy', id, sourceId);
     // Persist the operation link before submitting. A lost response or refresh
     // can only retry the same durable review, never create another destination.
     setParams(
@@ -182,16 +186,10 @@ export function DuplicateWorkload({
       { replace: true },
     );
     try {
-      await startCopy.mutateAsync({ id });
+      const result = await startCopy.mutateAsync({ id });
+      if (result.data.id === id) updateCopyProgress(client, result.data);
     } catch {
-      /* The operation link remains available for reconciliation/retry. */
-    }
-  }
-  async function cancel() {
-    try {
-      await cancelCopy.mutateAsync({ id: operationId });
-    } catch {
-      /* Show error. */
+      await client.invalidateQueries({ queryKey: ['getResourceCopy', { id }], exact: true });
     }
   }
   function reset() {
@@ -212,7 +210,6 @@ export function DuplicateWorkload({
     setAcknowledged(false);
     previewCopy.reset();
     startCopy.reset();
-    cancelCopy.reset();
     cleanupCopy.reset();
   }
   const canSelect =
@@ -583,12 +580,13 @@ export function DuplicateWorkload({
                   </Button>
                 )}
                 {progress && !terminal && (
-                  <Button
-                    variant="outline"
+                  <RunCancelButton
+                    key={operationId}
+                    kind="copy"
+                    runId={operationId}
+                    label={progress.status === 'Cancelling' ? 'Cancellation requested' : 'Cancel copy'}
                     disabled={busy || ['Cancelling', 'Cleaning'].includes(progress.status)}
-                    onClick={cancel}>
-                    Cancel copy
-                  </Button>
+                  />
                 )}
                 {progress && ['Failed', 'Cancelled'].includes(progress.status) && progress.restores.length > 0 && (
                   <ActionWithDialog
@@ -680,7 +678,7 @@ function destinationHref(progress: ResourceCopyProgress) {
   if (progress.kind === 'Stack') return `/stacks/edit/${progress.destinationId}/`;
   return `/swarm-services/edit/${progress.destinationId}/`;
 }
-function CopyProgressCard({ progress }: { progress: ResourceCopyProgress }) {
+export function CopyProgressCard({ progress }: { progress: ResourceCopyProgress }) {
   const dataReady =
     progress.restores.length > 0 && progress.restores.every((restore) => restore.status === 'Succeeded');
   const complete = progress.status === 'Succeeded';
@@ -723,7 +721,9 @@ function CopyStatusBadge({ status }: { status: string }) {
     <StateBadge
       value={status}
       kind="run"
-      indicator={active ? <Loader2 aria-hidden="true" className="animate-spin" /> : undefined}
+      indicator={
+        active ? <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" /> : undefined
+      }
     />
   );
 }

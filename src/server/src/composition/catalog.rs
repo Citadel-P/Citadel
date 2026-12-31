@@ -128,3 +128,18 @@ pub(super) fn build(
         audit,
     })
 }
+
+pub(super) fn operation_logs(
+    pool: &PgPool,
+    hub: &Option<RealtimeHub>,
+) -> citadel_activities::operation_logs::OperationLogs {
+    let realtime = hub.clone();
+    citadel_activities::operation_logs::OperationLogs::new(
+        Arc::new(PostgresActivityStore::new(pool.clone())),
+        move |id| {
+            if let Some(hub) = &realtime {
+                hub.publish_operation_logs(id);
+            }
+        },
+    )
+}

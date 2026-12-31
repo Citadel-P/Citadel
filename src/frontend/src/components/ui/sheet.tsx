@@ -1,6 +1,6 @@
 import * as React from 'react';
 import * as SheetPrimitive from '@radix-ui/react-dialog';
-import { XIcon } from 'lucide-react';
+import { Minus, XIcon } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { Button } from './button';
@@ -28,8 +28,10 @@ function SheetContent({
   className,
   children,
   side = 'right',
+  onMinimize,
   ...props
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
+  onMinimize?: () => void;
   side?: 'top' | 'right' | 'bottom' | 'left';
 }) {
   return (
@@ -47,10 +49,23 @@ function SheetContent({
             'motion-safe:data-[state=closed]:slide-out-to-top motion-safe:data-[state=open]:slide-in-from-top inset-x-0 top-0 h-auto border-b',
           side === 'bottom' &&
             'motion-safe:data-[state=closed]:slide-out-to-bottom motion-safe:data-[state=open]:slide-in-from-bottom inset-x-0 bottom-0 h-auto border-t',
+          onMinimize && '[&_[data-slot=sheet-header]]:pr-24',
           className,
         )}
         {...props}>
         {children}
+        {onMinimize && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            title="Minimize operation"
+            aria-label="Minimize operation"
+            onClick={onMinimize}
+            className="absolute top-3 right-12 text-muted-foreground motion-reduce:transition-none">
+            <Minus aria-hidden="true" />
+          </Button>
+        )}
         <SheetClose asChild>
           <Button
             type="button"

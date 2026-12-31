@@ -56,3 +56,12 @@ where
         .insert("x-accel-buffering", HeaderValue::from_static("no"));
     response
 }
+
+/// Keep progress item formats intact and expose identity as soon as the claim commits.
+pub(crate) fn tracked(mut response: Response, id: String) -> Response {
+    response.headers_mut().insert(
+        "x-citadel-operation-id",
+        HeaderValue::from_str(&id).expect("internal operation key"),
+    );
+    response
+}

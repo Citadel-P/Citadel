@@ -2203,7 +2203,7 @@ fn response(
         axum::http::header::CONTENT_TYPE,
         axum::http::HeaderValue::from_static("application/json; charset=utf-8"),
     );
-    response
+    crate::api::progress::tracked(response, id.to_string())
 }
 
 fn encode(

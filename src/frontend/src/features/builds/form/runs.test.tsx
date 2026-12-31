@@ -98,6 +98,7 @@ describe('BuildRunsTab', () => {
       },
     );
     const sheet = await screen.findByRole('dialog');
+    expect(sheet).toHaveClass('top-0');
     expect(await within(sheet).findByText('Application image run')).toBeVisible();
     expect(within(sheet).getByText(String(label))).toBeVisible();
     expect(within(sheet).getByRole('button', { name: 'Cancel' })).toBeEnabled();

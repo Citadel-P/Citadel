@@ -275,6 +275,8 @@ impl From<citadel_stacks::StackConfig> for StackConfigView {
 #[serde(rename_all = "camelCase")]
 pub struct StackStreamItem {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub stage: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
     #[serde(rename = "type")]
     pub event_type: StackApplyEventType,
@@ -303,6 +305,7 @@ impl From<citadel_stacks::StackProgressItem> for StackStreamItem {
             (None, value.message)
         };
         Self {
+            stage: value.stage.map(str::to_owned),
             service: value.service,
             event_type: value.event_type.into(),
             message,

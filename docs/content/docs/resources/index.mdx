@@ -107,3 +107,118 @@ a backslash, for example `\*literal asterisks\*`. Images and HTML formatting
 are not supported.
 
 New to Citadel? Start with the [quick start](/getting-started/quick-start).
+
+## Activities and Operations
+
+Open **Monitoring → History** to investigate a change across resources. Choose
+**Activities** to see events or **Operations** to follow individual attempts.
+
+| Question | Where to look |
+| --- | --- |
+| Who edited the Compose file, and what changed? | **Activities** records an event with its time, actor and target. Open it to see the recorded changes when available. |
+| Why did the deploy fail? | **Operations** shows each attempt, its status and any recorded timing or trigger. Open the attempt for its progress, logs or recorded result. |
+| Which version can I roll back to? | Open the Stack’s **Releases** tab. |
+| Is the service running now? | Check current workload health and runtime details. |
+
+For example, saving an edit to a Stack creates an activity. Deploying it twice
+can produce two separate operations, each with its own result. One operation
+may produce several events. A failed redeploy can leave the previous version
+healthy.
+
+On a Stack, Deployment, Swarm Service, Platform or Script, open **History**
+to focus on that resource. The first visit opens **Operations**. Citadel
+remembers which view you last chose. Select **View global history** to carry
+the resource filter to the main page. The **Operations** icon in the header
+also has a **View all operations** link.
+
+In **Operations**, select the operation name to inspect an attempt or
+select **Target** to open the resource. **User** shows who started the
+operation when recorded. For Scripts, this can differ from the account
+that ran the code.
+
+To investigate a failure, filter global **Operations** by resource or platform.
+Look for **Failed** in the **Status** column and open the operation.
+Use **Copy operation link** in the sheet header to share the exact run.
+Anyone opening the link needs permission to view that run.
+Select **View activity** beside it when available to check the recorded change.
+From a linked deployment activity, **View operation** takes you back to the
+attempt.
+
+- Stack deploys and rollbacks, Deployment applies and manual image pulls are
+  visible to the initiator while they retain read access. Citadel keeps these
+  attempt records for 90 days. A Platform’s own operations include its manual
+  image pulls. Use the global Platform filter to find other recorded work on it.
+- Builds, Scripts, backups and restores use their existing run records and
+  permissions. Copies appear under their source workload for the initiator.
+- Swarm actions show the recorded result and a **View activity** link.
+  A request accepted by Docker can still be rolling out. Check the
+  Service’s tasks for convergence.
+- A dash means the source did not record that field or it is unavailable.
+  The Platform filter only matches operations with an accessible recorded Platform.
+  **Unconfirmed** means Citadel could not establish the outcome. Check the
+  resource before retrying.
+
+## Follow an operation
+
+Start a backup, restore, Build, Script, workload copy, image pull, Deployment,
+Stack deploy or rollback. The **Operations** icon next to Alerts shows a blue
+count for active operations. An amber dot means a failure or unconfirmed
+outcome needs review. Each row shows the action and elapsed time above
+the status and resource name. Select a row for details. Closing the details
+returns you to your page. Select **Operations** again to reopen the list.
+Completed work appears below active operations and failures.
+
+Starting work opens its progress view from the bottom. For Deployments,
+Stack deploys and rollbacks, and image pulls, the header shows the target
+and current status. A check marks each completed step. If a step fails,
+read the error above the steps. Expand the warning count to review any
+warnings. Advisory policy findings appear separately.
+
+Opening a run from
+**Operations** or **History** opens a sheet from the top with the target, action, status, user,
+start time and duration. Platform and trigger appear when available.
+Use **Open resource** to visit the target or **Open source** for a copy.
+The **Logs** toolbar lets you wrap, search, copy and download output.
+Use **Timestamps** when the log includes times. Live output follows new
+lines while you're at the bottom. Scroll up or open search to pause following.
+
+Scripts and backups can show live output in the tab that started them.
+After a refresh, their saved logs may only be available once the run finishes.
+Copies show the current restore results for each destination.
+
+Reopened Stack deploys and rollbacks, Deployment applies and image pulls
+show the latest 64 log entries. **Load earlier**
+adds a page. Searching, copying or downloading a saved log includes all retained
+entries, even if you have only opened the last page. For a failed operation,
+Citadel highlights the final diagnostic and scrolls to the first error in the
+loaded entries. Choose **View activity** when available to inspect the recorded
+change, then **Back to logs** to return.
+
+Citadel retains up to 5 MiB of diagnostic output per attempt for 30 days.
+Image pulls record milestones and errors. The live stream may show more
+detail. Long Stack and Deployment streams switch to saved output when the browser history fills. A truncation notice means some output was omitted. Citadel reserves
+space for the final diagnostic. Expired logs, missing output and read failures
+have separate messages. A result may appear before the last log entry arrives.
+If Core is still recovering a deployment, Operations continues following it.
+
+Choose **Minimize operation** (−) to keep a progress card in the bottom
+corner. Minimize more runs to stack their cards. Scroll the stack to see
+older runs. Select a card to restore the view you minimized or use **×** to hide just
+that card. Neither action cancels the operation.
+
+On wide screens, you can also pin up to two rows from the Operations list.
+Minimized runs have their own space alongside those pins. Refreshing the
+same tab restores cards and pins for runs Citadel can still look up.
+
+**Clear completed** removes finished rows from the panel. Use **Acknowledge**
+on an individual failure once you have reviewed it. Both leave the recorded
+history intact.
+
+When **Cancel** is available, a request can race with completion. Wait for
+the final result. A cancelled restore or copy can leave files or volumes
+on the destination.
+
+The panel follows work started in this browser tab. It uses saved identifiers
+to check the same attempt after refresh. Signing out clears the list.
+If Citadel cannot confirm the outcome, check the resource's **Runs** or
+**Activities**, or **Images** on the target Platform, before retrying.

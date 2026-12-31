@@ -2,6 +2,8 @@
 mod contracts;
 #[path = "stacks_http/host.rs"]
 mod host;
+#[path = "support/operation_logs.rs"]
+mod operation_logs;
 #[path = "support/tag_filters.rs"]
 mod tag_filters;
 use axum::{
@@ -202,6 +204,7 @@ impl StackRuntime for CompletingStackRuntime {
                         prefixed,
                         error,
                         citadel_stacks::StackProgressItem {
+                            stage: None,
                             service: None,
                             policy_rule: None,
                             event_type: citadel_stacks::StackApplyEventType::CommandCompleted,
@@ -578,6 +581,9 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
         .with_sops(Arc::new(
             PostgresSecretValueResolver::new(pool.clone(), protector.clone()).unwrap(),
         ))
+        .with_operation_logs(citadel_activities::operation_logs::OperationLogs::new(
+            Arc::new(citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore::new(pool.clone())), |_| {}
+        ))
         .with_source_materializer(materializer.clone())
         .with_update_scanner(scanner.clone())
         .with_entitlements(Arc::new(drift::Entitlements(true))),
@@ -742,6 +748,10 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     )
     .await;
     assert_eq!(apply.status(), StatusCode::OK);
+    let attempt = apply.headers()["x-citadel-operation-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
     // The fake runtime cannot finish until its output reaches the HTTP body.
     use futures_util::StreamExt;
     let mut body = apply.into_body().into_data_stream();
@@ -763,7 +773,44 @@ async fn stack_endpoints_enforce_auth_and_persist_apply_release_and_delete() {
     while let Some(chunk) = body.next().await {
         bytes.extend_from_slice(&chunk.unwrap());
     }
+    operation_logs::wait_for_terminal(&pool, &attempt).await;
+    let saved: Vec<String> = sqlx::query_scalar(
+        "SELECT message FROM operationlogs WHERE operationid=$1 ORDER BY sequence",
+    )
+    .bind(&attempt)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        saved
+            .iter()
+            .any(|message| message == "Container web Started"),
+        "{saved:?}"
+    );
+    assert!(
+        saved.last().unwrap().starts_with("Stack applied"),
+        "{saved:?}"
+    );
     let progress: Value = serde_json::from_slice(&bytes).unwrap();
+    let stages: Vec<_> = progress
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["stage"].as_str())
+        .collect();
+    assert_eq!(stages.first(), Some(&"prepare"));
+    assert!(stages.contains(&"apply"));
+    assert_eq!(stages.last(), Some(&"save"));
+    assert_eq!(
+        sqlx::query_scalar::<_, String>(
+            "SELECT stage FROM operationlogs WHERE operationid=$1 AND kind='terminal'"
+        )
+        .bind(&attempt)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        "save"
+    );
     assert_eq!(
         progress
             .as_array()

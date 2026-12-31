@@ -38,3 +38,45 @@ pub(crate) struct RecentActivityQuery {
     pub(crate) event_type: Option<ActivityEventType>,
     pub(crate) limit: Option<i32>,
 }
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub(crate) struct OperationLogsQuery {
+    pub before: Option<i32>,
+    /// Request the full retained attempt for search or export. Exclusive with before.
+    pub all: Option<bool>,
+}
+
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in=Query, rename_all="camelCase")]
+pub(crate) struct OperationQuery {
+    pub resource_type: Option<String>,
+    pub resource_id: Option<Uuid>,
+    pub platform_id: Option<Uuid>,
+    pub kind: Option<String>,
+    pub status: Option<String>,
+    pub since: Option<chrono::DateTime<chrono::Utc>>,
+    pub until: Option<chrono::DateTime<chrono::Utc>>,
+    pub id: Option<String>,
+    pub activity_id: Option<Uuid>,
+    pub page: Option<i32>,
+    pub page_size: Option<i32>,
+}
+impl From<OperationQuery> for citadel_activities::OperationFilter {
+    fn from(q: OperationQuery) -> Self {
+        Self {
+            resource_type: q.resource_type,
+            resource_id: q.resource_id,
+            platform_id: q.platform_id,
+            kind: q.kind,
+            status: q.status,
+            since: q.since,
+            until: q.until,
+            id: q.id,
+            activity_id: q.activity_id,
+            page: q.page.unwrap_or(1),
+            page_size: q.page_size.unwrap_or(25),
+        }
+    }
+}

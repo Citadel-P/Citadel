@@ -7,6 +7,7 @@ import { AppProvider } from '@/lib/context/app-provider';
 import { Sidebar } from './sidebar/sidebar';
 import { UpdateNotice } from './update-notice';
 import { LicenseReminder } from './license-reminder';
+import { OperationsProvider } from './operations/provider';
 import { Header } from './header';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { ActivityTaskSheet, AlertTaskSheet } from '@/features/alerters/alert-events/alert-task-sheet';
@@ -44,7 +45,9 @@ const Layout = () => {
   return (
     <AppProvider>
       <LayoutProvider>
-        <LayoutPage />
+        <OperationsProvider>
+          <LayoutPage />
+        </OperationsProvider>
       </LayoutProvider>
     </AppProvider>
   );

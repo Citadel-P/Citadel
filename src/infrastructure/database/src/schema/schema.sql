@@ -5224,3 +5224,38 @@ ALTER TABLE platforms
     ADD COLUMN nexttransition timestamptz;
 CREATE INDEX ix_platforms_nexttransition ON platforms (nexttransition)
     WHERE nexttransition IS NOT NULL;
+
+-- Only streaming operations without a native run history need receipts.
+CREATE TABLE operationreceipts (
+    id text PRIMARY KEY,
+    actorid uuid NOT NULL,
+    kind text NOT NULL CHECK (kind IN ('Deployment', 'Stack', 'Rollback', 'Pull')),
+    targetid uuid NOT NULL,
+    platformid uuid NOT NULL,
+    name text NOT NULL,
+    claimversion bigint,
+    releaseid uuid,
+    activityid uuid,
+    status text NOT NULL DEFAULT 'Running' CHECK (status IN ('Running', 'Succeeded', 'Failed', 'Warning', 'Unconfirmed')),
+    startedat timestamptz NOT NULL DEFAULT clock_timestamp(),
+    finishedat timestamptz
+);
+CREATE INDEX ix_operationreceipts_started ON operationreceipts (startedat);
+
+CREATE UNIQUE INDEX ix_operationreceipts_stack_claim ON operationreceipts (targetid, claimversion)
+    WHERE kind IN ('Stack', 'Rollback') AND finishedat IS NULL;
+
+CREATE TABLE operationlogs (
+    operationid text NOT NULL REFERENCES operationreceipts(id) ON DELETE CASCADE,
+    sequence integer NOT NULL CHECK (sequence > 0),
+    createdat timestamptz NOT NULL,
+    stage text,
+    severity text NOT NULL CHECK (severity IN ('info','warning','error','success')),
+    message text NOT NULL CHECK (octet_length(message) <= 4096),
+    PRIMARY KEY (operationid, sequence)
+);
+CREATE INDEX ix_operationlogs_retention ON operationlogs (createdat);
+
+ALTER TABLE operationlogs
+    ADD COLUMN kind text NOT NULL DEFAULT 'output' CHECK (kind IN ('output','policy','terminal')),
+    ADD COLUMN truncated boolean NOT NULL DEFAULT false;

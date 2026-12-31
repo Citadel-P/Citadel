@@ -5,8 +5,13 @@ use crate::{
         error::{ApiError, error_response, no_store},
         request_validation::{ApiPath, ApiQuery},
         resources::activities::{
-            requests::{ActivityFilterQuery, RecentActivityQuery},
-            views::{ActivitiesView, PagedActivityView, map_activity},
+            requests::{
+                ActivityFilterQuery, OperationLogsQuery, OperationQuery, RecentActivityQuery,
+            },
+            views::{
+                ActivitiesView, OperationHistoryView, OperationLogPage, PagedActivityView,
+                map_activity,
+            },
         },
     },
     openapi::router::OpenApiRouterExt,
@@ -47,6 +52,70 @@ pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<Activiti
         .normalized_routes(utoipa_axum::routes!(list))
         .normalized_routes(utoipa_axum::routes!(recent))
         .normalized_routes(utoipa_axum::routes!(get_by_id))
+        .normalized_routes(utoipa_axum::routes!(operations))
+        .normalized_routes(utoipa_axum::routes!(operation))
+        .normalized_routes(utoipa_axum::routes!(operation_logs))
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/operations/{id}/logs", operation_id = "getOperationLogs",
+    tag = "Activities", summary = "Read a page of 64 log entries or the full retained output",
+    responses((status = 200, description = "Success", body = OperationLogPage, content_type = "application/json"), crate::openapi::errors::AccessErrors),
+    params(("id" = String, Path), OperationLogsQuery), security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn operation_logs(
+    State(state): State<ActivitiesHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    ApiPath(id): ApiPath<String>,
+    ApiQuery(query): ApiQuery<OperationLogsQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(Extension(principal)) = principal else {
+        return error_response(ApiError::Unauthenticated, &headers);
+    };
+    match state
+        .activities
+        .operation_logs(
+            &activity_access(&principal),
+            &id,
+            query.before,
+            query.all.unwrap_or_default(),
+        )
+        .await
+    {
+        Ok(entries) => no_store(Json(OperationLogPage::new(&id, entries)).into_response()),
+        Err(error) => activity_error_response(error, &headers),
+    }
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/operations/{id}", operation_id = "getOperationReceipt",
+    tag = "Activities", summary = "Reopen your exact workload or image pull attempt",
+    responses((status = 200, description = "Success", body = crate::api::resources::activities::views::OperationReceiptView, content_type = "application/json"), crate::openapi::errors::AccessErrors),
+    params(("id" = String, Path)), security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn operation(
+    State(state): State<ActivitiesHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    ApiPath(id): ApiPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(Extension(principal)) = principal else {
+        return error_response(ApiError::Unauthenticated, &headers);
+    };
+    match state
+        .activities
+        .operation(&activity_access(&principal), &id)
+        .await
+    {
+        Ok(receipt) => no_store(
+            Json(crate::api::resources::activities::views::OperationReceiptView::from(receipt))
+                .into_response(),
+        ),
+        Err(error) => activity_error_response(error, &headers),
+    }
 }
 
 #[utoipa::path(
@@ -231,5 +300,31 @@ mod tests {
                 }]
             })
         );
+    }
+}
+
+#[utoipa::path(
+    get, path = "/api/v1/operations", operation_id = "listOperations",
+    tag = "Activities", summary = "List accessible operation attempts, newest first",
+    responses((status = 200, description = "Success", body = OperationHistoryView, content_type = "application/json"), crate::openapi::errors::AccessErrors),
+    params(OperationQuery), security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn operations(
+    State(state): State<ActivitiesHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    ApiQuery(query): ApiQuery<OperationQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(Extension(principal)) = principal else {
+        return error_response(ApiError::Unauthenticated, &headers);
+    };
+    match state
+        .activities
+        .operations(&activity_access(&principal), query.into())
+        .await
+    {
+        Ok(page) => no_store(Json(OperationHistoryView::from(page)).into_response()),
+        Err(error) => activity_error_response(error, &headers),
     }
 }

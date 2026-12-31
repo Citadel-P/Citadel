@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { ResourceTabElement } from '@/pages/types';
 import { renderCitadel } from '@/test/render-citadel';
 import { ResourceTabs } from './resource-tabs';
@@ -129,10 +129,12 @@ describe('ResourceTabs', () => {
     });
 
     const overviewTab = screen.getByRole('tab', { name: 'Overview' });
-    overviewTab.focus();
+    act(() => overviewTab.focus());
     await user.keyboard('{ArrowRight}');
 
-    expect(screen.getByText('log output')).toBeVisible();
+    // Radix schedules keyboard focus on the next task.
+    expect(await screen.findByText('log output')).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Logs' })).toHaveFocus();
     expect(screen.getByRole('tab', { name: 'Logs' })).toHaveAttribute('aria-selected', 'true');
   });
 });

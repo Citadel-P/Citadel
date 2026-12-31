@@ -33,7 +33,7 @@ vi.mock('../platform-backups', () => ({
 vi.mock('../actions', () => ({ PlatformInfoActions: { delete: () => null } }));
 vi.mock('@/components/custom/action-bar', () => ({ GenericActionBarButtons: () => null }));
 vi.mock('@/components/custom/state-indicator', () => ({ StateIndicator: () => null }));
-vi.mock('@/features/activities', () => ({ ActivitiesTab: () => null }));
+vi.mock('@/features/activities', () => ({ HistoryTabs: () => null }));
 vi.mock('@/features/tags/components', () => ({ ResourceHeaderTagsEditor: () => <div>Tags</div> }));
 vi.mock('./form', () => ({ PlatformForm: () => null }));
 vi.mock('./hooks/usePlatformGroup', () => ({ usePlatformGroup: () => ({ platform: undefined, isLoading: false }) }));
@@ -107,6 +107,15 @@ function renderPlatform(route: string) {
 describe('Platform inventory tabs', () => {
   beforeEach(() => localStorage.clear());
 
+  it.each(['#activity', '#history'])('preserves %s when switching platforms from History', async (anchor) => {
+    const { user } = renderPlatform('/platforms/edit/docker-1' + anchor);
+    expect(screen.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('button', { name: 'Switch platform' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Staging' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/platforms/edit/swarm-1' + anchor);
+    expect(screen.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('opens the existing Containers URL and switches inventory with the shared selector', async () => {
     const { user, router } = renderPlatform('/platforms/edit/docker-1#config');
     expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
@@ -114,7 +123,7 @@ describe('Platform inventory tabs', () => {
       'Docker Resources',
       'Stats',
       'Security',
-      'Activity',
+      'History',
     ]);
 
     await user.click(screen.getByRole('tab', { name: 'Docker Resources' }));

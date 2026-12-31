@@ -19,6 +19,93 @@ Each worker still has to claim eligible work in the database. See
 [worker recovery](../../src/server/src/workers/recovery.rs) and the
 [execution rules](../ARCHITECTURE.md#execution-and-recovery).
 
+## Following an attempt in the app shell
+
+The Operations provider owns the live stream across page changes. Opening
+details attaches a view. Only the original start action submits a mutation.
+Backups, restores, Builds, Scripts and workload copies retain their native IDs.
+Script summary reads omit code and logs. Detail views fetch logs on demand.
+The tab stores up to 100 actor-scoped references and their minimized and
+pinned flags without names, commands, arguments, credentials or logs.
+Denied or missing reads remove the entry.
+Opening the list reads local state. Minimizing keeps the stream owner mounted
+and preserves its output while a compact card shows progress. Hiding the
+card and closing the detail never request cancellation. Following a saved
+attempt starts with an authorized read. Native run and receipt snapshots
+replace in-flight reads. Core reads the exact receipt on a relevant change
+and sends it over the [realtime group](realtime.md#choose-the-owner-of-the-data).
+A single fallback timer covers disconnected groups, read errors and the
+pull deadline. Reconnect rechecks access, including completed attempts.
+Active attempts and unacknowledged failures take priority over completed
+history at the storage limit.
+
+For Deployment Apply, Stack deploy and rollback, the claim transaction creates
+an operation receipt keyed by resource and admission version. A Stack
+timeout advances the recovery claim version in the same transaction, keeping
+the original receipt ID and rollback kind. Git resolution updates the receipt
+when it advances the applying release. Settlement records
+the exact activity and release in the result transaction. Manual pulls have
+their own attempt UUID. Core drains progress independently of the HTTP body
+and registers success in the image inventory transaction. A lost response
+never authorizes a retry. A pull still unsettled after its ten-minute execution
+deadline is unconfirmed. The server retains receipts for 90 days.
+
+The stream returns `x-citadel-operation-id` for these receipts. Backup,
+restore and Script streams use the same header for the native run ID so
+a disconnect before the first progress frame is recoverable. The private
+`GET /api/v1/operations/{id}` requires the initiating actor and current read
+access. The receipt is for observation only. Durable recovery still uses
+the original claim and resource version.
+
+### Operation output
+
+Core records progress for Stack deploy and rollback, Deployment apply and
+manual image pull under the receipt ID captured at admission. The job owns
+the writer across browser disconnects. The [writer](../../src/features/activities/src/operation_logs.rs)
+masks sensitive diagnostics before storage, limits each entry to 4 KiB
+and budgets 5 MiB per attempt including an allowance for metadata.
+A separate drain joined by the owning task writes batches of up to 32 entries
+within 500 ms of collecting the first entry or on channel closure. The bounded
+queue and byte budget reserve room for an omission notice and a terminal entry.
+Truncation propagates to subsequent rows. Stack and Deployment progress channels
+reserve their last slot for completion. An ambiguous write stops recording
+without replaying the batch or changing the operation result. Image pulls save
+selected milestones and the final diagnostic.
+
+Core records the current stage with each entry. Policy findings have their own
+kind and warning severity. A terminal diagnostic describes the executor's
+last observation. If the receipt is still pending after a stream error, the
+app continues following the claim through recovery. Only the receipt determines
+the recovered result.
+
+The private `GET /api/v1/operations` projects receipts, native runs, copies
+and recorded Swarm actions from their existing stores. The receipt scope and
+recovery status are shared with the single-attempt read. Script, Build and
+Backup Policy read grants apply to their runs. Copies require the initiating
+actor and source read access. Swarm actions link to the authorized event and
+make no rollout or duration claim. Filter and count authorized rows in the
+same statement before paging by time, kind and ID. The default page size is
+25 and the maximum is 200. Time bounds are inclusive at the start and
+exclusive at the end. A history link conveys no authority.
+
+The private `GET /api/v1/operations/{id}/logs` shares the receipt's SQL
+authorization scope. It returns up to 64 entries in ascending sequence order,
+starting with the newest page. Pass the earliest loaded sequence as the
+exclusive `before` cursor. Search and export can request the complete bounded
+history with `all=true`, which is mutually exclusive with `before`. HTTP refreshes
+and realtime snapshots merge by sequence. A gap on reconnect triggers a full
+read. Without a live log group, an open sheet checks for a missing final entry
+for up to two minutes after settlement. Reads exclude output older than 30 days,
+and the maintenance sweep removes expired rows in batches. Older receipts can have
+empty logs. Selecting an operation opens its output first. The activity
+is a separate authorized read on explicit request. Native run logs keep
+their existing access rules and retention.
+
+Regression coverage lives in the [panel tests](../../src/frontend/src/layout/operations/operations.test.tsx),
+[Stack recovery tests](../../src/infrastructure/adapters/tests/stack_persistence.rs),
+[activity HTTP tests](../../src/server/tests/activities_http.rs) and
+[image route tests](../../src/server/src/api/routes/platforms/images.rs).
+
 ## Deployment Apply as a reference
 
 The [Apply service](../../src/features/deployments/src/service/apply.rs)

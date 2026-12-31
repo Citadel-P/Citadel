@@ -18,7 +18,7 @@ export function PlatformSwitcher({ platformId }: { platformId: string }) {
   if (!platforms?.some((platform) => platform.id !== platformId)) return null;
 
   const group = platformInventoryGroup(type);
-  const section = hash === '#stats' || hash === '#activity' ? hash : '#config';
+  const section = hash === '#stats' || hash === '#activity' || hash === '#history' ? hash : '#config';
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

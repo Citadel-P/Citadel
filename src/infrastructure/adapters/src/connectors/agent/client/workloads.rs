@@ -237,6 +237,7 @@ where
             continue;
         }
         let message = citadel_stacks::StackProgressItem {
+            stage: None,
             service: item.policy_service.filter(|name| name.len() <= 255),
             policy_rule: item
                 .policy_rule_json

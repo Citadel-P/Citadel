@@ -15,6 +15,7 @@ export function isTerminalBuildRunStatus(status: BuildRunStatus) {
     status === BuildRunStatus.Failed ||
     status === BuildRunStatus.TimedOut ||
     status === BuildRunStatus.Cancelled ||
+    status === BuildRunStatus.Rejected ||
     status === BuildRunStatus.Interrupted
   );
 }
@@ -74,6 +75,7 @@ function getBuildRunStatusRank(status: BuildRunStatus) {
     case BuildRunStatus.Failed:
     case BuildRunStatus.TimedOut:
     case BuildRunStatus.Cancelled:
+    case BuildRunStatus.Rejected:
     case BuildRunStatus.Interrupted:
       return 3;
     default:

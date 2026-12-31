@@ -1,4 +1,5 @@
-import { useMemo, type ReactNode } from 'react';
+import { OperationScope } from '@/lib/operations';
+import { useContext, useMemo, type ReactNode } from 'react';
 import {
   Archive,
   Clock,
@@ -20,6 +21,7 @@ import { SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet
 import { byteTransform } from '@/lib/bytes.helper';
 import { formatRunDuration, parseCitadelDate } from '@/lib/date-time';
 import { formatActivityEvent } from '@/lib/utils';
+import { OperationHeaderActions } from './sheet-link-actions';
 import { AlertMessage } from './alert-message';
 import { readBackupOutput, type BackupOutput } from './backup-run-output';
 import { StepIndicator } from './step-indicator';
@@ -197,6 +199,15 @@ export function BackupRunSheet({
   );
   const { retention, notices } = output;
   const warnings = [...new Set([...(backup?.warnings ?? []), ...notices])].filter((warning) => warning !== failure);
+  const operation = useContext(OperationScope);
+  if (operation?.renderDetails)
+    return operation.renderDetails({
+      logs,
+      error: failure,
+      actions,
+      warnings,
+      emptyMessage: unavailable ? 'Logs unavailable.' : loading ? 'Loading logs…' : undefined,
+    });
   const sources = backup?.items ?? items;
   const started = parseCitadelDate(run?.startedAt);
   const completed = parseCitadelDate(run?.completedAt);
@@ -240,6 +251,7 @@ export function BackupRunSheet({
           <div className="flex flex-wrap items-center gap-2">
             <SheetTitle className="wrap-anywhere">{title}</SheetTitle>
             {outcome && <RunStatusBadge status={outcome} />}
+            <OperationHeaderActions />
           </div>
           <SheetDescription className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <span>{description}</span>

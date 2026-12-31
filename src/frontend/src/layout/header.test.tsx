@@ -89,6 +89,20 @@ describe('AlertBell', () => {
     );
   });
 
+  it('keeps the alert feed footer reachable from the empty menu', async () => {
+    const { user } = renderCitadel(
+      <AlertFeedContext.Provider value={{ unresolvedAlertCount: 0, liveAlertEvents: {}, receivedAlertEventIds: [] }}>
+        <AlertBell />
+        <LocationProbe />
+      </AlertFeedContext.Provider>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Open alert notifications' }));
+    expect(await screen.findByText('No unresolved alerts')).toBeVisible();
+    await user.click(screen.getByRole('menuitem', { name: 'View all alerts' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/alerts');
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
   it('opens the alert sheet without leaving the current page', async () => {
     const { user } = renderCitadel(<AlertTestRoot showBell />, { route: '/platforms/example' });
 
