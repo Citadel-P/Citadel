@@ -67,10 +67,11 @@ import {
 } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { isPlatformPaused } from '@/lib/resource-capabilities';
 import { Badge } from '../ui/badge';
 import { MultiSelect, MultiSelectOption } from '../ui/multi-select';
 import { useFormFieldAccessibility } from './form-field-accessibility';
-import { StateIndicator } from './state-indicator';
+import { getStateIconAppearance, StateIndicator } from './state-indicator';
 
 export const OverflowCountBadge = ({
   count,
@@ -851,14 +852,11 @@ export const PlatformStatusCell = ({
 }) => {
   return (
     <div className="flex flex-row items-center gap-2">
-      <Server
-        width={13}
-        height={13}
-        className={status === PlatformStatus.Online ? 'text-status-success' : 'text-status-danger'}
-      />
+      <Server width={13} height={13} className={getStateIconAppearance(status, 'platform').className} />
       <Link to={`/platforms/edit/${id}`} className="table-link" title={name}>
         {name}
       </Link>
+      {isPlatformPaused(status) && <StateIndicator kind="platform" value={status} variant="badge" />}
     </div>
   );
 };

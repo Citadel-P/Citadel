@@ -881,7 +881,10 @@ async fn recurring_offline_observations_survive_cooldown_and_expose_responsible_
         .connect(&url)
         .await
         .unwrap();
-    let store = PostgresAlertRepository::new(pool.clone());
+    let store = PostgresAlertRepository::new(pool.clone()).with_protector(Arc::new(
+        citadel_adapters::security::identity::crypto::AesGcmSecretProtector::new(&[17; 32])
+            .unwrap(),
+    ));
     let actor = ActorId::new(Uuid::now_v7());
     let resource = Uuid::now_v7();
     sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
@@ -907,7 +910,57 @@ async fn recurring_offline_observations_survive_cooldown_and_expose_responsible_
         value: None,
         matched: true,
     };
+    sqlx::query("INSERT INTO platforms(id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+        VALUES ($1,$1::text,'Agent',0,0,0,$1::text,0,'{}','Disabled',0)")
+        .bind(resource).execute(&pool).await.unwrap();
+    assert!(store.process_event(&observation).await.unwrap().is_none());
+    sqlx::query("UPDATE platforms SET status='Offline' WHERE id=$1")
+        .bind(resource)
+        .execute(&pool)
+        .await
+        .unwrap();
     let first = store.process_event(&observation).await.unwrap().unwrap();
+    let channel = store
+        .create_channel(
+            actor,
+            &AlertChannelConfiguration {
+                name: format!("paused-{resource}"),
+                alert_destination: "Generic".into(),
+                url: "https://alerts.example.test/hook".into(),
+                is_active: true,
+            },
+        )
+        .await
+        .unwrap();
+    let delivery = Uuid::now_v7();
+    sqlx::query("INSERT INTO alertdeliveryoutbox(id,alerteventid,alertchannelid,nextattemptat) VALUES ($1,$2,$3,'-infinity')")
+        .bind(delivery).bind(first.id).bind(channel.id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE platforms SET status='Maintenance' WHERE id=$1")
+        .bind(resource)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .claim_delivery(Uuid::now_v7(), Utc::now() - Duration::minutes(2))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM alertdeliveryoutbox WHERE id=$1)"
+        )
+        .bind(delivery)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    );
+    sqlx::query("UPDATE platforms SET status='Online' WHERE id=$1")
+        .bind(resource)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_eq!(first.actor_id, None);
     store.acknowledge(actor, &[first.id]).await.unwrap();
     let acknowledged = store.get_event(first.id).await.unwrap();
@@ -970,6 +1023,12 @@ async fn recurring_offline_observations_survive_cooldown_and_expose_responsible_
     assert_eq!(resolved.actor_id, Some(actor.value()));
     assert_eq!(resolved.actor_name.as_deref(), Some("Alert reviewer"));
     assert_eq!(resolved.actor_type.as_deref(), Some("User"));
+    store.delete_channels(&[channel.id]).await.unwrap();
+    sqlx::query("DELETE FROM platforms WHERE id=$1")
+        .bind(resource)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("DELETE FROM alertevents WHERE resourceid=$1")
         .bind(resource)
         .execute(&pool)

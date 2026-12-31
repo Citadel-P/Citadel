@@ -8,6 +8,7 @@ import {
 } from '@/components/custom/agent-authentication';
 import { DetailSection } from '@/components/custom/resource-detail';
 import { IngressFacts, SecurityFact } from '@/components/custom/transport-security';
+import { isPlatformPaused } from '@/lib/resource-capabilities';
 import { useRead } from '@/lib/hooks';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 
@@ -31,7 +32,9 @@ export function PlatformTransport({ platform }: { platform: PlatformView }) {
           <SecurityFact label="Connection to Core" />
         </dl>
         <p className="text-xs text-muted-foreground">
-          The platform is offline. Previous sessions do not describe the current connection.
+          {isPlatformPaused(platform.status)
+            ? 'Monitoring is paused. The Edge Agent can stay connected.'
+            : 'The platform is offline. Previous sessions do not describe the current connection.'}
         </p>
       </DetailSection>
     );

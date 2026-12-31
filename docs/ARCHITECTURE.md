@@ -31,7 +31,7 @@ profile. Core, Agents and frontend target one current build.
 | `src/infrastructure/adapters/` | Persistence, Docker/Agent connectors, filesystem and security implementations |
 | `src/infrastructure/database/` | Declarative schema, migration catalog and verification |
 | `src/infrastructure/agent-auth/` | Shared signing keys, signed messages and verification for Direct requests and Edge handshakes |
-| `src/infrastructure/tls/` | Shared process-wide Rustls provider selection at Core and Agent startup |
+| `src/infrastructure/tls/` | Shared process-wide Rustls provider selection for Core, Agent and SQLx connections |
 | `src/infrastructure/docker/` | Docker transport and runtime clients |
 | `src/infrastructure/contracts/`, `docker-api/` | Agent protobuf and Docker wire contracts/generated clients |
 | `src/infrastructure/processes/`, `runtime/` | Bounded subprocesses, task ownership, supervision and concurrency |

@@ -276,7 +276,9 @@ impl PlatformRuntimeRouter {
                     )
                 }
             })?;
-        if require_online && connection.status != citadel_primitives::PlatformStatus::Online {
+        if connection.status.paused()
+            || (require_online && connection.status != citadel_primitives::PlatformStatus::Online)
+        {
             return Err(unavailable());
         }
         self.resolve_connection(&connection, node_id, require_online, cancellation)

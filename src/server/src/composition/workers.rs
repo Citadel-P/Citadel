@@ -189,6 +189,8 @@ pub async fn register(
         alert_deliveries,
     } = dependencies;
     let handlers = crate::workers::schedules::Handlers {
+        realtime:realtime.clone(),
+        availability: Arc::new(citadel_adapters::persistence::postgres::platforms::management::PostgresPlatformManagementRepository(pool.clone())),
         reader: Arc::new(
             citadel_adapters::persistence::postgres::instance::PostgresSchedules::new(pool.clone(), schedule_access),
         ),

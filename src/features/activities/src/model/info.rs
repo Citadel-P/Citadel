@@ -759,6 +759,10 @@ pub enum ActivityEventInfo {
         previous: serde_json::Value,
         policy: serde_json::Value,
     },
+    PlatformAvailabilityChanged {
+        previous: serde_json::Value,
+        current: serde_json::Value,
+    },
     PlatformRenamed {
         #[serde(rename = "OldName")]
         old_name: String,
@@ -1705,6 +1709,9 @@ impl ActivityEventInfo {
             }
             Self::PlatformProtectionsChanged { .. } => {
                 ActivityEventType::PlatformProtectionsChanged
+            }
+            Self::PlatformAvailabilityChanged { .. } => {
+                ActivityEventType::PlatformAvailabilityChanged
             }
             Self::PlatformRenamed { .. } => ActivityEventType::PlatformRenamed,
             Self::PlatformDeleted { .. } => ActivityEventType::PlatformDeleted,

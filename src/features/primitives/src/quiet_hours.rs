@@ -2,8 +2,6 @@ use chrono::{DateTime, Datelike, NaiveTime, Timelike, Utc};
 use chrono_tz::Tz;
 use serde_json::Value;
 
-use crate::AlertError;
-
 fn resolve_zone(name: &str) -> Option<Tz> {
     name.parse().ok().or_else(|| {
         crate::windows_time_zones::WINDOWS_ZONES
@@ -18,6 +16,21 @@ struct QuietHour {
     start: NaiveTime,
     end: NaiveTime,
     day: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+enum WindowKind {
+    Alert,
+    Maintenance,
+}
+
+impl WindowKind {
+    fn before_end<T: Ord>(self, time: T, end: T) -> bool {
+        match self {
+            Self::Alert => time <= end,
+            Self::Maintenance => time < end,
+        }
+    }
 }
 
 impl QuietHour {
@@ -70,16 +83,17 @@ impl QuietHour {
         })
     }
 
-    fn contains(&self, now: DateTime<Utc>) -> bool {
+    fn contains(&self, now: DateTime<Utc>, kind: WindowKind) -> bool {
         let local = now.with_timezone(&self.zone);
         let time = local.time();
         let overnight = self.start > self.end;
+        let before_end = kind.before_end(time, self.end);
         let in_range = if overnight {
-            time >= self.start || time <= self.end
+            time >= self.start || before_end
         } else {
-            time >= self.start && time <= self.end
+            time >= self.start && before_end
         };
-        let day = if overnight && time <= self.end {
+        let day = if overnight && before_end {
             local.weekday().pred()
         } else {
             local.weekday()
@@ -90,7 +104,7 @@ impl QuietHour {
                 .is_none_or(|expected| expected == day.num_days_from_sunday())
     }
 
-    fn overlaps(&self, other: &Self) -> bool {
+    fn overlaps(&self, other: &Self, kind: WindowKind) -> bool {
         if self.zone != other.zone {
             return false;
         }
@@ -118,7 +132,9 @@ impl QuietHour {
                 let (other_start, other_end) = range(other, right_day);
                 for week in -1..=1 {
                     let offset = week * 7 * DAY;
-                    if start <= other_end + offset && other_start + offset <= end {
+                    if kind.before_end(start, other_end + offset)
+                        && kind.before_end(other_start + offset, end)
+                    {
                         return true;
                     }
                 }
@@ -132,33 +148,101 @@ pub fn is_in_quiet_hours(values: &[Value], now: DateTime<Utc>) -> bool {
     values
         .iter()
         .filter_map(QuietHour::parse)
-        .any(|hour| hour.contains(now))
+        .any(|hour| hour.contains(now, WindowKind::Alert))
 }
 
-pub(crate) fn validate(values: &[Value]) -> Result<(), AlertError> {
-    let hours = values
-        .iter()
-        .map(|value| {
-            QuietHour::parse(value).ok_or_else(|| {
-                AlertError::Validation(
-                    "Quiet hours require a valid schedule, timezone, time range and weekly day."
-                        .into(),
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    for (index, hour) in hours.iter().enumerate() {
-        if hours[..index].iter().any(|other| hour.overlaps(other)) {
-            return Err(AlertError::Validation("Quiet hours overlap.".into()));
+pub fn validate(values: &[Value]) -> Result<(), String> {
+    validate_windows(values, WindowKind::Alert)
+}
+
+pub fn validate_maintenance(values: &[Value]) -> Result<(), String> {
+    validate_windows(values, WindowKind::Maintenance)
+}
+
+fn validate_windows(values: &[Value], kind: WindowKind) -> Result<(), String> {
+    let mut hours = Vec::with_capacity(values.len());
+    for value in values {
+        let hour = QuietHour::parse(value)
+            .ok_or("Quiet hours require a valid schedule, timezone, time range and weekly day.")?;
+        if matches!(kind, WindowKind::Maintenance)
+            && (hour.start == hour.end
+                || [hour.start, hour.end]
+                    .iter()
+                    .any(|t| t.second() != 0 || t.nanosecond() != 0))
+        {
+            return Err("Use distinct start and end times in whole minutes.".into());
         }
+        if hours.iter().any(|other| hour.overlaps(other, kind)) {
+            return Err("Quiet hours overlap.".into());
+        }
+        hours.push(hour);
     }
     Ok(())
+}
+
+/// Maintenance windows have minute precision and resume at the end minute.
+/// Walk UTC minutes so a missing or repeated local hour has exactly the same
+/// semantics during a running session and after recovery. Only run when a
+/// schedule is saved or reaches its next boundary, never on a request path for reads.
+pub fn maintenance_window(values: &[Value], now: DateTime<Utc>) -> (bool, Option<DateTime<Utc>>) {
+    let hours: Vec<_> = values.iter().filter_map(QuietHour::parse).collect();
+    if hours.is_empty() {
+        return (false, None);
+    }
+    let active = |at| {
+        hours
+            .iter()
+            .any(|h| h.contains(at, WindowKind::Maintenance))
+    };
+    let current = active(now);
+    let anchor = now.with_second(0).unwrap().with_nanosecond(0).unwrap();
+    // A skipped weekly window can put the next change more than a week away.
+    let next = (1..=15 * 1440)
+        .map(|m| anchor + chrono::Duration::minutes(m))
+        .find(|at| active(*at) != current)
+        .unwrap_or(anchor + chrono::Duration::days(15));
+    (current, Some(next))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn adjoining_windows_keep_maintenance_active_but_overlap_for_alerts() {
+        let windows = [
+            weekly("Saturday", "23:00", "01:00"),
+            weekly("Sunday", "01:00", "02:00"),
+        ];
+        validate_maintenance(&windows).unwrap();
+        assert!(validate(&windows).is_err());
+        let at = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        // Midnight UTC is the shared boundary at 01:00 in Paris.
+        assert_eq!(
+            maintenance_window(&windows, at("2026-03-07T23:30:00Z")),
+            (true, Some(at("2026-03-08T01:00:00Z")))
+        );
+        assert!(
+            validate_maintenance(&[windows[0].clone(), weekly("Sunday", "00:59", "02:00")])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn maintenance_skips_missing_local_minutes_and_observes_both_folds() {
+        let window = [
+            json!({"$type":"Weekly","dayOfWeek":"Sunday","timezone":"Europe/Paris","startTime":"02:10","endTime":"02:30"}),
+        ];
+        let at = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        assert_eq!(
+            maintenance_window(&window, at("2026-03-22T01:30:00Z")),
+            (false, Some(at("2026-04-05T00:10:00Z")))
+        );
+        assert_eq!(
+            maintenance_window(&window, at("2026-10-25T00:30:00Z")),
+            (false, Some(at("2026-10-25T01:10:00Z")))
+        );
+    }
     fn daily() -> Value {
         json!({"$type":"Daily","name":"Paris morning","startTime":"10:00:00","endTime":"11:00:00","timezone":"Europe/Paris"})
     }
@@ -237,7 +321,7 @@ mod tests {
         let before = windows.clone();
         validate(std::slice::from_ref(&windows)).unwrap();
         assert!(
-            matches!(validate(&[daily(), windows.clone()]), Err(AlertError::Validation(message)) if message == "Quiet hours overlap.")
+            matches!(validate(&[daily(), windows.clone()]), Err(message) if message == "Quiet hours overlap.")
         );
         for (instant, expected) in [
             ("2026-07-14T08:45:00Z", true),

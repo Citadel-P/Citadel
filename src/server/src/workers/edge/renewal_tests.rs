@@ -1,5 +1,5 @@
 use super::*;
-use citadel_adapters::connectors::edge::EdgeTarget;
+use citadel_adapters::connectors::edge::{EdgeRegistry, EdgeTarget};
 use citadel_contracts::citadel::{
     containers::v1::ContainersStatsResponse, edge::v1::core_envelope,
 };

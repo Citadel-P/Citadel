@@ -117,11 +117,12 @@ pub(crate) async fn persist_scoped_with_disk(
         ));
     }
     let payload = serde_json::to_value(stats).map_err(storage)?;
-    sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-        .bind(platform_id)
-        .fetch_optional(&mut **transaction)
+    if super::super::status::paused_in(transaction, platform_id)
         .await
-        .map_err(storage)?;
+        .map_err(storage)?
+    {
+        return Ok(0);
+    }
     let inserted = sqlx::query_scalar::<_, i64>(concat!(
         include_str!("container_direct.sql"),
         include_str!("capture.sql")
@@ -157,7 +158,7 @@ pub(crate) async fn persist_platform_metadata(
         "containersPaused": sample.containers_paused, "containersStopped": sample.containers_stopped,
         "imageUsedBytes": sample.image_used_bytes, "volumeUsedBytes": sample.volume_used_bytes,
     });
-    sqlx::query("UPDATE platforms SET networkcount=$2, volumecount=$3, imagecount=$4, memtotal=$5, platformdescriptor=(platformdescriptor::jsonb || $6::jsonb)::json WHERE id=$1 AND (networkcount IS DISTINCT FROM $2 OR volumecount IS DISTINCT FROM $3 OR imagecount IS DISTINCT FROM $4 OR memtotal IS DISTINCT FROM $5 OR NOT platformdescriptor::jsonb @> $6::jsonb)")
+    sqlx::query("UPDATE platforms SET networkcount=$2, volumecount=$3, imagecount=$4, memtotal=$5, platformdescriptor=(platformdescriptor::jsonb || $6::jsonb)::json WHERE id=$1 AND status NOT IN ('Disabled','Maintenance') AND (networkcount IS DISTINCT FROM $2 OR volumecount IS DISTINCT FROM $3 OR imagecount IS DISTINCT FROM $4 OR memtotal IS DISTINCT FROM $5 OR NOT platformdescriptor::jsonb @> $6::jsonb)")
         .bind(platform).bind(sample.network_count).bind(sample.volume_count).bind(i32::try_from(sample.image_count).unwrap_or(i32::MAX))
         .bind(sample.mem_total).bind(descriptor).execute(&mut **transaction).await.map_err(storage)?;
     Ok(())

@@ -1,3 +1,4 @@
+import { PlatformStatus } from '@/api/generated/api.types';
 import { render, screen } from '@testing-library/react';
 import { getStateIconAppearance, StateIndicator } from './state-indicator';
 
@@ -92,4 +93,13 @@ it('gives status dots and spinners an accessible name', () => {
   expect(screen.getByRole('img', { name: 'Processing' })).toBeInTheDocument();
   rerender(<StateIndicator value="Paused" kind="container" decorative />);
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
+});
+
+it('uses the same Platform maintenance tone for table icons, card dots and badges', () => {
+  const status = PlatformStatus.Maintenance;
+  expect(getStateIconAppearance(status, 'platform').className).toContain('text-status-info');
+  const { rerender } = render(<StateIndicator value={status} kind="platform" />);
+  expect(screen.getByRole('img', { name: 'Maintenance' })).toHaveClass('bg-status-info');
+  rerender(<StateIndicator variant="badge" value={status} kind="platform" />);
+  expect(screen.getByText('Maintenance')).toHaveClass('text-status-info-foreground');
 });

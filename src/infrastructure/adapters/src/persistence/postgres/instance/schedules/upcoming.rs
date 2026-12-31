@@ -22,7 +22,7 @@ pub(super) async fn read(
             continue;
         }
         let kind = match p {
-            SchedulePurpose::PlatformSecurity => "Platform",
+            SchedulePurpose::PlatformAvailability | SchedulePurpose::PlatformSecurity => "Platform",
             SchedulePurpose::Script => "Script",
             SchedulePurpose::Backup => "BackupPolicy",
             SchedulePurpose::Git => "GitRepository",
@@ -53,6 +53,7 @@ pub(super) async fn read(
         let base = projection(
             p,
             p == SchedulePurpose::Backup && store.access.service_accounts_enabled().await,
+            true,
         );
         let timeout = if p == SchedulePurpose::Script {
             "timeoutseconds"
@@ -60,10 +61,11 @@ pub(super) async fn read(
             "NULL::integer"
         };
         let fields = format!(
-            "'{name}'::text AS purpose,ownerid,name,platformid,enabled,cron,zone,seconds,dockerimageid,blocker,resourcestatus,{timeout} AS timeoutseconds"
+            "'{name}'::text AS purpose,ownerid,name,platformid,enabled,cron,zone,seconds,dockerimageid,blocker,paused,resourcestatus,{timeout} AS timeoutseconds"
         );
-        let table =
-            format!("({base}) s{COLUMNS} WHERE enabled AND blocker IS NULL {eligibility}{owner}");
+        let table = format!(
+            "({base}) s{COLUMNS} WHERE enabled AND NOT paused AND blocker IS NULL {eligibility}{owner}"
+        );
         let sql = match p.mode() {
             ScheduleMode::Calendar => {
                 // Identical expressions, zones and effective last occurrences have the

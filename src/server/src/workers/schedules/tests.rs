@@ -62,6 +62,7 @@ impl Store {
     fn definition(p: Purpose, id: Uuid) -> ScheduleDefinition {
         ScheduleDefinition {
             resource_status: None,
+            paused: false,
             needs_attention: false,
             latest_run: None,
             active_run_status: None,
@@ -625,7 +626,11 @@ async fn all_schedule_purposes_dispatch_in_their_declared_mode() {
         Purpose::PlatformSecurity.mode(),
         ScheduleMode::PersistedDeadline
     );
-    assert_eq!(counts, [3, 4, 4]);
+    assert_eq!(
+        Purpose::PlatformAvailability.mode(),
+        ScheduleMode::PersistedDeadline
+    );
+    assert_eq!(counts, [3, 5, 4]);
 }
 
 #[tokio::test(start_paused = true)]

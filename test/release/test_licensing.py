@@ -29,14 +29,14 @@ class LicensingDistributionChecks(unittest.TestCase):
                 self.assertIn('org.opencontainers.image.licenses="Elastic-2.0"', text)
                 self.assertNotIn("AGPL-3.0", text)
                 self.assertIn(
-                    "COPY src/features/alerts/LICENSE.unicode "
+                    "COPY src/features/primitives/LICENSE.unicode "
                     "/app/third-party-notices/Unicode-3.0.txt", text,
                 )
                 self.assertIn(
                     "COPY src/features/identity/src/authentication/common-passwords.LICENSE "
                     "/app/third-party-notices/Common-Passwords-MIT.txt", text,
                 )
-        self.assertIn("UNICODE LICENSE V3", self.read("src/features/alerts/LICENSE.unicode"))
+        self.assertIn("UNICODE LICENSE V3", self.read("src/features/primitives/LICENSE.unicode"))
         self.assertIn(
             "MIT License", self.read("src/features/identity/src/authentication/common-passwords.LICENSE"),
         )

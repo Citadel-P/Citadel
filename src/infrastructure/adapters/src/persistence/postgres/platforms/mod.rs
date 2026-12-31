@@ -37,6 +37,7 @@ pub mod inventory;
 
 pub mod local_target;
 
+mod availability;
 pub mod management;
 
 pub mod node_agents;

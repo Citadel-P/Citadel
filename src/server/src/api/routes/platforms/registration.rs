@@ -191,6 +191,9 @@ pub(super) async fn create_platform(
 ) -> HttpResult {
     authorize_platform_creation(&state, &principal, &headers).await?;
     let Json(input) = api_result(input.map_err(invalid_json), &headers)?;
+    if input.availability.is_some() && !principal.is_administrator() {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
     let input: citadel_platforms::CreatePlatformInput = input.into();
     let id = match state
         .registrations
@@ -1062,6 +1065,9 @@ pub(super) async fn update(
         }),
         &headers,
     )?;
+    if !patch.availability.is_missing() && (!principal.is_administrator() || rename) {
+        return api_result(Err(ApiError::Forbidden), &headers);
+    }
     let input = api_result(
         serde_json::to_value(patch).map_err(ApiError::internal),
         &headers,
@@ -1096,7 +1102,17 @@ pub(super) async fn update(
         &headers,
     )?;
     updated.capabilities = Some(capabilities);
-    publish_runtime_change(&state, id, "platform", "update", &id.to_string());
+    publish_runtime_change(
+        &state,
+        id,
+        if input.availability.is_some() {
+            "platformInventory"
+        } else {
+            "platform"
+        },
+        "update",
+        &id.to_string(),
+    );
     Ok(no_store(Json(updated).into_response()))
 }
 

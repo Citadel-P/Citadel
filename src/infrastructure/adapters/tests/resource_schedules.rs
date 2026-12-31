@@ -1,8 +1,10 @@
 //! One fresh database per run: independent connections exercise committed notifications and admission.
 use chrono::{DateTime, Utc};
 use citadel_adapters::persistence::postgres::{
-    instance::PostgresSchedules, scripts::PostgresScriptRepository,
+    backups::PostgresBackupPersistence, instance::PostgresSchedules,
+    scripts::PostgresScriptRepository,
 };
+use citadel_backups::BackupPersistence;
 use citadel_database::MigrationRunner;
 use citadel_instance::{SchedulePurpose as Purpose, ScheduleReader};
 use citadel_scripts::ScriptRepository;
@@ -192,6 +194,64 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
         max_script_timeout: 30,
         ..Default::default()
     };
+    // A pause suppresses the catalog's next run without disarming the worker's
+    // calendar, so the first future occurrence after resume still runs.
+    for sql in [
+        "INSERT INTO platforms (id,address,connectortype,cpucount,imagecount,memtotal,name,networkcount,platformdescriptor,status,volumecount)
+         VALUES ($1,'https://agent.test','Agent',0,0,0,'Paused',0,'{}','Maintenance',0)",
+        "UPDATE scripts SET executor=jsonb_build_object('kind','Agent','agentId',$1::uuid) WHERE id=$1",
+        "UPDATE backuppolicies SET source=jsonb_build_object('$type','DockerVolume','platformId',$1::uuid,'volumeName','data') WHERE id=$1",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql)).bind(owner).execute(&pool).await.unwrap();
+    }
+    let paused = catalog
+        .page(&[Purpose::Script, Purpose::Backup], "", 0, 10, &policy)
+        .await
+        .unwrap();
+    assert_eq!(paused.len(), 2);
+    for row in paused {
+        assert!(row.enabled && row.paused && !row.needs_attention);
+        assert_eq!(
+            row.blocker.as_deref(),
+            Some("Platform management is paused.")
+        );
+        assert!(row.next_time(Utc::now()).is_none());
+        assert!(
+            catalog
+                .one(row.purpose, owner)
+                .await
+                .unwrap()
+                .unwrap()
+                .blocker
+                .is_none()
+        );
+    }
+    let upcoming = || async {
+        catalog
+            .upcoming(&[], 10, minute, Default::default(), &policy)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|row| {
+                row.owner == owner && matches!(row.purpose, Purpose::Script | Purpose::Backup)
+            })
+            .count()
+    };
+    assert_eq!(upcoming().await, 0);
+    sqlx::query("UPDATE platforms SET status='Online' WHERE id=$1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        catalog
+            .page(&[Purpose::Script, Purpose::Backup], "", 0, 10, &policy)
+            .await
+            .unwrap()
+            .iter()
+            .all(|r| !r.paused && r.blocker.is_none())
+    );
+    assert_eq!(upcoming().await, 2);
     let kinds = [Purpose::Release, Purpose::Install];
     let first = catalog.page(&kinds, "CoRe", 0, 1, &policy).await.unwrap();
     assert_eq!(first.len(), 1);
@@ -358,9 +418,9 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
         SELECT n::text::uuid, 'Paged script ' || n, 'return true', true, true, '* * * * *','UTC',false,30,$1,$1
         FROM (SELECT lpad(to_hex(i),32,'0') AS n FROM generate_series(1,200) i) fixture")
         .bind(actor).execute(&pool).await.unwrap();
-    let scripts = [Purpose::Script];
+    let purposes = [Purpose::Script];
     let last = catalog
-        .page(&scripts, "Paged script", 175, 25, &policy)
+        .page(&purposes, "Paged script", 175, 25, &policy)
         .await
         .unwrap();
     assert_eq!(last.len(), 25);
@@ -370,10 +430,63 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
     );
     assert_eq!(
         catalog
-            .page(&scripts, "Paged script", 0, 200, &policy)
+            .page(&purposes, "Paged script", 0, 200, &policy)
             .await
             .unwrap()
             .len(),
         200
+    );
+
+    // Dispatch the calendar occurrence before the maintenance worker commits.
+    // Deferral must leave the occurrence available to the regular retry path.
+    let backups = PostgresBackupPersistence::new(pool.clone());
+    for statement in [
+        "UPDATE scriptruns SET status='Succeeded' WHERE scriptid=$1",
+        "UPDATE scripts SET scheduleenabled=true,controlstate='Idle',currentrunid=NULL,lastscheduledrunat=NULL WHERE id=$1",
+        "UPDATE backuppolicies SET enabled=true,controlstate='Idle',currentrunid=NULL,cron='* * * * *' WHERE id=$1",
+        "UPDATE platforms SET nexttransition=date_trunc('minute',now()) WHERE id=$1",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .bind(owner)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for status in ["Online", "Maintenance", "Disabled"] {
+        sqlx::query("UPDATE platforms SET status=$2, nexttransition=CASE WHEN $2='Online' THEN nexttransition END WHERE id=$1")
+            .bind(owner).bind(status).execute(&pool).await.unwrap();
+        assert!(
+            scripts
+                .enqueue_scheduled(owner, minute, 30)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            !backups
+                .enqueue_scheduled_backup(owner, minute)
+                .await
+                .unwrap()
+        );
+    }
+    sqlx::query(
+        "UPDATE platforms SET status='Online', nexttransition=now()+interval '1 hour' WHERE id=$1",
+    )
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(
+        scripts
+            .enqueue_scheduled(owner, minute, 30)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        backups
+            .enqueue_scheduled_backup(owner, minute)
+            .await
+            .unwrap()
     );
 }

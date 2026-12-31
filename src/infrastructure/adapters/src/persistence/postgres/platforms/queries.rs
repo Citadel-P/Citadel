@@ -5,7 +5,7 @@ pub(super) const PLATFORM_RESOURCE_TYPE: i32 = 0;
 pub(super) const READ_PERMISSION_MASK: i32 = 1 | 2 | 4;
 
 pub(super) const PLATFORM_SELECT: &str = r#"
-SELECT p.id, p.name, p.description, p.address, p.connectortype, p.status,
+SELECT p.id, p.name, p.description, p.address, p.connectortype, p.status, p.availability, p.nexttransition,
        p.platformdescriptor, p.clusterid, p.prunehistoricalswarmtaskcontainers,
        p.networkcount, p.volumecount, p.imagecount, p.cpucount, p.memtotal,
        p.agentversion, p.serverversion, p.policyrevision,
@@ -99,8 +99,8 @@ LEFT JOIN LATERAL (
 "#;
 
 pub(super) const CONTAINER_SELECT: &str = r#"
-SELECT container.id, container.health, container.platformid, container.dockercontainerid, container.name,
-       container.dockerimageid, container.created, container.state,
+SELECT container.id, CASE WHEN host.status IN ('Disabled','Maintenance') THEN NULL ELSE container.health END AS health, container.platformid, container.dockercontainerid, container.name,
+       container.dockerimageid, container.created, CASE WHEN host.status IN ('Disabled','Maintenance') THEN 'Unknown' ELSE container.state END AS state,
        COALESCE(container.controlstate, 'Idle') AS controlstate, container.updated,
        container.stack, container.issystem, container.systemrole,
        container.hascitadelownershiplabels, container.isswarmtask, container.dockernodeid,
@@ -111,13 +111,15 @@ SELECT container.id, container.health, container.platformid, container.dockercon
        image.dockerimageid AS image_dockerimageid, image.size AS image_size,
        image.containers AS image_containers, image.createdat AS image_createdat,
        image.updatedat AS image_updatedat, image.registryid AS image_registryid,
-       deployment.name AS deployment_name, deployment.status AS deployment_status,
+       deployment.name AS deployment_name, host.status AS platform_status,
+       CASE WHEN host.status IN ('Disabled','Maintenance') THEN 'Unknown' ELSE deployment.status END AS deployment_status,
        stat.containerid AS stat_containerid, stat.memoryactive AS stat_memoryactive,
        stat.memoryactivecache AS stat_memoryactivecache, stat.memorycache AS stat_memorycache, stat.cpuusage AS stat_cpuusage,
        stat.memorylimit AS stat_memorylimit, stat.rxbytes AS stat_rxbytes,
        stat.txbytes AS stat_txbytes, stat.blockreadbytes AS stat_blockreadbytes,
        stat.blockwritebytes AS stat_blockwritebytes, stat.created AS stat_created
 FROM containers container
+JOIN platforms host ON host.id=container.platformid
 LEFT JOIN images image ON image.id=container.imageid AND image.platformid=container.platformid
 LEFT JOIN deployments deployment ON deployment.id=container.deploymentid AND deployment.platformid=container.platformid
 LEFT JOIN swarmnodeprojections node

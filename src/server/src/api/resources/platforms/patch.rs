@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 pub struct PlatformPatch {
     #[serde(default, skip_serializing_if = "PatchField::is_missing")]
+    #[schema(value_type=super::views::PlatformAvailability,required=false)]
+    pub availability: PatchField<super::views::PlatformAvailability>,
+    #[serde(default, skip_serializing_if = "PatchField::is_missing")]
     #[schema(value_type = String, required = false)]
     pub name: PatchField<String>,
     #[serde(default, skip_serializing_if = "PatchField::is_missing")]

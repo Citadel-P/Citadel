@@ -3,6 +3,14 @@ crate::status_enum! {
     pub enum PlatformStatus {
         Offline,
         Online,
+        Disabled,
+        Maintenance,
+    }
+}
+
+impl PlatformStatus {
+    pub fn paused(self) -> bool {
+        matches!(self, Self::Disabled | Self::Maintenance)
     }
 }
 

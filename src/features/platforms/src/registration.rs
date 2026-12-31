@@ -65,6 +65,8 @@ impl PlatformConnectorType {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreatePlatformInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub availability: Option<crate::availability::Availability>,
     /// UUID from Agent setup. Required for Direct Agent registration.
     pub agent_id: Option<Uuid>,
     pub name: String,
@@ -88,6 +90,7 @@ const fn default_prune_historical_swarm_task_containers() -> bool {
 #[derive(Debug, Clone)]
 pub struct PlatformRegistration {
     pub id: Uuid,
+    pub availability: Option<crate::availability::Availability>,
     pub name: String,
     pub address: String,
     pub description: Option<String>,
@@ -220,6 +223,7 @@ impl PlatformRegistrationService {
         let descriptor = descriptor(input.platform_type, &snapshot, swarm);
         let registration = PlatformRegistration {
             id,
+            availability: input.availability,
             name: input.name,
             address,
             description: input.description,
@@ -270,6 +274,11 @@ fn validate_agent_address(address: Option<&str>) -> Result<String, PlatformRegis
 pub(crate) fn validate(
     mut input: CreatePlatformInput,
 ) -> Result<CreatePlatformInput, PlatformRegistrationError> {
+    if let Some(settings) = &mut input.availability {
+        settings
+            .validate(chrono::Utc::now())
+            .map_err(PlatformRegistrationError::Validation)?;
+    }
     input.name = input.name.trim().to_owned();
     if !(3..=64).contains(&input.name.len())
         || !input
@@ -435,6 +444,7 @@ mod tests {
     #[test]
     fn rejects_invalid_names_before_opening_a_runtime() {
         let result = validate(CreatePlatformInput {
+            availability: None,
             agent_id: None,
             name: "bad name".to_owned(),
             address: None,
@@ -493,6 +503,7 @@ mod tests {
     #[test]
     fn unsupported_platform_types_are_validation_failures() {
         let result = validate(CreatePlatformInput {
+            availability: None,
             agent_id: None,
             name: "kubernetes".to_owned(),
             address: None,

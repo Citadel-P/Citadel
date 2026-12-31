@@ -128,6 +128,9 @@ impl From<citadel_platforms::PlatformStatSnapshot> for PlatformStatView {
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlatformView {
+    #[schema(value_type = PlatformAvailability)]
+    pub availability: citadel_platforms::availability::Availability,
+    pub next_transition: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy_revision: Option<i64>,
     pub id: Uuid,
@@ -207,6 +210,8 @@ impl TryFrom<citadel_platforms::PlatformDetails> for PlatformView {
                 .map(|items| items.into_iter().map(Into::into).collect()),
             platform_descriptor: serde_json::from_value(value.platform_descriptor.metadata)?,
             cluster_id: value.cluster_id,
+            availability: value.availability,
+            next_transition: value.next_transition,
             prune_historical_swarm_task_containers: value.prune_historical_swarm_task_containers,
             capabilities: None,
         })
@@ -1268,4 +1273,13 @@ pub struct BackupCoverageView {
     pub last_run_at: Option<DateTime<Utc>>,
     pub last_successful_run_at: Option<DateTime<Utc>>,
     pub next_run_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlatformAvailability {
+    pub enabled: bool,
+    pub resume_at: Option<DateTime<Utc>>,
+    pub reason: Option<String>,
+    pub windows: Vec<crate::api::resources::alerts::spec::AlertQuietHour>,
 }

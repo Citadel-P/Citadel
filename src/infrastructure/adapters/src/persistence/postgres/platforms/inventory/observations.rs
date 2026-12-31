@@ -19,8 +19,13 @@ impl RuntimeProjectionStore for PostgresInventoryProjectionStore {
         async move {
             let write = citadel_platforms::jobs::ProjectionWrite::begin(
                 platform, node, citadel_platforms::jobs::ProjectionKind::Containers).await;
+            let mut tx = self.pool.begin().await.map_err(storage)?;
+            if super::super::status::paused_in(&mut tx, platform).await.map_err(storage)? {
+                return Ok(Vec::new());
+            }
             let ids: Vec<String> = sqlx::query_scalar("UPDATE containers SET health=NULL, rowversion=rowversion+1, updated=floor(extract(epoch from now()))::bigint, projectionobservedat=GREATEST(COALESCE(projectionobservedat,0),floor(extract(epoch from now()))::bigint) WHERE platformid=$1 AND dockernodeid IS NOT DISTINCT FROM $2 AND health IS NOT NULL RETURNING dockercontainerid")
-                .bind(platform).bind(node).fetch_all(&self.pool).await.map_err(storage)?;
+                .bind(platform).bind(node).fetch_all(&mut *tx).await.map_err(storage)?;
+            tx.commit().await.map_err(storage)?;
             write.committed();
             citadel_runtime::runtime_metrics::RuntimeWork::ContainerHealthGap.units(ids.len() as u64);
             Ok(ids)
@@ -63,7 +68,12 @@ impl RuntimeProjectionStore for PostgresInventoryProjectionStore {
             // Standalone volumes are read live. One platform lock fences the
             // entire observation before the worker publishes its create events.
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            super::delta::lock_platform(&mut tx, platform).await?;
+            if super::super::status::paused_in(&mut tx, platform)
+                .await
+                .map_err(storage)?
+            {
+                return Ok(ProjectionChange::Unchanged);
+            }
             tx.commit().await.map_err(storage)?;
             write.committed();
             Ok(ProjectionChange::Changed)

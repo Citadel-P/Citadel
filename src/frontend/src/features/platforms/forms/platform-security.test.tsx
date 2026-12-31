@@ -1099,6 +1099,17 @@ it('shows only the configured Direct scheme and keeps the negotiated key exchang
   expect(screen.queryByText('Unix socket')).not.toBeInTheDocument();
 });
 
+it.each([PlatformStatus.Maintenance, PlatformStatus.Disabled])(
+  'distinguishes %s from an offline Edge Agent',
+  (status) => {
+    renderCitadel(
+      <PlatformTransport platform={{ id: 'edge-test', connectorType: 'EdgeAgent', status } as PlatformView} />,
+    );
+    expect(screen.getByText(/Monitoring is paused/)).toBeVisible();
+    expect(screen.queryByText(/platform is offline/i)).not.toBeInTheDocument();
+  },
+);
+
 it('drops Edge session evidence offline and refetches the replacement session', async () => {
   const platform = { id: 'edge-test', connectorType: 'EdgeAgent', status: 'Online' } as PlatformView;
   const fake = new FakeRealtimeConnection();

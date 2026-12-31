@@ -967,6 +967,10 @@ pub enum ActivityEventInfoSchema {
         previous: serde_json::Value,
         policy: serde_json::Value,
     },
+    PlatformAvailabilityChanged {
+        previous: serde_json::Value,
+        current: serde_json::Value,
+    },
     PlatformRenamed {
         #[serde(rename = "OldName")]
         old_name: String,
@@ -2025,6 +2029,10 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
                 previous,
                 policy,
             } => Self::PlatformProtectionsChanged { previous, policy },
+            citadel_activities::ActivityEventInfo::PlatformAvailabilityChanged {
+                previous,
+                current,
+            } => Self::PlatformAvailabilityChanged { previous, current },
             citadel_activities::ActivityEventInfo::PlatformRenamed { old_name, new_name } => {
                 Self::PlatformRenamed { old_name, new_name }
             }
@@ -2361,6 +2369,7 @@ enum_schema!(
         PlatformDeleted,
         PlatformConnected,
         PlatformDisconnected,
+        PlatformAvailabilityChanged,
         PlatformRenamed,
         PlatformLimitExceptionChanged,
         PlatformProtectionsChanged,

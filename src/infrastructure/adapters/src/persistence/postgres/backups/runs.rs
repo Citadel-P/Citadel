@@ -3,6 +3,18 @@ use super::*;
 use crate::persistence::postgres::authorization::authorized_run_history_query;
 use crate::persistence::postgres::protected_fields::open_webhook;
 
+// Lock the source and repository Platforms in a stable order. A due transition
+// can be dispatched alongside this occurrence. Defer until its state is committed.
+macro_rules! platform_paused {
+    () => {
+        concat!(
+            "COALESCE((SELECT bool_or(dep.status IN ('Disabled','Maintenance') OR dep.nexttransition <= clock_timestamp()) FROM (",
+            include_str!("platform_dependencies.sql"),
+            " ORDER BY id FOR SHARE) dep),false)"
+        )
+    };
+}
+
 impl PostgresBackupPersistence {
     pub(super) fn enqueue_run<'a>(
         &'a self,
@@ -15,7 +27,12 @@ impl PostgresBackupPersistence {
         let trigger = trigger.to_owned();
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let p=sqlx::query("SELECT p.rowversion,p.name,p.source,p.backuprepositoryid,p.enabled,p.controlstate,p.runasactorid,p.webhook,r.type FROM backuppolicies p JOIN backuprepositories r ON r.id=p.backuprepositoryid WHERE p.id=$1 AND p.archivedat IS NULL AND r.archivedat IS NULL FOR UPDATE OF p,r").bind(policy_id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(BackupError::NotFound)?;
+            let p=sqlx::query(concat!("SELECT p.rowversion,p.name,p.source,p.backuprepositoryid,p.enabled,p.controlstate,p.runasactorid,p.webhook,r.type, ",platform_paused!()," AS paused FROM backuppolicies p JOIN backuprepositories r ON r.id=p.backuprepositoryid WHERE p.id=$1 AND p.archivedat IS NULL AND r.archivedat IS NULL FOR UPDATE OF p,r")).bind(policy_id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(BackupError::NotFound)?;
+            if p.try_get::<bool, _>("paused").map_err(storage)? {
+                return Err(BackupError::Conflict(
+                    "Resume the Platform before starting this backup.".into(),
+                ));
+            }
             if let Some(expected) = expected_row_version
                 && p.try_get::<i64, _>("rowversion").map_err(storage)? != expected
             {
@@ -156,7 +173,7 @@ impl PostgresBackupPersistence {
             }
             let service_accounts = self.schedule_access.service_accounts_enabled().await;
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let Some(policy) = sqlx::query("SELECT p.cron,COALESCE(p.timezone,'UTC') AS zone,p.name,p.source,p.backuprepositoryid,p.controlstate,p.lastscheduledrunat,p.runasactorid,r.type FROM backuppolicies p JOIN backuprepositories r ON r.id=p.backuprepositoryid JOIN actors a ON a.id=p.runasactorid WHERE p.id=$1 AND ($2 OR a.type<>'ServiceAccount') AND p.enabled=true AND p.archivedat IS NULL AND p.cron IS NOT NULL AND r.archivedat IS NULL FOR UPDATE OF p,r")
+            let Some(policy) = sqlx::query(concat!("SELECT p.cron,COALESCE(p.timezone,'UTC') AS zone,p.name,p.source,p.backuprepositoryid,p.controlstate,p.lastscheduledrunat,p.runasactorid,r.type, ",platform_paused!()," AS paused FROM backuppolicies p JOIN backuprepositories r ON r.id=p.backuprepositoryid JOIN actors a ON a.id=p.runasactorid WHERE p.id=$1 AND ($2 OR a.type<>'ServiceAccount') AND p.enabled=true AND p.archivedat IS NULL AND p.cron IS NOT NULL AND r.archivedat IS NULL FOR UPDATE OF p,r"))
                 .bind(policy_id).bind(service_accounts)
                 .fetch_optional(&mut *tx)
                 .await
@@ -170,7 +187,12 @@ impl PostgresBackupPersistence {
                 policy.try_get("lastscheduledrunat").map_err(storage)?;
             let cron: String = policy.try_get("cron").map_err(storage)?;
             let zone: String = policy.try_get("zone").map_err(storage)?;
-            if !citadel_primitives::schedule::schedule_is_due(Some(&cron), &zone, scheduled_minute)
+            if policy.try_get::<bool, _>("paused").map_err(storage)?
+                || !citadel_primitives::schedule::schedule_is_due(
+                    Some(&cron),
+                    &zone,
+                    scheduled_minute,
+                )
                 || state != "Idle"
                 || last.is_some_and(|value| value >= scheduled_minute)
             {

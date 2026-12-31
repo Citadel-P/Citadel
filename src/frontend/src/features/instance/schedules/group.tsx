@@ -60,7 +60,7 @@ export function ScheduleGroup({
   );
   const schedules = query.isError ? [] : (query.data?.data?.items ?? []);
   const id = `schedule-group-${resource}`;
-  const counts = { 'Next run unknown': 0, Blocked: 0, Enabled: 0, Disabled: 0 };
+  const counts = { 'Next run unknown': 0, Blocked: 0, Paused: 0, Enabled: 0, Disabled: 0 };
   for (const schedule of schedules) counts[scheduleState(schedule)]++;
   return (
     <>

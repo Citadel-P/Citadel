@@ -4,6 +4,43 @@ Docker events accelerate inventory updates. A collector also needs a way to
 recover after a missed event, a replaced Agent session or an incomplete read.
 Core maintains the durable projection that authorized readers see.
 
+## Platform maintenance
+
+Administrators can set availability at registration or update it later. Registration
+still validates Local and Direct connections and supports pending Edge enrollment.
+The initial status and deadline are saved in the registration transaction. The Platform
+row owns the manual enable flag, optional UTC resume deadline, reason, recurring
+windows and next wakeup. A manual pause overrides windows. At expiry, evaluate
+the windows at the current instant, including after downtime. The existing
+scheduler runs PlatformAvailability as a persisted deadline. Windows use the
+alert quiet-hours parser with minute precision and an exclusive end for maintenance.
+Overnight weekly windows start on the selected weekday. Adjacent maintenance
+windows form one uninterrupted pause. Alert quiet hours retain inclusive ends.
+
+Write the effective status, settings, deadline, activity and wakeups in one
+transaction. Disabled and Maintenance exclude the Platform from monitoring and
+block new runtime access. Late observations must respect the Platform row lock.
+Return Unknown for attached workload status without changing persisted workload
+or operation state. Resume through Offline and normal discovery. Edge identity
+and session handling remain independent of maintenance. Edge observation workers
+follow the same target registry as Direct and Local workers. Removing a target
+stops inventory and statistics for the Platform and its Swarm nodes. Resume
+reuses any connected sessions. Batch writers recheck availability under the
+Platform lock before accepting samples or updating metadata.
+
+Calendar jobs stay registered during a pause. The schedule catalog and upcoming
+runs exclude paused work from the next-run calculation. The catalog reports a
+`paused` flag independently of the displayed reason. Script and backup
+admission lock the relevant Platforms and defer while a transition is due.
+This keeps a job scheduled for the start of maintenance from running ahead
+of the transition worker. PlatformUnreachable evaluation
+locks the Platform row against a concurrent pause. A queued notification claimed
+during a pause is discarded without removing the incident.
+
+Regression coverage includes the Platform availability and quiet-hours unit
+tests and the PostgreSQL-backed platform_creation_http, resource_schedules and
+alert_persistence suites.
+
 ## Decide how much to read
 
 The [event policy](../../src/features/platforms/src/jobs/event_policy.rs)

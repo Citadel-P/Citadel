@@ -14,7 +14,9 @@ impl PostgresScriptRepository {
                 return Ok(None);
             }
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            let Some(script) = sqlx::query("SELECT * FROM scripts WHERE id=$1 AND enabled=true AND scheduleenabled=true FOR UPDATE")
+            let Some(script) = sqlx::query("SELECT * FROM scripts WHERE id=$1 AND enabled=true AND scheduleenabled=true
+                AND NOT COALESCE((SELECT p.status IN ('Disabled','Maintenance') OR p.nexttransition <= clock_timestamp()
+                    FROM platforms p WHERE p.id=(scripts.executor->>'agentId')::uuid FOR SHARE),false) FOR UPDATE")
                 .bind(script_id)
                 .fetch_optional(&mut *tx)
                 .await

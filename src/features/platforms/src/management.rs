@@ -31,6 +31,7 @@ pub fn patch_input(
         "type",
         "connectorType",
         "pruneHistoricalSwarmTaskContainers",
+        "availability",
     ] {
         if let Some(next) = patch.get(field) {
             object.insert(field.into(), next.clone());
@@ -38,6 +39,9 @@ pub fn patch_input(
     }
     let input: CreatePlatformInput = serde_path_to_error::deserialize(value)
         .map_err(|error| invalid(&format!("Invalid Platform patch: {error}")))?;
+    if patch.get("availability").is_some_and(Value::is_null) {
+        return Err(invalid("Invalid Platform availability settings."));
+    }
     let input = crate::registration::validate(input)?;
     if input.platform_type != PlatformType::from(current.platform_type) {
         return Err(invalid(
@@ -91,6 +95,12 @@ fn invalid(message: &str) -> PlatformRegistrationError {
     PlatformRegistrationError::Validation(message.into())
 }
 
+pub trait PlatformAvailabilityStore: Send + Sync {
+    fn transition_due(
+        &self,
+    ) -> futures_util::future::BoxFuture<'_, Result<Vec<Uuid>, PlatformRegistrationError>>;
+}
+
 pub trait PlatformManagementRepository: Send + Sync {
     fn update<'a>(
         &'a self,
@@ -134,7 +144,17 @@ impl PlatformManagementService {
         rename: bool,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<(), PlatformRegistrationError> {
-        let info = if rename {
+        let offline_edit = current.status.paused() || input.availability.is_some();
+        if offline_edit
+            && (input.connector_type.as_str() != current.connector_type.to_string()
+                || (input.connector_type != PlatformConnectorType::Local
+                    && input.address.as_deref() != Some(&current.address)))
+        {
+            return Err(invalid(
+                "Change the connection separately while the Platform is enabled.",
+            ));
+        }
+        let info = if rename || offline_edit {
             None
         } else {
             let info = tokio::time::timeout(

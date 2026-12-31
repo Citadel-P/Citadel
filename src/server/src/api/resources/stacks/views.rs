@@ -189,7 +189,11 @@ impl TryFrom<AuthorizedResource<citadel_stacks::Stack>> for StackView {
             stack_source: value.stack_source,
             stack_update_state: value.stack_update_state,
             drift_policy: value.drift_policy,
-            status: value.status,
+            status: if value.platform_status.paused() {
+                StackReleaseStatus::Unknown
+            } else {
+                value.status
+            },
             created_at: value.audit.created_at,
             created_by_actor_id: value.audit.created_by_actor_id.value(),
             control_state: value.control_state,

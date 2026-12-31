@@ -306,6 +306,7 @@ async fn create_platform_enforces_authorization_and_commits_metadata_before_inve
             .unwrap();
     let platform_id = Uuid::parse_str(body["id"].as_str().unwrap()).unwrap();
     assert_eq!(body["address"], "http://localhost.docker");
+    assert_eq!(body["availability"]["enabled"], true);
     assert_eq!(body["imageCount"], 0);
     assert_eq!(body["platformDescriptor"]["containerCount"], 1);
     assert_eq!(body["platformDescriptor"]["containersRunning"], 1);
@@ -1128,4 +1129,223 @@ async fn request(
         request.extensions_mut().insert(principal);
     }
     app.clone().oneshot(request).await.unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn platform_availability_pauses_without_inspection_and_recovers_expired_deadlines() {
+    use citadel_adapters::persistence::postgres::platforms::{
+        management::PostgresPlatformManagementRepository, status,
+    };
+    use citadel_platforms::management::PlatformAvailabilityStore;
+    let name = format!("paused-{}", Uuid::now_v7().simple());
+    let h = harness(StaticInfo::standalone(&name)).await;
+    let created = request(
+        &h.app,
+        Some(h.administrator.clone()),
+        agent_input(&name, "Docker"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let original = response_json(created).await;
+    let id = Uuid::parse_str(original["id"].as_str().unwrap()).unwrap();
+    assert_eq!(original["availability"]["enabled"], true);
+    use citadel_instance::{SchedulePurpose, ScheduleReader};
+    let schedules = citadel_adapters::persistence::postgres::instance::PostgresSchedules::new(
+        h.pool.clone(),
+        Default::default(),
+    );
+    let selections = h.runtime.selections.lock().unwrap().len();
+    let patch = |availability: Value| {
+        let mut req = Request::builder()
+            .method(Method::PATCH)
+            .uri(format!("/api/v1/platforms/{id}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"availability":availability}).to_string()))
+            .unwrap();
+        req.extensions_mut().insert(h.administrator.clone());
+        h.app.clone().oneshot(req)
+    };
+    let writer = seed_actor(&h.pool, false).await;
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES($1,$2,$3,$4,$5,0)")
+        .bind(Uuid::now_v7())
+        .bind(writer.actor_id.value())
+        .bind(citadel_primitives::PermissionLevel::Write as i32)
+        .bind(id)
+        .bind(citadel_primitives::ResourceType::Platform as i32)
+        .execute(&h.pool).await.unwrap();
+    let mut denied = Request::builder()
+        .method(Method::PATCH)
+        .uri(format!("/api/v1/platforms/{id}"))
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"availability":{"enabled":false,"windows":[]}}).to_string(),
+        ))
+        .unwrap();
+    denied.extensions_mut().insert(writer);
+    assert_eq!(
+        h.app.clone().oneshot(denied).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let invalid = patch(json!({"enabled":false,"windows":[],"resumeAt":"2020-01-01T00:00:00Z"}))
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    let deadline = chrono::Utc::now() + chrono::Duration::hours(1);
+    let paused =
+        patch(json!({"enabled":false,"reason":"Upgrade","windows":[],"resumeAt":deadline}))
+            .await
+            .unwrap();
+    assert_eq!(paused.status(), StatusCode::OK);
+    let paused = response_json(paused).await;
+    assert_eq!(paused["status"], "Disabled");
+    assert_eq!(paused["availability"]["reason"], "Upgrade");
+    assert_eq!(
+        schedules
+            .batch_deadline(SchedulePurpose::PlatformAvailability)
+            .await
+            .unwrap()
+            .unwrap()
+            .timestamp(),
+        deadline.timestamp()
+    );
+    status::platform_online(&h.pool, id).await.unwrap();
+    status::platform_offline(&h.pool, id).await.unwrap();
+    let store = PostgresPlatformManagementRepository(h.pool.clone());
+    store.transition_due().await.unwrap();
+    let current = || {
+        sqlx::query_as::<_,(String,bool,bool)>("SELECT status,(availability->>'enabled')::boolean,nexttransition IS NULL FROM platforms WHERE id=$1").bind(id).fetch_one(&h.pool)
+    };
+    assert_eq!(current().await.unwrap(), ("Disabled".into(), false, false));
+    sqlx::query("UPDATE platforms SET nexttransition=now(),availability=jsonb_set(availability,'{resumeAt}',to_jsonb(now()-interval '1 minute')) WHERE id=$1")
+        .bind(id).execute(&h.pool).await.unwrap();
+    store.transition_due().await.unwrap();
+    assert_eq!(current().await.unwrap(), ("Offline".into(), true, true));
+    status::platform_online(&h.pool, id).await.unwrap();
+    assert_eq!(current().await.unwrap(), ("Online".into(), true, true));
+    assert_eq!(
+        patch(json!({"enabled":false,"windows":[]}))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        patch(json!({"enabled":true,"windows":[]}))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(current().await.unwrap(), ("Offline".into(), true, true));
+    assert_eq!(h.runtime.selections.lock().unwrap().len(), selections);
+    assert_eq!(
+        schedules
+            .batch_deadline(SchedulePurpose::PlatformAvailability)
+            .await
+            .unwrap(),
+        None
+    );
+    let at = chrono::Utc::now();
+    let window = json!({"$type":"Daily","name":"Overnight","timezone":"UTC",
+        "startTime":(at-chrono::Duration::minutes(10)).format("%H:%M").to_string(),
+        "endTime":(at+chrono::Duration::minutes(10)).format("%H:%M").to_string()});
+    let scheduled = patch(json!({"enabled":true,"windows":[window]}))
+        .await
+        .unwrap();
+    assert_eq!(scheduled.status(), StatusCode::OK);
+    let scheduled = response_json(scheduled).await;
+    assert_eq!(scheduled["status"], "Maintenance");
+    assert!(scheduled["nextTransition"].is_string());
+    status::platform_online(&h.pool, id).await.unwrap();
+    assert_eq!(
+        current().await.unwrap(),
+        ("Maintenance".into(), true, false)
+    );
+    let events = sqlx::query_scalar::<_,i64>(
+        "SELECT count(*) FROM activityevents WHERE resourceid=$1 AND eventtype='PlatformAvailabilityChanged'"
+    ).bind(id).fetch_one(&h.pool).await.unwrap();
+    assert_eq!(events, 5);
+    cleanup_platform(&h.pool, id).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn platform_registration_sets_initial_availability_before_monitoring() {
+    let name = format!("paused-{}", Uuid::now_v7().simple());
+    let h = harness(StaticInfo::standalone(&name)).await;
+    let mut input = agent_input(&name, "Docker");
+    input["availability"] = json!({"enabled":false,"windows":[],"resumeAt":"2020-01-01T00:00:00Z"});
+    let invalid = request(&h.app, Some(h.administrator.clone()), input.clone()).await;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    assert!(h.runtime.selections.lock().unwrap().is_empty());
+
+    let deadline = chrono::DateTime::from_timestamp_millis(
+        (Utc::now() + Duration::hours(1)).timestamp_millis(),
+    )
+    .unwrap();
+    input["availability"] =
+        json!({"enabled":false,"windows":[],"reason":"Upgrade","resumeAt":deadline});
+    let direct = request(&h.app, Some(h.administrator.clone()), input).await;
+    assert_eq!(direct.status(), StatusCode::OK);
+    let direct = response_json(direct).await;
+    assert_eq!(direct["status"], "Disabled");
+    assert_eq!(direct["availability"]["reason"], "Upgrade");
+    assert_eq!(direct["nextTransition"], json!(deadline));
+    assert_eq!(direct["availability"]["resumeAt"], json!(deadline));
+    assert_eq!(h.runtime.selections.lock().unwrap().len(), 1);
+    cleanup_platform(
+        &h.pool,
+        Uuid::parse_str(direct["id"].as_str().unwrap()).unwrap(),
+    )
+    .await;
+
+    let at = Utc::now();
+    let window = json!({"$type":"Daily","name":"Overnight","timezone":"UTC",
+        "startTime":(at-Duration::minutes(10)).format("%H:%M").to_string(),
+        "endTime":(at+Duration::minutes(10)).format("%H:%M").to_string()});
+    let edge = request(&h.app, Some(h.administrator), json!({
+        "name":format!("edge-{}",Uuid::now_v7().simple()),"type":"Docker","connectorType":"EdgeAgent",
+        "availability":{"enabled":true,"windows":[window]}
+    })).await;
+    assert_eq!(edge.status(), StatusCode::OK);
+    let edge = response_json(edge).await;
+    assert_eq!(edge["status"], "Maintenance");
+    assert_eq!(edge["availability"]["windows"][0]["name"], "Overnight");
+    assert!(edge["nextTransition"].is_string());
+    assert_eq!(h.runtime.selections.lock().unwrap().len(), 1);
+    cleanup_platform(
+        &h.pool,
+        Uuid::parse_str(edge["id"].as_str().unwrap()).unwrap(),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_PLATFORM_DATABASE_URL"]
+async fn platform_writer_can_register_only_with_default_availability() {
+    let name = format!("writer-{}", Uuid::now_v7().simple());
+    let h = harness(StaticInfo::standalone(&name)).await;
+    let writer = seed_actor(&h.pool, false).await;
+    sqlx::query("WITH role AS (INSERT INTO roles(id,name,roletype) VALUES($1,$2,'Custom')),
+        assigned AS (INSERT INTO actorroles(actorid,roleid) VALUES($3,$1))
+        INSERT INTO permissions(id,roleid,resourcetype,permissionlevel,specificpermissions) VALUES($4,$1,$5,$6,0)")
+        .bind(Uuid::now_v7()).bind(&name).bind(writer.actor_id.value()).bind(Uuid::now_v7())
+        .bind(citadel_primitives::ResourceType::Platform as i32)
+        .bind(citadel_primitives::PermissionLevel::Write as i32)
+        .execute(&h.pool).await.unwrap();
+    let mut input = agent_input(&name, "Docker");
+    input["availability"] = json!({"enabled":false,"windows":[]});
+    let denied = request(&h.app, Some(writer.clone()), input).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(h.runtime.selections.lock().unwrap().is_empty());
+    let created = request(&h.app, Some(writer), agent_input(&name, "Docker")).await;
+    assert_eq!(created.status(), StatusCode::OK);
+    let body = response_json(created).await;
+    assert_eq!(body["availability"]["enabled"], true);
+    cleanup_platform(
+        &h.pool,
+        Uuid::parse_str(body["id"].as_str().unwrap()).unwrap(),
+    )
+    .await;
 }

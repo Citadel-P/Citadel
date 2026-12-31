@@ -11,6 +11,7 @@ export const purposes: Record<string, [string, string, string]> = {
   ServiceImages: ['Swarm service', 'Check image updates', 'swarm-services'],
   StackImages: ['Stack', 'Check image updates', 'stacks'],
   StackGit: ['Stack', 'Reconcile Git changes', 'stacks'],
+  PlatformAvailability: ['Platform', 'Maintenance transition', 'platforms'],
   PlatformSecurity: ['Platform', 'Workload security check', 'platforms'],
   Image: ['Image', 'Check registry tags', ''],
 };
@@ -40,6 +41,8 @@ export function recurrence(s: ScheduleView) {
     }
     return 'Custom schedule';
   }
+  if (s.purpose === 'PlatformAvailability')
+    return s.resourceStatus === 'Disabled' ? 'Automatic resume' : 'Maintenance window';
   if (!s.intervalSeconds) return 'Registry check deadline';
   const minutes = s.intervalSeconds / 60;
   return minutes % 60 === 0 ? `Every ${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `Every ${minutes} min`;
@@ -48,5 +51,6 @@ export function recurrence(s: ScheduleView) {
 export function scheduleState(schedule: ScheduleView) {
   if (!schedule.enabled) return 'Disabled';
   if (schedule.needsAttention) return 'Blocked';
+  if (schedule.paused) return 'Paused';
   return schedule.nextAt ? 'Enabled' : 'Next run unknown';
 }

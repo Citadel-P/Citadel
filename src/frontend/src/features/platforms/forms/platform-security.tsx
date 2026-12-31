@@ -1,3 +1,4 @@
+import { isPlatformPaused } from '@/lib/resource-capabilities';
 import { PlatformTransport } from './platform-transport';
 import { FindingList } from '@/components/custom/finding-list';
 import { OpenWorkload, RuntimeFindings } from './runtime-findings';
@@ -855,7 +856,7 @@ const supportLabel = (value?: boolean | null) => (value == null ? 'Unknown' : va
 
 export function PlatformSecurityTab({ platform }: { platform: PlatformView }) {
   const { security: query, settings, findings } = usePlatformFindings(platform.id);
-  const canCheck = settings?.canManage === true;
+  const canCheck = settings?.canManage === true && !isPlatformPaused(platform.status);
   const hostUpdates = useHostUpdates(platform);
   const descriptor = platform.platformDescriptor;
   const info = descriptor?.$type === 'Docker' || descriptor?.$type === 'DockerSwarm' ? descriptor.security : undefined;

@@ -198,6 +198,8 @@ impl From<citadel_platforms::PlatformConnectorType> for PlatformConnectorType {
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreatePlatformInput {
+    /// Administrators may set a manual pause or recurring windows at registration.
+    pub availability: Option<super::views::PlatformAvailability>,
     /// UUID from Agent setup. Required for Direct Agent registration.
     pub agent_id: Option<Uuid>,
     pub name: String,
@@ -217,21 +219,18 @@ pub struct CreatePlatformInput {
 impl From<CreatePlatformInput> for citadel_platforms::CreatePlatformInput {
     fn from(value: CreatePlatformInput) -> Self {
         Self {
-            agent_id: value.agent_id,
-            name: value.name,
-            address: value.address,
-            description: value.description,
-            platform_type: value.platform_type.into(),
-            connector_type: value.connector_type.into(),
-            prune_historical_swarm_task_containers: value.prune_historical_swarm_task_containers,
-            tag_ids: value.tag_ids,
-        }
-    }
-}
-
-impl From<citadel_platforms::CreatePlatformInput> for CreatePlatformInput {
-    fn from(value: citadel_platforms::CreatePlatformInput) -> Self {
-        Self {
+            availability: value.availability.map(|settings| {
+                citadel_platforms::availability::Availability {
+                    enabled: settings.enabled,
+                    resume_at: settings.resume_at,
+                    reason: settings.reason,
+                    windows: settings
+                        .windows
+                        .into_iter()
+                        .map(|hour| serde_json::json!(hour))
+                        .collect(),
+                }
+            }),
             agent_id: value.agent_id,
             name: value.name,
             address: value.address,

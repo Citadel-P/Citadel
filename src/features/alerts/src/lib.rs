@@ -5,7 +5,7 @@ pub mod configuration_patch;
 mod error;
 pub mod events;
 pub mod permissions;
-mod quiet_hours;
+use citadel_primitives::quiet_hours;
 mod repository;
 pub mod rules;
 mod runtime;
@@ -13,7 +13,7 @@ mod service;
 mod status;
 pub use status::{AlertEventStatus, AlertRuleStatus};
 mod vocabulary;
-mod windows_time_zones;
+
 pub use channels::{AlertChannel, AlertChannelConfiguration};
 pub use error::AlertError;
 pub use events::{AlertEvent, AlertEventFilter, AlertEventPage, NewAlertEvent};

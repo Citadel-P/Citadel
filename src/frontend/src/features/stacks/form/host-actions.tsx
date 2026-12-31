@@ -1,3 +1,4 @@
+import { isPlatformPaused } from '@/lib/resource-capabilities';
 import { useState, useLayoutEffect, useEffectEvent } from 'react';
 import { toast } from 'sonner';
 import { useAtomValue } from 'jotai';
@@ -93,6 +94,7 @@ export function HostStatus({ stack }: { stack: StackView }) {
   const showReview =
     spec.needsContainerReview &&
     (!spec.sourceProblem || reviewInputs) &&
+    !isPlatformPaused(stack.platformStatus) &&
     stack.platformStatus !== PlatformStatus.Offline &&
     !isProcessing(stack);
   return (

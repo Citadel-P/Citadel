@@ -701,6 +701,9 @@ impl PostgresEdgeStore {
         if session.is_closed() || daemon.as_deref() != Some(snapshot.info.daemon_id.as_str()) {
             return Err(EdgeStoreError::Unauthorized);
         }
+        if super::super::status::paused_in(&mut tx, session.target.platform_id).await? {
+            return Ok(());
+        }
         if let Some(node_id) = &session.target.node_id {
             if snapshot
                 .info
@@ -765,6 +768,9 @@ impl PostgresEdgeStore {
         if session.is_closed() || current.is_none() {
             return Err(EdgeStoreError::Unauthorized);
         }
+        if super::super::status::paused_in(&mut tx, session.target.platform_id).await? {
+            return Ok(citadel_platforms::jobs::ProjectionChange::Unavailable);
+        }
         let changed = sqlx::query("UPDATE swarmnoderuntimeprojectionstates SET reconciliationcompletedat=now(),lastsuccessfulreconciliationat=now(),isstale=false,stalesince=NULL,stalereason=NULL WHERE platformid=$1 AND dockernodeid=$2 AND reconciliationstartedat=$3 AND isstale")
             .bind(session.target.platform_id).bind(&session.target.node_id).bind(started)
             .execute(&mut *tx).await?.rows_affected() > 0;
@@ -825,6 +831,9 @@ impl PostgresEdgeStore {
             .bind(session.agent_id).bind(snapshot.platform_id).bind(session.connected_at).bind(&session.target.node_id).fetch_optional(&mut *tx).await?;
         if session.is_closed() || current.is_none() {
             return Err(EdgeStoreError::Unauthorized);
+        }
+        if super::super::status::paused_in(&mut tx, session.target.platform_id).await? {
+            return Ok(citadel_platforms::jobs::ProjectionChange::Unavailable);
         }
         if let citadel_platforms::jobs::ResourceInventory::Platform(info)
         | citadel_platforms::jobs::ResourceInventory::HostUpdates(info) = &snapshot.inventory
@@ -1046,6 +1055,9 @@ impl PostgresEdgeStore {
         if session.is_closed() || current.is_none() {
             return Err(EdgeStoreError::Unauthorized);
         }
+        if super::super::status::paused_in(&mut tx, session.target.platform_id).await? {
+            return Ok(citadel_platforms::jobs::ProjectionChange::Unavailable);
+        }
         let changed = if !destroyed && let Some(container) = &event.container {
             crate::persistence::postgres::platforms::status::container_observation_in(
                 &mut tx,
@@ -1165,14 +1177,14 @@ impl PostgresEdgeStore {
         let mut tx = self.pool.begin().await?;
         // Use the same platform-before-session order as buffered statistics.
         // Shared capture identities and compaction serialize on this scope lock.
-        sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-            .bind(session.target.platform_id)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let paused = super::super::status::paused_in(&mut tx, session.target.platform_id).await?;
         let current: Option<Uuid> = sqlx::query_scalar("SELECT agentid FROM edgeagentbindings WHERE agentid=$1 AND platformid=$2 AND lastconnectedatutc=$3 AND revokedatutc IS NULL AND connectionstatus='Connected' AND resourcetype='Platform' AND dockernodeid IS NOT DISTINCT FROM $4 FOR SHARE")
             .bind(session.agent_id).bind(session.target.platform_id).bind(session.connected_at).bind(&session.target.node_id).fetch_optional(&mut *tx).await?;
         if session.is_closed() || current.is_none() {
             return Err(EdgeStoreError::Unauthorized);
+        }
+        if paused {
+            return Ok(0);
         }
         if session.target.node_id.is_none()
             && let Some(sample) = sample

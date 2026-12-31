@@ -37,11 +37,23 @@ pub async fn update(
         .execute(&mut *tx)
         .await
         .map_err(storage)?;
-    let row = sqlx::query("SELECT name,address,description,connectortype,prunehistoricalswarmtaskcontainers,platformdescriptor,clusterid FROM platforms WHERE id=$1 FOR UPDATE")
+    let row = sqlx::query("SELECT name,status,availability,address,description,connectortype,prunehistoricalswarmtaskcontainers,platformdescriptor,clusterid FROM platforms WHERE id=$1 FOR UPDATE")
         .bind(current.id).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or_else(|| PlatformRegistrationError::Validation("Platform no longer exists.".into()))?;
     if row.get::<String, _>("name") != current.name
         || (!rename
-            && (row.get::<String, _>("address") != current.address
+            && (row
+                .get::<sqlx::types::Json<citadel_platforms::availability::Availability>, _>(
+                    "availability",
+                )
+                .0
+                != current.availability
+                || row
+                    .get::<&str, _>("status")
+                    .parse::<citadel_primitives::PlatformStatus>()
+                    .map_err(PlatformRegistrationError::Storage)?
+                    .paused()
+                    != current.status.paused()
+                || row.get::<String, _>("address") != current.address
                 || row.get::<Option<String>, _>("description") != current.description
                 || super::classification::connector_kind(row.get("connectortype"))
                     .map_err(storage)?
@@ -60,6 +72,9 @@ pub async fn update(
         return Err(PlatformRegistrationError::Conflict(
             "A Platform with the same name or Docker identity already exists.".into(),
         ));
+    }
+    if let Some(settings) = &input.availability {
+        super::availability::persist(&mut tx, &row, current.id, settings.clone(), actor).await?;
     }
     if rename {
         sqlx::query("UPDATE platforms SET name=$2 WHERE id=$1")
@@ -82,27 +97,39 @@ pub async fn update(
         crate::persistence::postgres::activities::store::insert_activity(&mut tx, &event)
             .await
             .map_err(|e| PlatformRegistrationError::Storage(e.to_string()))?;
-    } else {
+    } else if let Some(info) = info {
         let mut descriptor: serde_json::Value = row.get("platformdescriptor");
-        if let Some(info) = info {
-            descriptor["daemonId"] = info.daemon_id.trim().into();
-            descriptor["operatingSystem"] = info.operating_system.clone().into();
-            descriptor["osType"] = info.os_type.clone().into();
-            descriptor["architecture"] = info.architecture.clone().into();
-            if let Some(swarm) = &info.swarm {
-                descriptor["nodeID"] = swarm.node_id.clone().into();
-                descriptor["controlAvailable"] = swarm.control_available.into();
-                descriptor["clusterId"] = serde_json::json!(swarm.cluster_id);
-            }
+
+        descriptor["daemonId"] = info.daemon_id.trim().into();
+        descriptor["operatingSystem"] = info.operating_system.clone().into();
+        descriptor["osType"] = info.os_type.clone().into();
+        descriptor["architecture"] = info.architecture.clone().into();
+        if let Some(swarm) = &info.swarm {
+            descriptor["nodeID"] = swarm.node_id.clone().into();
+            descriptor["controlAvailable"] = swarm.control_available.into();
+            descriptor["clusterId"] = serde_json::json!(swarm.cluster_id);
         }
-        sqlx::query("UPDATE platforms SET name=$2,address=$3,description=$4,connectortype=$5,prunehistoricalswarmtaskcontainers=$6,platformdescriptor=$7,cpucount=$8,memtotal=$9,serverversion=$10,agentversion=$11,clusterid=$12 WHERE id=$1")
+        sqlx::query("UPDATE platforms SET name=$2,address=$3,description=$4,connectortype=$5,prunehistoricalswarmtaskcontainers=$6,platformdescriptor=$7,cpucount=$8,memtotal=$9,serverversion=$10,agentversion=COALESCE($11,agentversion),clusterid=COALESCE($12,clusterid) WHERE id=$1")
             .bind(current.id).bind(&input.name).bind(address).bind(&input.description).bind(input.connector_type.as_str()).bind(input.prune_historical_swarm_task_containers).bind(descriptor)
-            .bind(info.map_or(current.cpu_count,|v| v.cpu_count)).bind(info.map_or(current.mem_total,|v| v.memory_total)).bind(info.map(|v| v.server_version.as_str()).or(current.server_version.as_deref())).bind(info.and_then(|v| v.agent_version.as_deref()).or(current.agent_version.as_deref())).bind(info.and_then(|v|v.swarm.as_ref()).and_then(|v|v.cluster_id.as_deref()).or(current.cluster_id.as_deref())).execute(&mut *tx).await.map_err(storage)?;
+            .bind(info.cpu_count).bind(info.memory_total).bind(info.server_version.as_str()).bind(info.agent_version.as_deref()).bind(info.swarm.as_ref().and_then(|v|v.cluster_id.as_deref())).execute(&mut *tx).await.map_err(storage)?;
+    } else {
+        // Offline edits have no fresh inspection. Leave the connector and
+        // observed Docker metadata untouched, including concurrent observations.
+        sqlx::query("UPDATE platforms SET name=$2,description=$3,prunehistoricalswarmtaskcontainers=$4 WHERE id=$1")
+            .bind(current.id)
+            .bind(&input.name)
+            .bind(&input.description)
+            .bind(input.prune_historical_swarm_task_containers)
+            .execute(&mut *tx).await.map_err(storage)?;
     }
-    sqlx::query("SELECT pg_notify('citadel_platform_targets','')")
-        .execute(&mut *tx)
-        .await
-        .map_err(storage)?;
+    if input.availability.is_some() {
+        super::availability::notify(&mut tx).await?;
+    } else {
+        sqlx::query("SELECT pg_notify('citadel_platform_targets','')")
+            .execute(&mut *tx)
+            .await
+            .map_err(storage)?;
+    }
     if !rename && input.prune_historical_swarm_task_containers {
         sqlx::query("SELECT pg_notify('citadel_swarm_prune','')")
             .execute(&mut *tx)

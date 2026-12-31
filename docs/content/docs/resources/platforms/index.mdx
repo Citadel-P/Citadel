@@ -58,6 +58,47 @@ Platforms without a current reading appear last in their group. Swarm usage
 reflects the connected manager. Your browser remembers pins and sorting for
 your account on this device.
 
+## Pause a Platform for maintenance
+
+Administrators can set maintenance windows on **Add Platform** or later on the
+Platform’s **Config** tab. **Enabled** is on by default. Local and Direct Agent
+connections still require a successful initial Docker check. Edge Agents use
+the usual enrollment process. Any pause applies as soon as the Platform is saved.
+
+To pause monitoring manually, open **Advanced → Platform availability**
+and turn off **Enabled**.
+You can enter a reason visible to Platform readers. Under **Resume**, leave
+**Manually** selected to keep the Platform paused until you enable it again.
+For a timed pause, choose a duration or select **Custom** and enter a date
+and time in your browser’s time zone. A duration sets the deadline when you
+select it. Restoring a browser draft keeps that deadline. Save the Platform
+to apply the pause. Turn **Enabled** back on to end it early.
+
+For regular downtime, use **Advanced → Maintenance windows**. Add up to 32 daily
+or weekly windows, each with its own time zone. A Friday window from 23:00 to
+01:00 ends on Saturday. If another window starts at 01:00, monitoring stays
+paused until that window ends. A manual pause takes precedence. If it expires during a
+window, monitoring resumes when the window ends. Windows follow local wall time.
+A window entirely within a skipped daylight saving hour is skipped. A window
+within a repeated hour can run twice.
+
+- **Disabled** indicates a manual pause. **Maintenance** indicates an active window.
+  Use **Manage availability** or **Manage windows** in the Config banner to
+  jump to the corresponding settings.
+- Running containers keep running. Pausing does not cancel work already in progress.
+  Citadel keeps the configuration, associations and history. Workload status shows
+  **Unknown** until Citadel resumes tracking the Platform.
+- Citadel pauses monitoring, statistics, connectivity notifications, automatic
+  updates and drift repair. New Docker operations are blocked. Existing alerts
+  remain in the alert history. Citadel discards queued connectivity notifications
+  it picks up during the pause.
+- Edge Agents can stay connected during maintenance. Monitoring resumes on the
+  existing connection, including for Swarm nodes.
+- **Administration → Schedules** shows **Paused** for scripts assigned to the
+  Platform and backups that depend on it. Their schedules stay enabled.
+- On resume, the Platform can briefly show **Offline** while Citadel checks the
+  connection. Check **Administration → Schedules** for the next scheduled transition.
+
 ## Connect and operate a Platform
 
 Follow [Connect a Docker host](/getting-started/first-platform) for the first

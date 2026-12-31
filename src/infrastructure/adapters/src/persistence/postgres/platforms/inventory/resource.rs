@@ -85,11 +85,12 @@ pub(crate) async fn persist_resource(
     use crate::persistence::postgres::platforms::nodes::store as nodes;
     let platform = snapshot.platform_id;
     // Match the lock order of the existing container and full snapshot writers.
-    sqlx::query("SELECT id FROM platforms WHERE id=$1 FOR NO KEY UPDATE")
-        .bind(platform)
-        .fetch_optional(&mut **tx)
+    if super::super::status::paused_in(tx, platform)
         .await
-        .map_err(storage)?;
+        .map_err(storage)?
+    {
+        return Ok(false);
+    }
     let mut changed = true;
     match &snapshot.inventory {
         ResourceInventory::Platform(info) => {

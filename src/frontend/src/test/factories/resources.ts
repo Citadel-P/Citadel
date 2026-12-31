@@ -87,6 +87,8 @@ export const createStack = (overrides: Partial<StackView> = {}): StackView => ({
 });
 
 export const createPlatform = (overrides: Partial<PlatformView> = {}): PlatformView => ({
+  availability: { enabled: true, windows: [] },
+  nextTransition: null,
   capabilities: null,
   id: 'platform-1',
   name: 'Platform',

@@ -6,7 +6,7 @@ use citadel_platforms::{
     PlatformRegistration, PlatformRegistrationError, PlatformRegistrationRepository,
 };
 
-use citadel_primitives::ActorId;
+use citadel_primitives::{ActorId, PlatformStatus};
 
 use futures_util::{FutureExt, future::BoxFuture};
 
@@ -55,11 +55,14 @@ impl PlatformRegistrationRepository for PostgresPlatformRegistrationRepository {
             }
             validate_tags(&mut tx, &input.tag_ids).await?;
             let address = format!("edge://{id}");
+            let mut availability = input.availability.clone().unwrap_or_default();
+            let (status, next) = availability.evaluate(PlatformStatus::Offline, Utc::now());
             let descriptor =
                 serde_json::json!({"$type": input.platform_type.as_str(), "daemonId": ""});
-            sqlx::query("INSERT INTO platforms(id,name,address,description,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount,prunehistoricalswarmtaskcontainers,workloadpolicy) VALUES($1,$2,$3,$4,'EdgeAgent',0,0,0,0,$5,'Offline',0,$6,$7)")
-                .bind(id).bind(&input.name).bind(&address).bind(&input.description).bind(&descriptor).bind(input.prune_historical_swarm_task_containers)
-                .bind(sqlx::types::Json(citadel_platforms::security::WorkloadPolicy::for_new_platform(input.platform_type == citadel_platforms::PlatformType::DockerSwarm))).execute(&mut *tx).await.map_err(database_error)?;
+            sqlx::query("INSERT INTO platforms(id,name,address,description,connectortype,cpucount,imagecount,memtotal,networkcount,platformdescriptor,status,volumecount,prunehistoricalswarmtaskcontainers,workloadpolicy,availability,nexttransition) VALUES($1,$2,$3,$4,'EdgeAgent',0,0,0,0,$5,$6,0,$7,$8,$9,$10)")
+                .bind(id).bind(&input.name).bind(&address).bind(&input.description).bind(&descriptor).bind(status.as_str()).bind(input.prune_historical_swarm_task_containers)
+                .bind(sqlx::types::Json(citadel_platforms::security::WorkloadPolicy::for_new_platform(input.platform_type == citadel_platforms::PlatformType::DockerSwarm)))
+                .bind(sqlx::types::Json(availability)).bind(next).execute(&mut *tx).await.map_err(database_error)?;
             crate::persistence::postgres::tags::links::insert(
                 &mut tx,
                 "Platform",
@@ -85,7 +88,7 @@ impl PlatformRegistrationRepository for PostgresPlatformRegistrationRepository {
                     name: input.name.clone(),
                     address,
                     description: input.description.clone(),
-                    status: "Offline".into(),
+                    status: status.as_str().into(),
                     connector_type: "EdgeAgent".into(),
                     network_count: 0,
                     volume_count: 0,
@@ -102,10 +105,7 @@ impl PlatformRegistrationRepository for PostgresPlatformRegistrationRepository {
             insert_activity(&mut tx, &event)
                 .await
                 .map_err(|error| PlatformRegistrationError::Storage(error.to_string()))?;
-            sqlx::query("SELECT pg_notify('citadel_platform_targets','')")
-                .execute(&mut *tx)
-                .await
-                .map_err(storage)?;
+            super::availability::notify(&mut tx).await?;
             tx.commit().await.map_err(storage)?;
             Ok(id)
         })
@@ -150,13 +150,10 @@ impl PlatformRegistrationRepository for PostgresPlatformRegistrationRepository {
                 .map_err(storage)?;
             reject_existing(&mut transaction, registration).await?;
             validate_tags(&mut transaction, &registration.tag_ids).await?;
-            insert_platform(&mut transaction, registration).await?;
+            let status = insert_platform(&mut transaction, registration).await?;
             insert_tags(&mut transaction, actor_id, registration).await?;
-            insert_created_activity(&mut transaction, actor_id, registration).await?;
-            sqlx::query("SELECT pg_notify('citadel_platform_targets','')")
-                .execute(&mut *transaction)
-                .await
-                .map_err(storage)?;
+            insert_created_activity(&mut transaction, actor_id, registration, status).await?;
+            super::availability::notify(&mut transaction).await?;
             transaction.commit().await.map_err(storage)?;
             Ok(registration.id)
         }
@@ -232,15 +229,18 @@ async fn validate_tags(
 async fn insert_platform(
     transaction: &mut Transaction<'_, Postgres>,
     registration: &PlatformRegistration,
-) -> Result<(), PlatformRegistrationError> {
+) -> Result<PlatformStatus, PlatformRegistrationError> {
+    let mut availability = registration.availability.clone().unwrap_or_default();
+    let (status, next) = availability.evaluate(PlatformStatus::Online, Utc::now());
     sqlx::query(
         r#"
 INSERT INTO platforms (
     id, address, agentversion, clusterid, connectortype, cpucount, description,
     imagecount, memtotal, name, networkcount, platformdescriptor,
-    prunehistoricalswarmtaskcontainers, serverversion, status, volumecount, workloadpolicy
+    prunehistoricalswarmtaskcontainers, serverversion, status, volumecount, workloadpolicy,
+    availability, nexttransition
 )
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Online',$15,$16)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
 "#,
     )
     .bind(registration.id)
@@ -257,16 +257,19 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Online',$15,$16)
     .bind(&registration.descriptor)
     .bind(registration.prune_historical_swarm_task_containers)
     .bind(&registration.snapshot.info.server_version)
+    .bind(status.as_str())
     .bind(bounded_i32(registration.snapshot.volumes.len()))
     .bind(sqlx::types::Json(
         citadel_platforms::security::WorkloadPolicy::for_new_platform(
             registration.descriptor["$type"] == "DockerSwarm",
         ),
     ))
+    .bind(sqlx::types::Json(availability))
+    .bind(next)
     .execute(&mut **transaction)
     .await
     .map_err(database_error)?;
-    Ok(())
+    Ok(status)
 }
 
 async fn insert_tags(
@@ -292,6 +295,7 @@ async fn insert_created_activity(
     transaction: &mut Transaction<'_, Postgres>,
     actor_id: ActorId,
     registration: &PlatformRegistration,
+    status: PlatformStatus,
 ) -> Result<(), PlatformRegistrationError> {
     let snapshot = &registration.snapshot;
     let event = ActivityEvent::new_platform_event(
@@ -303,7 +307,7 @@ async fn insert_created_activity(
             name: registration.name.clone(),
             address: registration.address.clone(),
             description: registration.description.clone(),
-            status: "Online".to_owned(),
+            status: status.as_str().to_owned(),
             connector_type: registration.connector_type.as_str().to_owned(),
             network_count: bounded_i32(snapshot.networks.len()),
             volume_count: bounded_i32(snapshot.volumes.len()),

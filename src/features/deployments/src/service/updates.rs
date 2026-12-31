@@ -36,7 +36,7 @@ pub fn checkable_deployment_image(
         ));
     }
     if deployment.adopted_container_id.is_some() {
-        if deployment.platform_status == citadel_primitives::PlatformStatus::Offline {
+        if deployment.platform_status != citadel_primitives::PlatformStatus::Online {
             return Err(DeploymentError::Conflict(
                 "The Platform must be online to verify the adopted image.".into(),
             ));

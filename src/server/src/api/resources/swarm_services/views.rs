@@ -159,7 +159,11 @@ impl TryFrom<AuthorizedResource<citadel_swarm_services::SwarmService>> for Manag
             docker_name: value.docker_name,
             docker_service_id: value.docker_service_id,
             spec: value.spec.try_into()?,
-            health: value.health,
+            health: if value.platform_status.paused() {
+                SwarmServiceHealth::Unknown
+            } else {
+                value.health
+            },
             synchronization_state: value.synchronization_state,
             control_state: value.control_state,
             auto_update_state: value.auto_update_state,

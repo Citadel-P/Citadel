@@ -196,6 +196,10 @@ const getPlatformStatusStyle = (value: StateValue): StatusStyle | undefined => {
   switch (value) {
     case PlatformStatus.Online:
       return { tone: 'success', tooltip: 'Online' };
+    case PlatformStatus.Disabled:
+      return { tone: 'unknown', tooltip: 'Disabled' };
+    case PlatformStatus.Maintenance:
+      return { tone: 'info', tooltip: 'Maintenance' };
     case PlatformStatus.Offline:
       return { tone: 'danger', tooltip: 'Offline' };
     default:

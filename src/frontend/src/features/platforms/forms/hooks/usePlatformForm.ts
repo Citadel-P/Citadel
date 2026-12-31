@@ -3,26 +3,31 @@ import {
   EdgeEnrollmentView,
   PlatformConnectorType,
   PlatformPatch,
+  PlatformAvailability,
   PlatformType,
   PlatformView,
 } from '@/api/generated/api.types';
-import { useMutate } from '@/lib/hooks';
+import { useMutate, useRead } from '@/lib/hooks';
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 
-export type PlatformFormInput = CreatePlatformInput & {
-  agentDockerCommand?: string;
-  agentHubPublicKey?: string;
-  edgeEnrollmentAction?: string;
-  edgeDockerCommand?: string;
-};
+export type PlatformFormInput = Omit<CreatePlatformInput, 'availability'> &
+  Partial<PlatformAvailability> & {
+    resumePreset?: string;
+    agentDockerCommand?: string;
+    agentHubPublicKey?: string;
+    edgeEnrollmentAction?: string;
+    edgeDockerCommand?: string;
+  };
 
 export const createDefaultPlatformInput = (
   connectorType: PlatformConnectorType = PlatformConnectorType.Local,
 ): PlatformFormInput => ({
   name: '',
+  enabled: true,
+  windows: [],
   address: connectorType === PlatformConnectorType.Agent ? '' : null,
   description: null,
   type: PlatformType.Docker,
@@ -32,6 +37,7 @@ export const createDefaultPlatformInput = (
 });
 
 export const platformToFormInput = (platform: PlatformView): PlatformFormInput => ({
+  ...platform.availability,
   agentId: platform.connectorType === PlatformConnectorType.Agent ? platform.id : null,
   name: platform.name,
   address: platform.address,
@@ -41,6 +47,11 @@ export const platformToFormInput = (platform: PlatformView): PlatformFormInput =
   pruneHistoricalSwarmTaskContainers: platform.pruneHistoricalSwarmTaskContainers ?? true,
   tagIds: platform.tags?.map((tag) => tag.id) ?? [],
 });
+
+export function useCanManageAvailability(mode: 'add' | 'edit', platform?: PlatformView) {
+  const { data: profile } = useRead('getCurrentProfile', undefined, { enabled: false });
+  return (mode === 'add' || !!platform?.availability) && profile?.data?.authorization?.isAdministrator === true;
+}
 
 export const usePlatformForm = (mode: 'add' | 'edit' = 'add', platform?: PlatformView) => {
   const navigate = useNavigate();
@@ -72,7 +83,16 @@ export const usePlatformForm = (mode: 'add' | 'edit' = 'add', platform?: Platfor
         : mode === 'edit'
           ? (input.address ?? platform?.address ?? '').trim()
           : null;
+      const current = platform?.availability;
+      const { enabled, reason = null, resumeAt = null, windows = [] } = input;
+      const availabilityChanged =
+        enabled !== undefined &&
+        (enabled !== (current?.enabled ?? true) ||
+          reason !== (current?.reason ?? null) ||
+          resumeAt !== (current?.resumeAt ?? null) ||
+          JSON.stringify(windows) !== JSON.stringify(current?.windows ?? []));
       const platformInput = {
+        ...(availabilityChanged && { availability: { enabled, reason, resumeAt, windows } }),
         name: input.name.trim(),
         address,
         description: input.description ?? null,
@@ -84,10 +104,7 @@ export const usePlatformForm = (mode: 'add' | 'edit' = 'add', platform?: Platfor
       if (mode === 'edit') {
         if (!platformId) return;
 
-        const response = await updatePlatform.mutateAsync({
-          id: platformId,
-          data: platformInput,
-        });
+        const response = await updatePlatform.mutateAsync({ id: platformId, data: platformInput });
 
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ['getPlatfom', { id: platformId }] }),
@@ -126,7 +143,17 @@ export const usePlatformForm = (mode: 'add' | 'edit' = 'add', platform?: Platfor
         toast.error('Platform created, but enrollment token generation failed', { description: detail });
       }
     },
-    [createPlatform, generateEnrollment, mode, navigate, platform?.address, platformId, queryClient, updatePlatform],
+    [
+      createPlatform,
+      generateEnrollment,
+      mode,
+      navigate,
+      platform?.address,
+      platform?.availability,
+      platformId,
+      queryClient,
+      updatePlatform,
+    ],
   );
 
   const regenerateEnrollment = useCallback(async () => {

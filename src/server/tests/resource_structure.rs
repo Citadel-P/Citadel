@@ -228,8 +228,8 @@ fn architectural_groups_enforce_inward_dependencies() {
                 );
             }
             // Small infrastructure utilities must not grow dependencies on business
-            // features or adapters. Allow only the execution port and the shared
-            // PostgreSQL version policy for their respective infrastructure crates.
+            // features or adapters. Pin exceptions by both package name and path.
+            // SQLx uses the same process-wide TLS provider as the other clients.
             let package_name = package["name"].as_str().unwrap();
             if package_name == "citadel-identity" {
                 assert_ne!(
@@ -242,18 +242,20 @@ fn architectural_groups_enforce_inward_dependencies() {
                 "citadel-contracts",
                 "citadel-docker-api",
                 "citadel-database",
+                "citadel-tls",
                 "citadel-volume-helper",
                 "citadel-processes",
             ]
             .contains(&package_name);
-            let allowed_dependency = match package_name {
-                "citadel-processes" => Some(("citadel-execution", "execution")),
-                "citadel-database" => Some(("citadel-primitives", "primitives")),
+            let allowed_dependency = match (package_name, name) {
+                ("citadel-processes", "citadel-execution") => Some(features.join("execution")),
+                ("citadel-database", "citadel-primitives") => Some(features.join("primitives")),
+                ("citadel-database", "citadel-tls") => Some(infrastructure.join("tls")),
                 _ => None,
             };
             if foundational && name.starts_with("citadel-") {
                 assert!(
-                    allowed_dependency.is_some_and(|(package, _)| name == package),
+                    allowed_dependency.is_some(),
                     "{package_name} is foundational infrastructure but depends on {name}"
                 );
             }
@@ -261,8 +263,7 @@ fn architectural_groups_enforce_inward_dependencies() {
                 let target = Path::new(path).canonicalize().unwrap();
                 if foundational {
                     assert!(
-                        allowed_dependency
-                            .is_some_and(|(_, directory)| target == features.join(directory)),
+                        allowed_dependency.as_ref() == Some(&target),
                         "{package_name} must not depend on {}",
                         target.display()
                     );

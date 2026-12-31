@@ -47,7 +47,7 @@ FROM docker.io/denoland/deno@sha256:75749604f68aea01d39bead15fd1c86343639e44eb8c
 FROM alpine:3.24@sha256:71e9b7bae160ba167fa17414401b94cbcdaf3c32feeab9298bd794a2a0614c35 AS agent-runtime-base
 WORKDIR /app
 COPY LICENSE /app/LICENSE
-COPY src/features/alerts/LICENSE.unicode /app/third-party-notices/Unicode-3.0.txt
+COPY src/features/primitives/LICENSE.unicode /app/third-party-notices/Unicode-3.0.txt
 COPY src/features/identity/src/authentication/common-passwords.LICENSE /app/third-party-notices/Common-Passwords-MIT.txt
 ENV HOME=/app
 ARG VERSION

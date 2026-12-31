@@ -24,7 +24,7 @@ async fn get_container_ports_the_complete_dotnet_summary_snapshot_without_deploy
         "imageView":{"id":image,"tags":["sha256:abcd1234"],"name":"image-01","dockerImageId":"image0123",
             "size":1000.0,"isInUse":true,"platformId":f.platform_id,"createdAt":"0001-01-01T00:00:00Z","controlState":"Idle","isStale":false},
         "deploymentView":{"id":deployment,"name":"deployment-01","platformId":f.platform_id,"createdAt":"0001-01-01T00:00:00Z",
-            "createdByActorId":Uuid::nil(),"status":"Created","controlState":"Idle","platformStatus":"Offline",
+            "createdByActorId":Uuid::nil(),"status":"Created","controlState":"Idle","platformStatus":"Online",
             "autoUpdateState":{"lastCheckedAt":"0001-01-01T00:00:00Z","status":"Unknown"}},
         "capabilities":{"canViewLogs":true,"canInspect":true,"canOpenTerminal":true,"canPull":true,
             "canManageNodeAgents":true,"canManageHostStackFiles":true,"canRead":true,"canWrite":true,"canExecute":true}
@@ -60,6 +60,31 @@ async fn get_container_ports_the_complete_dotnet_summary_snapshot_without_deploy
             .to_string()
             .contains("never-expose-deployment-configuration")
     );
+    for status in ["Disabled", "Maintenance", "Online"] {
+        sqlx::query("UPDATE platforms SET status=$2 WHERE id=$1")
+            .bind(f.platform_id)
+            .bind(status)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+        let body = json_body(
+            send(
+                &f,
+                &format!("/api/v1/containers/{id}"),
+                Some(f.administrator.clone()),
+            )
+            .await,
+        )
+        .await;
+        let expected = if status == "Online" {
+            "Created"
+        } else {
+            "Unknown"
+        };
+        assert_eq!(body["state"], expected);
+        assert_eq!(body["deploymentView"]["status"], expected);
+        assert_eq!(body["deploymentView"]["platformStatus"], status);
+    }
     f.docker_server.abort();
 }
 

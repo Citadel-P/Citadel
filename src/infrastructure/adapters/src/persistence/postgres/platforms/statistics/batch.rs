@@ -31,14 +31,14 @@ fn storage(error: sqlx::Error) -> RuntimeCapabilityError {
 async fn lock_scopes<'a>(
     tx: &mut Transaction<'_, Postgres>,
     scopes: impl Iterator<Item = &'a StatsScope>,
-) -> Result<(), RuntimeCapabilityError> {
+) -> Result<Vec<uuid::Uuid>, RuntimeCapabilityError> {
     sqlx::raw_sql("SET LOCAL lock_timeout = '500ms'; SET LOCAL statement_timeout = '5s'")
         .execute(&mut **tx)
         .await
         .map_err(storage)?;
     let (platforms, agents) = scope_ids(scopes);
     // Stable parent order also prevents metadata lock upgrades between writers.
-    sqlx::query("SELECT id FROM platforms WHERE id=ANY($1::uuid[]) ORDER BY id FOR NO KEY UPDATE")
+    let available = sqlx::query_scalar("SELECT id FROM platforms WHERE id=ANY($1::uuid[]) AND status NOT IN ('Disabled','Maintenance') ORDER BY id FOR NO KEY UPDATE")
         .bind(&platforms)
         .fetch_all(&mut **tx)
         .await
@@ -47,7 +47,7 @@ async fn lock_scopes<'a>(
         sqlx::query("SELECT agentid FROM edgeagentbindings WHERE agentid=ANY($1::uuid[]) ORDER BY agentid FOR SHARE")
             .bind(&agents).fetch_all(&mut **tx).await.map_err(storage)?;
     }
-    Ok(())
+    Ok(available)
 }
 
 impl StatsBatchStore<ContainerStatsSample> for PostgresStatsBatchStore {
@@ -70,9 +70,11 @@ impl StatsBatchStore<ContainerStatsSample> for PostgresStatsBatchStore {
                 });
             }
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            lock_scopes(&mut tx, accepted_samples.iter().map(|s| &s.scope)).await?;
+            let available = lock_scopes(&mut tx, accepted_samples.iter().map(|s| &s.scope)).await?;
             // A session may close while waiting for its scope lock.
-            accepted_samples.retain(|s| live(&s.scope));
+            accepted_samples.retain(|s| {
+                live(&s.scope) && available.binary_search(&s.scope.platform_id).is_ok()
+            });
             if accepted_samples.is_empty() {
                 return Ok(StatsWriteOutcome {
                     persisted: 0,
@@ -118,8 +120,10 @@ impl StatsBatchStore<PlatformStatsSample> for PostgresStatsBatchStore {
                 });
             }
             let mut tx = self.pool.begin().await.map_err(storage)?;
-            lock_scopes(&mut tx, accepted_samples.iter().map(|s| &s.scope)).await?;
-            accepted_samples.retain(|s| live(&s.scope));
+            let available = lock_scopes(&mut tx, accepted_samples.iter().map(|s| &s.scope)).await?;
+            accepted_samples.retain(|s| {
+                live(&s.scope) && available.binary_search(&s.scope.platform_id).is_ok()
+            });
             if accepted_samples.is_empty() {
                 return Ok(StatsWriteOutcome {
                     persisted: 0,
