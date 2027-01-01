@@ -148,6 +148,7 @@ impl Run {
                 self.step,
                 Step::Backup
                     | Step::Deploy
+                    | Step::GitSync
                     | Step::Build
                     | Step::Deployment
                     | Step::Script
@@ -180,7 +181,7 @@ impl Run {
         let claimed = match step {
             Step::Backup => self.backup.is_some(),
             Step::Deploy => self.operation.is_some(),
-            Step::Build | Step::Deployment | Step::StackAction | Step::Script => {
+            Step::GitSync | Step::Build | Step::Deployment | Step::StackAction | Step::Script => {
                 self.children.contains_key(&(index as i32))
             }
             Step::Delay => state.resume_at.is_some_and(|at| at <= Utc::now()),

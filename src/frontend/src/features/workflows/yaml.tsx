@@ -82,12 +82,20 @@ export function WorkflowYaml({
   const file = useRef<HTMLInputElement>(null);
   const monaco = useRef<Monaco>(null);
   const [model, setModel] = useState<editor.ITextModel>();
-  const { stacks, stackActions, scripts, builds, deployments, rules } = targets ?? {};
+  const { stacks, stackActions, scripts, gitRepositories, builds, deployments, rules } = targets ?? {};
   useEffect(() => {
     if (!dirty) onTargets?.(undefined);
     else if (stacks !== undefined)
-      onTargets?.({ stacks, stackActions, scripts: !!scripts, builds, deployments: !!deployments, rules: !!rules });
-  }, [dirty, stacks, stackActions, scripts, builds, deployments, rules, onTargets]);
+      onTargets?.({
+        stacks,
+        stackActions,
+        scripts: !!scripts,
+        gitRepositories,
+        builds,
+        deployments: !!deployments,
+        rules: !!rules,
+      });
+  }, [dirty, stacks, stackActions, scripts, gitRepositories, builds, deployments, rules, onTargets]);
 
   // Restrict suggestions to this model. Other YAML editors (including Compose)
   // must never see workflow resource names.

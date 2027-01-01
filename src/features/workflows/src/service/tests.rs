@@ -1441,3 +1441,25 @@ fn build_metadata_binds_only_complete_public_artifacts_after_success() {
         None
     );
 }
+
+#[test]
+fn git_outputs_are_typed_and_only_bind_after_success() {
+    use crate::{StepOutput, StepStatus};
+    use serde_json::json;
+    let output = StepOutput::GitSync {
+        branch: "main".into(),
+        commit_sha: "abc".into(),
+        changed: false,
+    };
+    for (field, expected) in [
+        ("branch", json!("main")),
+        ("commitSha", json!("abc")),
+        ("changed", json!(false)),
+    ] {
+        assert_eq!(
+            output.field(Step::GitSync, StepStatus::Succeeded, field),
+            Some(expected)
+        );
+        assert_eq!(output.field(Step::GitSync, StepStatus::Failed, field), None);
+    }
+}

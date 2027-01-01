@@ -140,6 +140,13 @@ impl Definition {
                 skipped_on_success |= 1 << i;
             }
             match self.nodes[i] {
+                Node::GitSync { .. } => {
+                    if self.nodes[..i].contains(&self.nodes[i]) {
+                        return Err(Invalid(
+                            "Synchronize each Git Repository only once per workflow.",
+                        ));
+                    }
+                }
                 Node::Build { .. } => {
                     // A Build Project advances its version across queue, execution and cleanup.
                     // Never guess a later pin from the live project.

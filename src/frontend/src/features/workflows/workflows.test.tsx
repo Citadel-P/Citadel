@@ -2622,23 +2622,25 @@ it('links Stack lifecycle targets from realtime run snapshots even without a bac
   await waitFor(() => expect(screen.queryByRole('link', { name: 'View active workflow' })).not.toBeInTheDocument());
 });
 
-it.each([{ scriptId: 'source' }, { backupPolicyId: 'policy' }, { buildProjectId: 'project' }])(
-  'queries linked workflows only for the target %o',
-  async (target) => {
-    const requests: string[] = [];
-    server.use(
-      http.get('*/api/v1/workflows/definitions', ({ request }) => {
-        requests.push(new URL(request.url).search);
-        return HttpResponse.json([{ id: 'demo', version: 1, name: 'Maintenance', stepCount: 2, tagIds: [] }]);
-      }),
-    );
-    const { user } = renderCitadel(<WorkflowMembership {...target} />, { groups });
-    await user.click(await screen.findByRole('button', { name: 'Linked workflows' }));
-    expect(await screen.findByRole('link', { name: 'Maintenance' })).toHaveAttribute('href', '/workflows/edit/demo/');
-    const [key, id] = Object.entries(target)[0];
-    expect(requests).toEqual(['?' + key + '=' + id]);
-  },
-);
+it.each([
+  { scriptId: 'source' },
+  { backupPolicyId: 'policy' },
+  { buildProjectId: 'project' },
+  { gitRepositoryId: 'repo' },
+])('queries linked workflows only for the target %o', async (target) => {
+  const requests: string[] = [];
+  server.use(
+    http.get('*/api/v1/workflows/definitions', ({ request }) => {
+      requests.push(new URL(request.url).search);
+      return HttpResponse.json([{ id: 'demo', version: 1, name: 'Maintenance', stepCount: 2, tagIds: [] }]);
+    }),
+  );
+  const { user } = renderCitadel(<WorkflowMembership {...target} />, { groups });
+  await user.click(await screen.findByRole('button', { name: 'Linked workflows' }));
+  expect(await screen.findByRole('link', { name: 'Maintenance' })).toHaveAttribute('href', '/workflows/edit/demo/');
+  const [key, id] = Object.entries(target)[0];
+  expect(requests).toEqual(['?' + key + '=' + id]);
+});
 
 it('allows manual Platform builds and Script bindings in Community while protecting Build Pools', async () => {
   let reads = 0;
@@ -2762,4 +2764,29 @@ it('streams the exact build and reloads the persisted tail and artifacts on comp
   expect(await screen.findByText(/Build finished/)).toBeVisible();
   expect(fake.listenerCount('BuildRunLogsAppended')).toBe(0);
   expect(screen.getByText(/app:42/)).toBeInTheDocument();
+});
+
+it('loads Git repositories on demand and offers only executable sources with their default branch', async () => {
+  let reads = 0;
+  server.use(
+    http.get('*/api/v1/gitRepositories', () => {
+      reads++;
+      return HttpResponse.json({
+        gitRepositories: [
+          { id: 'repo', name: 'Source', defaultBranch: 'main', capabilities: { canExecute: true } },
+          { id: 'other', name: 'Read only', defaultBranch: 'dev', capabilities: { canExecute: false } },
+        ],
+      });
+    }),
+  );
+  const { user } = show('/workflows?workflow=new');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Sync-source');
+  expect(reads).toBe(0);
+  await addStep(user, 'Sync Git Repository');
+  await user.click(await screen.findByRole('combobox', { name: 'Git Repository' }));
+  const option = await screen.findByRole('option', { name: 'Source · main' });
+  expect(screen.queryByRole('option', { name: /Read only/ })).toBeNull();
+  await user.click(option);
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(reads).toBeGreaterThan(0);
 });

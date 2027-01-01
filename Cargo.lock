@@ -1267,6 +1267,7 @@ dependencies = [
  "citadel-backups",
  "citadel-builds",
  "citadel-deployments",
+ "citadel-git",
  "citadel-identity",
  "citadel-platforms",
  "citadel-primitives",

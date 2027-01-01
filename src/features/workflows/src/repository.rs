@@ -40,6 +40,15 @@ pub trait WorkflowRepository: WorkflowDefinitions + crate::WorkflowTriggers {
         target: Uuid,
         operation: &'a str,
     ) -> ResultOf<'a, Option<crate::Outcome>>;
+    fn git_revision(&self, repository: Uuid) -> ResultOf<'_, i64>;
+    fn git_result<'a>(
+        &'a self,
+        actor: ActorId,
+        run: Uuid,
+        index: i32,
+        repository: Uuid,
+        operation: &'a str,
+    ) -> ResultOf<'a, Option<crate::Completion>>;
     fn build_result(
         &self,
         actor: ActorId,

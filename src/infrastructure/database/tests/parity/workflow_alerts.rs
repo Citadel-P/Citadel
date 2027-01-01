@@ -222,6 +222,10 @@ async fn workflow_upgrade_backfills_each_revision_and_reserves_only_unfinished_s
         .execute(&mut conn)
         .await
         .unwrap();
+    sqlx::raw_sql(include_str!("../../generated/0026_workflow_git_sync.sql"))
+        .execute(&mut conn)
+        .await
+        .unwrap();
     // Changing the reference extractor must preserve earlier claims and grants.
     assert_eq!(
         sqlx::query_scalar::<_, Uuid>("SELECT targetid FROM workflowstepclaims WHERE runid=$1")
@@ -232,7 +236,8 @@ async fn workflow_upgrade_backfills_each_revision_and_reserves_only_unfinished_s
         script
     );
     let project = Uuid::now_v7();
-    let doc = serde_json::json!({"nodes":[{"kind":"Build","buildProjectId":project},{"kind":"Script","scriptId":script}]});
+    let repository = Uuid::now_v7();
+    let doc = serde_json::json!({"nodes":[{"kind":"GitSync","gitRepositoryId":repository},{"kind":"Build","buildProjectId":project},{"kind":"Script","scriptId":script}]});
     assert_eq!(
         sqlx::query_as::<_, (i32, Uuid)>(
             "SELECT * FROM workflow_resource_references($1,NULL,NULL) ORDER BY resourcetype"
@@ -241,7 +246,7 @@ async fn workflow_upgrade_backfills_each_revision_and_reserves_only_unfinished_s
         .fetch_all(&mut conn)
         .await
         .unwrap(),
-        [(13, script), (18, project)]
+        [(4, repository), (13, script), (18, project)]
     );
     assert!(sqlx::query_scalar::<_,bool>("SELECT s.contract='{}'::jsonb AND r.contract='{}'::jsonb AND r.outputs='{}'::jsonb AND r.argsjson='{}'::jsonb FROM scripts s JOIN scriptruns r ON r.scriptid=s.id WHERE r.id=$1").bind(queued).fetch_one(&mut conn).await.unwrap());
     conn.close().await.unwrap();

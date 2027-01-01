@@ -15,6 +15,9 @@ pub enum Node {
     Script {
         script_id: Uuid,
     },
+    GitSync {
+        git_repository_id: Uuid,
+    },
     Build {
         build_project_id: Uuid,
     },
@@ -33,6 +36,7 @@ pub enum Node {
 #[derive(Clone, Copy)]
 pub(crate) enum NodeTarget {
     Script(Uuid),
+    GitSync(Uuid),
     Build(Uuid),
     Deployment(Uuid),
     StackAction(Uuid, citadel_stacks::StackAction),
@@ -49,6 +53,7 @@ impl Node {
             Self::StackAction { stack_id, action } => {
                 Some(NodeTarget::StackAction(stack_id, action))
             }
+            Self::GitSync { git_repository_id } => Some(NodeTarget::GitSync(git_repository_id)),
             Self::Build { build_project_id } => Some(NodeTarget::Build(build_project_id)),
             Self::Deployment { deployment_id } => Some(NodeTarget::Deployment(deployment_id)),
             Self::Backup {} | Self::Deploy {} | Self::Health {} | Self::Delay { .. } => None,
@@ -84,6 +89,11 @@ impl Node {
                     return Err(Invalid("Select a Stack."));
                 }
             }
+            Node::GitSync { git_repository_id } => {
+                if git_repository_id.is_nil() {
+                    return Err(Invalid("Select a Git Repository."));
+                }
+            }
             Node::Build { build_project_id } => {
                 if build_project_id.is_nil() {
                     return Err(Invalid("Select a Build Project."));
@@ -104,6 +114,7 @@ impl Node {
             Self::Deploy {} => Step::Deploy,
             Self::Health {} => Step::Health,
             Self::Script { .. } => Step::Script,
+            Self::GitSync { .. } => Step::GitSync,
             Self::Build { .. } => Step::Build,
             Self::Deployment { .. } => Step::Deployment,
             Self::StackAction { .. } => Step::StackAction,
@@ -278,9 +289,7 @@ impl Definition {
                 return Err(Invalid("Back up requires a Stack and a backup policy."));
             }
             if self.nodes.iter().all(|n| matches!(n, Node::Delay { .. })) {
-                return Err(Invalid(
-                    "Add a Stack action, backup, Build, Script or Deployment.",
-                ));
+                return Err(Invalid("Add an action to the workflow."));
             }
         } else if !matches!(
             stack_steps.as_slice(),

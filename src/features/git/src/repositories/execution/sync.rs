@@ -1,5 +1,19 @@
 use super::*;
 impl GitRepositoryExecutionService {
+    pub async fn queue_workflow(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        revision: i64,
+        step: (Uuid, i32),
+    ) -> Result<(), GitRepositoryExecutionError> {
+        self.store
+            .enqueue_workflow(actor, id, revision, step)
+            .await?;
+        self.changed(Some(id));
+        Ok(())
+    }
+
     pub async fn request_sync(
         &self,
         actor_id: ActorId,

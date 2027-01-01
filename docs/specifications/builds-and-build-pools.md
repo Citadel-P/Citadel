@@ -62,6 +62,12 @@ schedule does not determine how an individual run started. Pool builds always
 require Elastic Build Execution. A workflow can target a given project
 once because the project version changes during queueing and execution.
 
+A direct dependency on a successful [Git sync](gitops-and-automation.md#workflow-git-synchronization)
+for the same repository and branch pins the recorded commit at Build admission.
+A changed source association blocks admission. The executor checks the source
+and archives the pinned commit without a second sync. All other builds retain
+their usual source synchronization and automatic redeploy settings.
+
 The [queue transaction](../../src/infrastructure/adapters/src/persistence/postgres/builds/runs.rs)
 links the child under the workflow cancellation, target, permission and version
 checks before committing the build. Recovery observes the exact child, project,

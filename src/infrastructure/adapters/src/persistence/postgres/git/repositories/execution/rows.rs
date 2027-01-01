@@ -137,6 +137,33 @@ pub(super) async fn finish_sync(
     if affected != 1 {
         return Err(GitRepositoryExecutionError::Conflict);
     }
+    // The ref can immediately return to Pending for a different consumer.
+    // Settle only after the native attempt fence succeeds, in this transaction.
+    let outcome = if commit.is_some() {
+        "Succeeded"
+    } else if claim.repository.has_hooks() {
+        "Unconfirmed"
+    } else {
+        "Failed"
+    };
+    sqlx::query(
+        "WITH settled AS (
+        UPDATE workflowstepclaims SET outcome=$3, finishedat=clock_timestamp(),
+            gitcommitsha=$4,gitchanged=$5
+        WHERE kind='GitSync' AND outcome IS NULL AND targetid=$1 AND gitbranch=$2
+        RETURNING runid)
+        UPDATE workflowruns SET nextcheck=clock_timestamp(),rowversion=rowversion+1
+        WHERE id IN (SELECT runid FROM settled) AND finishedat IS NULL
+        RETURNING pg_notify('citadel_workflow_work','')",
+    )
+    .bind(claim.repository.id)
+    .bind(&claim.branch)
+    .bind(outcome)
+    .bind(commit)
+    .bind(commit.map(|sha| claim.previous_commit.as_deref() != Some(sha)))
+    .execute(&mut *transaction)
+    .await
+    .map_err(storage)?;
     if rerun_requested {
         sqlx::query("UPDATE gitrepositoryrefs SET status='Pending' WHERE id=$1")
             .bind(claim.reference_id)

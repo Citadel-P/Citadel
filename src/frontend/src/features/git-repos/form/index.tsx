@@ -1,3 +1,4 @@
+import { WorkflowMembership } from '@/features/workflows/definitions';
 import { activitiesTab, resourceTags } from '@/components/custom/resource-form-parts';
 import { GitRepoForm } from './form';
 import { StateIndicator } from '@/components/custom/state-indicator';
@@ -51,6 +52,7 @@ export const GitRepoFormComponents: RequiredFormComponents = {
       },
       Tags: resourceTags('GitRepository'),
     },
+    TabActions: ({ resource }) => <WorkflowMembership gitRepositoryId={resource.id} />,
     SubHeader: ({ resource }: { resource: AuthorizedGitRepositoryView }) => <GitRepoSubHeader resource={resource} />,
     Tabs: [
       {

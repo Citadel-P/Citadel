@@ -430,7 +430,8 @@ async fn ensure_not_syncing(
     transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     ids: &[Uuid],
 ) -> Result<(), GitRepositoryError> {
-    let syncing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM gitrepositoryrefs WHERE gitrepositoryid=ANY($1::uuid[]) AND status='Syncing')")
+    let syncing: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM gitrepositoryrefs WHERE gitrepositoryid=ANY($1::uuid[]) AND status='Syncing')
+        OR EXISTS(SELECT FROM workflowstepclaims WHERE kind='GitSync' AND outcome IS NULL AND targetid=ANY($1::uuid[]))")
         .bind(ids).fetch_one(&mut **transaction).await.map_err(database_error)?;
     if syncing {
         return Err(GitRepositoryError::Conflict("Wait for repository synchronization to finish before changing its source or hooks, or deleting it.".into()));

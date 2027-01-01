@@ -172,6 +172,10 @@ pub enum WorkflowNodeSchema {
         #[serde(rename = "scriptId")]
         script_id: Uuid,
     },
+    GitSync {
+        #[serde(rename = "gitRepositoryId")]
+        git_repository_id: Uuid,
+    },
     Build {
         #[serde(rename = "buildProjectId")]
         build_project_id: Uuid,
@@ -192,6 +196,7 @@ pub(crate) struct WorkflowCatalogQuery {
     /// Match backup targets and Stack actions. Use one resource filter at a time.
     pub stack_id: Option<Uuid>,
     pub deployment_id: Option<Uuid>,
+    pub git_repository_id: Option<Uuid>,
     pub build_project_id: Option<Uuid>,
     /// Match both Script steps and the source of a Script event.
     pub script_id: Option<Uuid>,
@@ -208,6 +213,7 @@ impl WorkflowCatalogQuery {
             self.deployment_id.map(T::Deployment),
             self.script_id.map(T::Script),
             self.backup_policy_id.map(T::BackupPolicy),
+            self.git_repository_id.map(T::GitRepository),
             self.build_project_id.map(T::Build),
         ]
         .into_iter()
@@ -521,6 +527,12 @@ pub enum WorkflowStepErrorCode {
 #[serde(tag = "kind")]
 #[allow(dead_code)]
 pub enum WorkflowStepOutput {
+    GitSync {
+        branch: String,
+        #[serde(rename = "commitSha")]
+        commit_sha: String,
+        changed: bool,
+    },
     Build {
         #[serde(rename = "buildRunId")]
         build_run_id: Uuid,

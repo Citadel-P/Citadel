@@ -53,6 +53,14 @@ impl WorkflowService {
                     ),
                 }
             }
+            NodeTarget::GitSync(id) => {
+                match self.git.queue_workflow(run.actor, id, version, key).await {
+                    Ok(()) => return Ok(Transition::Committed),
+                    Err(citadel_git::GitRepositoryExecutionError::Storage(e)) => return Err(Error::Storage(e)),
+                    Err(citadel_git::GitRepositoryExecutionError::Validation(_)) => run.block("Review repository hooks and sync the default branch manually before retrying."),
+                    Err(_) => run.block("Git sync could not start. Check whether the repository changed or is already syncing."),
+                }
+            }
             NodeTarget::Build(id) => {
                 match self.builds.queue_workflow(run.actor, id, version, key).await {
                     Ok(()) => return Ok(Transition::Committed),
@@ -105,6 +113,11 @@ impl WorkflowService {
             .and_then(Node::target)
             .ok_or(Error::NotFound)?;
         let result = match target {
+            NodeTarget::GitSync(id) => {
+                self.store
+                    .git_result(run.actor, run.id, run.cursor, id, child)
+                    .await?
+            }
             NodeTarget::Build(id) => {
                 let child = child.parse().map_err(|_| Error::NotFound)?;
                 self.store
@@ -137,13 +150,17 @@ impl WorkflowService {
         match result.outcome {
             Outcome::Succeeded => run.outcome = Outcome::Succeeded,
             Outcome::Unconfirmed => {
-                run.block("Operation outcome unknown. Review the original operation before running again.");
+                run.block(match target {
+                    NodeTarget::GitSync(_) => "Git sync could not be confirmed. Review repository activity and hook side effects before retrying.",
+                    _ => "Operation outcome unknown. Review the original operation before running again.",
+                });
                 run.outcome = Outcome::Unconfirmed;
             }
             _ => run.block(match target {
                 NodeTarget::StackAction(..) => {
                     "Stack state change failed. Check Stack History and the current container states."
                 }
+                NodeTarget::GitSync(_) => "Git sync failed. Check the branch and credentials in Git Repository activities.",
                 NodeTarget::Build(_) => "Build did not succeed. Review the Build Run logs.",
                 NodeTarget::Script(_) => "Script failed. Review the Script run and exit code.",
                 NodeTarget::Deployment(_) => "Deployment failed. Review the operation logs.",
@@ -159,6 +176,11 @@ impl WorkflowService {
             NodeTarget::StackAction(id, _) => self
                 .identity
                 .require_resource::<citadel_stacks::permissions::ChangeStackState>(p, id)
+                .await
+                .map_err(access)?,
+            NodeTarget::GitSync(id) => self
+                .identity
+                .require_resource::<citadel_git::permissions::ExecuteGitRepository>(p, id)
                 .await
                 .map_err(access)?,
             NodeTarget::Build(id) => self
@@ -218,6 +240,7 @@ impl WorkflowService {
                 continue;
             }
             let version = match target {
+                NodeTarget::GitSync(id) => self.store.git_revision(id).await?,
                 NodeTarget::Build(id) => {
                     self.builds
                         .workflow_project(id)

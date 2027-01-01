@@ -36845,6 +36845,25 @@
           },
           {
             "properties": {
+              "gitRepositoryId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "GitSync"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "gitRepositoryId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "buildProjectId": {
                 "format": "uuid",
                 "type": "string"
@@ -37139,6 +37158,32 @@
       "WorkflowStepOutput": {
         "description": "Public fields are deliberately limited to typed results from the exact native attempt.",
         "oneOf": [
+          {
+            "properties": {
+              "branch": {
+                "type": "string"
+              },
+              "changed": {
+                "type": "boolean"
+              },
+              "commitSha": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "GitSync"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "branch",
+              "commitSha",
+              "changed",
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "properties": {
               "buildRunId": {
@@ -95978,6 +96023,15 @@
           {
             "in": "query",
             "name": "deploymentId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "gitRepositoryId",
             "required": false,
             "schema": {
               "format": "uuid",

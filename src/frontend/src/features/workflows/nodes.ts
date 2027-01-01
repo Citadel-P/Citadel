@@ -45,7 +45,7 @@ type NodeSpec<K extends Kind> = {
   title: string;
   Icon: typeof CitadelIcons.Stack;
   initial: Extract<Node, { kind: K }>;
-  yaml: K extends 'StackAction' ? 'stackAction' : Lowercase<K>;
+  yaml: Uncapitalize<K>;
   help: string;
 } & (
   | { input: 'backup' | 'seconds' | 'stack' }
@@ -60,7 +60,7 @@ type NodeSpec<K extends Kind> = {
   | {
       input: 'target';
       conflict: string;
-      catalog: 'scripts' | 'deployments' | 'builds';
+      catalog: 'scripts' | 'deployments' | 'builds' | 'gitRepositories';
       bindings?: true;
       label: string;
       allLabel: string;
@@ -132,6 +132,22 @@ export const registry = {
     unavailable: 'This Script is unavailable. Choose an enabled Script you can execute.',
     select: (scriptId) => ({ kind: 'Script', scriptId }),
   },
+  GitSync: {
+    group: 'Automation',
+    color: resourceColor('gitRepositories'),
+    title: 'Sync Git Repository',
+    Icon: CitadelIcons.GitRepository,
+    initial: { kind: 'GitSync', gitRepositoryId: '' },
+    input: 'target',
+    yaml: 'gitSync',
+    catalog: 'gitRepositories',
+    label: 'Git Repository',
+    conflict: 'syncs this Git Repository',
+    allLabel: 'Git Repositories',
+    help: 'Sync the default branch. Connect Run Build directly to use this commit for the same repository and branch.',
+    unavailable: 'Choose a Git Repository you can sync.',
+    select: (gitRepositoryId) => ({ kind: 'GitSync', gitRepositoryId }),
+  },
   Build: {
     group: 'Automation',
     color: resourceColor('builds'),
@@ -191,6 +207,8 @@ export function nodeTarget(node: Node) {
       select: (stackId: string) => ({ ...node, stackId }),
     };
   if (node.kind === 'Script') return { spec: registry.Script, id: node.scriptId, select: registry.Script.select };
+  if (node.kind === 'GitSync')
+    return { spec: registry.GitSync, id: node.gitRepositoryId, select: registry.GitSync.select };
   if (node.kind === 'Build') return { spec: registry.Build, id: node.buildProjectId, select: registry.Build.select };
   if (node.kind === 'Deployment')
     return { spec: registry.Deployment, id: node.deploymentId, select: registry.Deployment.select };
@@ -301,7 +319,7 @@ export function stepIssues(
     if (node.kind === 'Delay') {
       if (!Number.isInteger(node.seconds) || node.seconds < 1 || node.seconds > maxDelay)
         return 'Enter a whole number between 1 and 86,400 seconds.';
-      if (onlyDelays) return 'Add a Stack action, backup, Build, Script or Deployment.';
+      if (onlyDelays) return 'Add an action to the workflow.';
     }
     const target = nodeTarget(node);
     if (target) {
@@ -315,6 +333,7 @@ export function stepIssues(
         return 'Back up already protects this Stack. Choose a different Stack for this action.';
       const key = node.kind + ':' + id;
       const previous = repeated.get(key) ?? [];
+      if (node.kind === 'GitSync' && previous.length) return 'Sync each Git Repository only once per workflow.';
       if (node.kind === 'Build' && previous.length) return 'Choose a different Build Project for each Build step.';
       const concurrent = previous.find((i) => !parents.has(i));
       repeated.set(key, [...previous, index]);

@@ -11,6 +11,7 @@ export default function RunYaml({ definition, expanded }: { definition: Workflow
         stacks: [],
         actionStacks: [],
         scripts: [],
+        gitRepositories: [],
         builds: [],
         deployments: [],
         policies: [],

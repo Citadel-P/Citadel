@@ -168,6 +168,7 @@ impl ActivityQueryStore for PostgresActivityStore {
                             SELECT FROM authorized_resources a
                             WHERE a.resourcetype=CASE ref->>'kind'
                                 WHEN 'Deployment' THEN 1 WHEN 'Stack' THEN 2 WHEN 'AlertRule' THEN 6
+                                WHEN 'GitRepository' THEN 4 WHEN 'Build' THEN 18
                                 WHEN 'Script' THEN 13 WHEN 'BackupPolicy' THEN 16 END
                             AND (a.resourceid IS NULL OR a.resourceid=(ref->>'id')::uuid)
                         )

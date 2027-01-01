@@ -10874,6 +10874,11 @@ export type WorkflowNodeSchema =
     }
   | {
       /** @format uuid */
+      gitRepositoryId: string;
+      kind: "GitSync";
+    }
+  | {
+      /** @format uuid */
       buildProjectId: string;
       kind: "Build";
     }
@@ -10954,6 +10959,12 @@ export interface WorkflowScriptEvent {
 
 /** Public fields are deliberately limited to typed results from the exact native attempt. */
 export type WorkflowStepOutput =
+  | {
+      branch: string;
+      changed: boolean;
+      commitSha: string;
+      kind: "GitSync";
+    }
   | {
       /** @format uuid */
       buildRunId: string;
@@ -26328,6 +26339,8 @@ export class Api<
         stackId?: string;
         /** @format uuid */
         deploymentId?: string;
+        /** @format uuid */
+        gitRepositoryId?: string;
         /** @format uuid */
         buildProjectId?: string;
         /**

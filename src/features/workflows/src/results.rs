@@ -19,6 +19,11 @@ impl Step {
     pub fn output_fields(self) -> &'static [(&'static str, Type)] {
         match self {
             Self::Script => &[("scriptRunId", Type::String), ("exitCode", Type::Number)],
+            Self::GitSync => &[
+                ("branch", Type::String),
+                ("commitSha", Type::String),
+                ("changed", Type::Boolean),
+            ],
             Self::Build => &[
                 ("buildRunId", Type::String),
                 ("image", Type::String),
@@ -49,6 +54,11 @@ pub enum StepOutput {
         outputs: ParameterValues,
         script_run_id: Uuid,
         exit_code: Option<i32>,
+    },
+    GitSync {
+        branch: String,
+        commit_sha: String,
+        changed: bool,
     },
     Build {
         build_run_id: Uuid,

@@ -21,7 +21,7 @@ import { cn } from '@/lib/utils';
 import { defaultNodes, nodeTitle, progress, describe, type Labels, type Node } from './nodes';
 
 export function operationId(run: WorkflowRunView, node: Node, index: number) {
-  if (node.kind === 'StackAction') return;
+  if (node.kind === 'StackAction' || node.kind === 'GitSync') return;
   if (node.kind === 'Backup') return run.backupRunId;
   if (node.kind === 'Deploy') return run.operationId;
   return run.nodeOperations?.[String(index)];
@@ -124,7 +124,7 @@ export function WorkflowExecution({
   const verifiedAt = output?.kind === 'Health' ? output.verifiedAt : run.healthyAt;
   const log = operationId(run, node, selected);
   const outputs =
-    output?.kind === 'Build'
+    output?.kind === 'Build' || output?.kind === 'GitSync'
       ? Object.entries(output).filter(([name, value]) => name !== 'kind' && value != null)
       : Object.entries(output?.kind === 'Script' ? (output.outputs ?? {}) : {});
   const issue =
@@ -298,7 +298,7 @@ function StepEvidence({
                 : 'This step was skipped.';
     return <p className="text-muted-foreground">{text}</p>;
   }
-  if (node.kind !== 'Health' && node.kind !== 'Delay' && node.kind !== 'StackAction')
+  if (node.kind !== 'Health' && node.kind !== 'Delay' && node.kind !== 'StackAction' && node.kind !== 'GitSync')
     return hasIssue ? null : (
       <p className="text-muted-foreground">
         {state === 'Running' ? 'Waiting for output…' : 'No saved output for this step.'}
@@ -317,7 +317,13 @@ function StepEvidence({
   ];
   if (node.kind === 'Health' && state === 'Succeeded' && run.healthyAt)
     logs.push({ timestamp: run.healthyAt, message: 'Fresh health checks verified.' });
-  else if (step?.finishedAt) logs.push({ timestamp: step.finishedAt, message: nodeTitle(node) + ' · ' + state });
+  else if (step?.output?.kind === 'GitSync') {
+    const { branch, commitSha, changed } = step.output;
+    logs.push({
+      timestamp: step.finishedAt ?? undefined,
+      message: branch + (changed ? ' updated to ' : ' already at ') + commitSha,
+    });
+  } else if (step?.finishedAt) logs.push({ timestamp: step.finishedAt, message: nodeTitle(node) + ' · ' + state });
   return (
     <>
       {resume && state === 'Running' && (

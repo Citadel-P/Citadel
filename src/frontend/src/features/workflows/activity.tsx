@@ -18,6 +18,7 @@ export default function WorkflowActivity({ event, snapshot }: Props) {
     actionStacks: options('Stack'),
     policies: options('BackupPolicy'),
     scripts: options('Script'),
+    gitRepositories: options('GitRepository'),
     builds: options('Build'),
     deployments: options('Deployment'),
     rules: options('AlertRule'),

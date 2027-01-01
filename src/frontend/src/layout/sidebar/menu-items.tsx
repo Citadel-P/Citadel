@@ -47,8 +47,8 @@ const MenuItems: IMenuItem[] = [
   {
     group: 'Automation',
     items: [
-      { icon: renderIcon(CitadelIcons.Workflow), label: 'Workflows', route: '/workflows' },
       { icon: renderIcon(CitadelIcons.Script), label: 'Scripts', route: '/scripts' },
+      { icon: renderIcon(CitadelIcons.Workflow), label: 'Workflows', route: '/workflows' },
     ],
   },
   {

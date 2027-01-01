@@ -133,6 +133,61 @@ impl WorkflowRepository for PostgresWorkflows {
         })
     }
 
+    fn git_revision(&self, repository: Uuid) -> ResultOf<'_, i64> {
+        Box::pin(async move {
+            sqlx::query_scalar("SELECT rowversion FROM gitrepositories WHERE id=$1")
+                .bind(repository)
+                .fetch_optional(&self.0)
+                .await
+                .map_err(storage)?
+                .ok_or(Error::NotFound)
+        })
+    }
+
+    fn git_result<'a>(
+        &'a self,
+        actor: ActorId,
+        run: Uuid,
+        index: i32,
+        repository: Uuid,
+        operation: &'a str,
+    ) -> ResultOf<'a, Option<Completion>> {
+        Box::pin(async move {
+            let row = sqlx::query_as::<_, (Option<String>, String, Option<String>, Option<bool>)>(
+                "SELECT c.outcome,c.gitbranch,c.gitcommitsha,c.gitchanged FROM workflowstepclaims c
+                JOIN workflowruns w ON w.id=c.runid WHERE c.kind='GitSync' AND c.runid=$1
+                AND c.nodeindex=$2 AND c.targetid=$3 AND c.operationid=$4 AND w.actorid=$5",
+            )
+            .bind(run)
+            .bind(index)
+            .bind(repository)
+            .bind(operation)
+            .bind(actor.value())
+            .fetch_optional(&self.0)
+            .await
+            .map_err(storage)?;
+            Ok(match row {
+                Some((None, ..)) => None,
+                Some((Some(status), branch, Some(commit_sha), Some(changed)))
+                    if status == "Succeeded" =>
+                {
+                    Some(Completion {
+                        outcome: Outcome::Succeeded,
+                        output: Some(StepOutput::GitSync {
+                            branch,
+                            commit_sha,
+                            changed,
+                        }),
+                    })
+                }
+                Some((Some(status), ..)) if status == "Failed" => {
+                    Some(Completion::without_output(Outcome::Failed))
+                }
+                _ => Some(Completion::without_output(Outcome::Unconfirmed)),
+            })
+        })
+    }
+
     fn build_result(
         &self,
         actor: ActorId,

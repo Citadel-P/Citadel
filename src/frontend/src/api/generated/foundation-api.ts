@@ -531,6 +531,11 @@ export const workflowOutputFields = {
     "activityId": "string",
     "deploymentId": "string"
   },
+  "GitSync": {
+    "branch": "string",
+    "changed": "boolean",
+    "commitSha": "string"
+  },
   "Health": {
     "releaseId": "string",
     "verifiedAt": "string"
