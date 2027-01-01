@@ -123,6 +123,53 @@ async fn script_http_streams_executes_cancels_and_persists_real_process_results(
     let admin = actor(&db, true).await;
     let denied = actor(&db, false).await;
     patches::verify(&app, &admin, &denied, &store).await;
+    let code = r#"const tag: string = args.tag; const image = `nginx:${tag}`; run.setOutput("image", image); run.setOutput("ready", true); run.setOutput("version", 42);"#;
+    let preview = "/api/v1/scripts/preview-outputs";
+    let payload = json!({"code":code,"contract":{"inputs":{"tag":"string"}}});
+    let refused = request(
+        &app,
+        Method::POST,
+        preview,
+        Some(denied.clone()),
+        Some(payload.clone()),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let detected = request(
+        &app,
+        Method::POST,
+        preview,
+        Some(admin.clone()),
+        Some(payload),
+    )
+    .await;
+    assert_eq!(detected.status(), StatusCode::OK);
+    let expected = json!({"image":"string","ready":"boolean","version":"number"});
+    let detected = body(detected).await;
+    assert_eq!(detected["outputs"], expected);
+    assert_eq!(
+        detected["analysis"]["inferredInputs"],
+        json!({"tag":"string"})
+    );
+    assert_eq!(detected["analysis"]["references"][0]["name"], "tag");
+    assert_eq!(detected["analysis"]["references"][1]["name"], "image");
+    let discovered = create(&app, &admin, code, true, 10).await;
+    assert_eq!(discovered["contract"]["outputs"], expected);
+    assert_eq!(discovered["analysis"], detected["analysis"]);
+    let path = format!("/api/v1/scripts/{}", discovered["id"].as_str().unwrap());
+    let edited = request(
+        &app,
+        Method::PATCH,
+        &path,
+        Some(admin.clone()),
+        Some(json!({"code":"run.setOutput('verified', true)", "contract":{"inputs":{"message":"string","ready":"boolean"}}})),
+    )
+    .await;
+    assert_eq!(edited.status(), StatusCode::OK);
+    assert_eq!(
+        body(edited).await["contract"]["outputs"],
+        json!({"verified":"boolean"})
+    );
     let defaulted = request(&app, Method::POST, "/api/v1/scripts", Some(admin.clone()), Some(json!({
         "name":format!("default-timeout-{}",Uuid::now_v7()),"webhook":{},"code":"console.log('ok');","enabled":true,"scheduleEnabled":false,"alertOnFailure":false
     }))).await;
@@ -139,6 +186,20 @@ async fn script_http_streams_executes_cancels_and_persists_real_process_results(
     .await;
     assert_eq!(catalog.status(), StatusCode::OK);
     let catalog = body(catalog).await;
+    let configured = catalog["scripts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == discovered["id"])
+        .unwrap();
+    assert_eq!(configured["createdAt"], discovered["createdAt"]);
+    assert_eq!(
+        configured["contract"],
+        json!({
+            "inputs":{"message":"string","ready":"boolean"},
+            "defaults":["message"],"outputs":{"verified":"boolean"}
+        })
+    );
     let summary = catalog["scripts"]
         .as_array()
         .unwrap()

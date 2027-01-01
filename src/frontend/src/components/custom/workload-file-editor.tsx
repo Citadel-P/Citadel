@@ -3,6 +3,7 @@ import type { MonacoDiagnostic, SupportedLanguage } from '@/lib/monaco';
 import { useEffect, useRef, type ReactNode, type ComponentProps } from 'react';
 import type { editor as Monaco } from 'monaco-editor';
 import { BindingKindBadge } from './binding-kind-badge';
+import { goToReference } from '@/lib/file-bindings';
 import { VariableReferences } from './file-binding-review';
 import { Download, Maximize2, Minimize2, type LucideIcon } from 'lucide-react';
 import { ActiveIndicator } from '@/components/ui/active-indicator';
@@ -178,16 +179,7 @@ export function FileEditorPane({
   return (
     <>
       <div className={cn('border-t', expanded && 'h-[75dvh] min-h-[340px]')}>{children}</div>
-      {references && (
-        <VariableReferences
-          {...references}
-          goTo={(line) => {
-            editor?.setPosition({ lineNumber: line, column: 1 });
-            editor?.revealLineInCenter(line);
-            editor?.focus();
-          }}
-        />
-      )}
+      {references && <VariableReferences {...references} goTo={(line) => goToReference(editor, line)} />}
     </>
   );
 }

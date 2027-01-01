@@ -61,13 +61,11 @@ function AlertEventsContent({ actions }: { actions: RequiredComponents['Dropdown
   );
 }
 
-const resourceOptions = Object.values(AlertResourceType)
-  .filter((type) => type !== AlertResourceType.Workflow)
-  .map((value) => ({
-    value,
-    label: value,
-    icon: CitadelIcons[value],
-  }));
+const resourceOptions = Object.values(AlertResourceType).map((value) => ({
+  value,
+  label: value,
+  icon: CitadelIcons[value],
+}));
 
 function SearchSection() {
   const [query, setQuery] = useAlertEventQuery();
@@ -78,7 +76,12 @@ function SearchSection() {
     const resource = query.resourceType;
     return all.filter((type) =>
       type.startsWith('Workflow')
-        ? [AlertResourceType.Stack, AlertResourceType.Script, AlertResourceType.Deployment].includes(resource)
+        ? [
+            AlertResourceType.Workflow,
+            AlertResourceType.Stack,
+            AlertResourceType.Script,
+            AlertResourceType.Deployment,
+          ].includes(resource)
         : getAlertTypeResourceType(type) === resource,
     );
   }, [query.resourceType]);

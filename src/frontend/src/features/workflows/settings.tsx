@@ -9,7 +9,8 @@ import { useNavigate } from 'react-router';
 import { randomUuid } from '@/lib/utils';
 import { useMutate, useRead } from '@/lib/hooks';
 import type { ReviewedTargets, useWorkflowTargets } from './targets';
-import type { useWorkflowHistory } from './hooks/useWorkflowRunsGroup';
+import { stackTargets } from './nodes';
+import { runStacks, type useWorkflowHistory } from './hooks/useWorkflowRunsGroup';
 
 export const option = ({ id, name }: { id: string; name: string }) => ({ value: id, label: name });
 
@@ -105,6 +106,19 @@ export function useSettings(
     if ((!editing || id) && history.isPending) return 'Loading recent runs…';
     if (id && runs.some((r) => r.definition?.id === id && r.status === 'Running'))
       return 'This workflow is already running.';
+    const requested = stackTargets(targets.nodes, input.stackId);
+    if (requested.size) {
+      for (const run of runs) {
+        if (run.status !== 'Running') continue;
+        for (const target of runStacks(run)) {
+          if (!requested.has(target)) continue;
+          const name = stackList.find((s) => s.id === target)?.name;
+          return name
+            ? `A workflow is already running on Stack “${name}”.`
+            : 'A workflow is already running on this Stack.';
+        }
+      }
+    }
     if (!needsStack) return;
     if (failed || pending) return targetIssue;
     if (unavailable || changed) return unavailable ?? targetIssue;
@@ -118,8 +132,6 @@ export function useSettings(
     )
       return 'Configure health checks for every container and wait for complete, healthy coverage.';
     if (!matching.length) return 'Enable a backup policy for this Stack and check your Execute access.';
-    if (runs.some((r) => r.stackId === stack.id && r.status === 'Running'))
-      return 'A workflow is already running on this Stack.';
     if (!policy) return editing ? 'Select Back up to choose a backup policy.' : undefined;
     if (policy.controlState !== 'Idle') return 'Wait for this backup policy to finish its current run.';
     if (coverage.isFetching) return 'Checking storage…';

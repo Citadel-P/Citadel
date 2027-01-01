@@ -3,6 +3,12 @@ use chrono::{DateTime, Duration, Utc};
 
 impl StepState {
     fn finish(&mut self, status: Status, now: DateTime<Utc>, reason: Option<String>) {
+        if status == Status::Unconfirmed {
+            self.error_code = Some(crate::StepErrorCode::Unconfirmed);
+        }
+        if status == Status::Failed && self.error_code.is_none() {
+            self.error_code = Some(crate::StepErrorCode::PermissionChanged);
+        }
         self.status = status;
         self.finished_at = Some(now);
         self.reason = reason;
@@ -133,6 +139,18 @@ impl Plan {
 }
 
 impl Run {
+    // A native step can remain Running without a child while the executor
+    // is full. Only the persisted cursor can retry admission. Observing a
+    // sibling is insufficient, even when both steps look unchanged.
+    pub(crate) fn needs_admission(&self) -> bool {
+        self.outcome == Outcome::Running
+            && matches!(
+                self.step,
+                Step::Backup | Step::Deploy | Step::Deployment | Step::Script | Step::StackAction
+            )
+            && !self.awaiting_child()
+    }
+
     pub(crate) fn visible_steps(&self) -> Vec<(Status, Option<DateTime<Utc>>)> {
         self.plan
             .as_ref()
@@ -157,7 +175,9 @@ impl Run {
         let claimed = match step {
             Step::Backup => self.backup.is_some(),
             Step::Deploy => self.operation.is_some(),
-            Step::Deployment | Step::Script => self.children.contains_key(&(index as i32)),
+            Step::Deployment | Step::StackAction | Step::Script => {
+                self.children.contains_key(&(index as i32))
+            }
             Step::Delay => state.resume_at.is_some_and(|at| at <= Utc::now()),
             Step::Health => true,
             Step::Notify | Step::Delivering => false,
@@ -173,6 +193,8 @@ impl Run {
     pub(crate) fn record_graph(&mut self, previous: Step, revoked: bool, now: DateTime<Utc>) {
         let index = self.cursor as usize;
         let claimed = self.awaiting_child();
+        let local = self.local_output(previous);
+        let admitted = self.children.contains_key(&self.cursor);
         let plan = self.plan.as_mut().expect("graph run");
         let state = &mut plan.steps[index];
         let status = match self.outcome {
@@ -189,6 +211,26 @@ impl Run {
             state.resume_at = self.resume_at;
             state.next_check = Some(self.resume_at.unwrap_or(now + Duration::seconds(2)));
         } else {
+            if status == Status::Succeeded && state.output.is_none() {
+                state.output = local;
+            }
+            if status == Status::Failed {
+                use crate::StepErrorCode as Code;
+                state.error_code = Some(if revoked {
+                    Code::PermissionChanged
+                } else if let Some(code) = state.error_code {
+                    code
+                } else if admitted
+                    || previous == Step::Backup && self.backup.is_some()
+                    || previous == Step::Deploy && self.operation.is_some()
+                {
+                    Code::NativeFailed
+                } else if previous == Step::Health {
+                    Code::HealthCheckFailed
+                } else {
+                    Code::AdmissionRejected
+                });
+            }
             let reason = self
                 .reason
                 .take()

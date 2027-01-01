@@ -153,6 +153,15 @@ impl ScriptSandbox {
         } else {
             self.process.run(request, cancellation).await
         };
+        let outputs = if output.as_ref().is_ok_and(|process| process.succeeded()) {
+            workspace
+                .read_outputs()
+                .await
+                .ok()
+                .and_then(|bytes| ScriptRunResult::decode_outputs(&bytes, &input.token))
+        } else {
+            None
+        };
         if workspace.cleanup().await.is_err() {
             // The workspace guard retains ownership and retries cleanup on Drop.
             tracing::warn!(run_id=%input.run_id, "Script workspace cleanup failed; owned cleanup will retry");
@@ -168,7 +177,18 @@ impl ScriptSandbox {
                     &input.token,
                 );
                 if output.succeeded() {
-                    ScriptRunResult::success(output.exit_code, logs)
+                    if let Some(outputs) = outputs {
+                        let mut result = ScriptRunResult::success(output.exit_code, logs);
+                        result.outputs = outputs;
+                        result
+                    } else {
+                        let mut result = ScriptRunResult::failed(
+                            output.exit_code,
+                            "Invalid or oversized Script outputs.".into(),
+                        );
+                        result.logs = logs;
+                        result
+                    }
                 } else {
                     let mut result = ScriptRunResult::failed(output.exit_code, logs);
                     result.error = Some(format!(

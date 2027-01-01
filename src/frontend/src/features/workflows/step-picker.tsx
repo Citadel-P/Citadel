@@ -5,9 +5,10 @@ import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import type { Designer, Step } from './designer';
-import { registry, stepGroups, type Kind, maxSteps, singleton } from './nodes';
+import { registry, stepGroups, type Kind, maxSteps, singleton, nodeTitle, stackActions } from './nodes';
 
 export const stepMime = 'application/x-citadel-workflow-node';
+export const actionMime = 'application/x-citadel-stack-action';
 export const stepKinds = Object.keys(registry) as Kind[];
 
 export function StepPicker({
@@ -20,7 +21,7 @@ export function StepPicker({
   mode: 'append' | 'branch' | 'toolbar';
 }) {
   const [open, setOpen] = useState(false);
-  const title = after.node ? registry[after.node.kind].title : 'Start';
+  const title = after.node ? nodeTitle(after.node) : 'Start';
   const branch = mode === 'branch';
   const label = branch ? 'Add branch from ' + title : mode === 'toolbar' ? 'Add step' : 'Add step after ' + title;
   return (
@@ -65,7 +66,14 @@ export function Palette({
   const [filter, setFilter] = useState('');
   const target = before ? editor.steps.find((s) => s.id === before && s.condition !== 'Success') : undefined;
   const inherit = target?.inputs.length === 1;
-  const choices = stepKinds.filter((k) => registry[k].title.toLowerCase().includes(filter.trim().toLowerCase()));
+  const search = filter.trim().toLowerCase();
+  const action =
+    search && !registry.StackAction.title.toLowerCase().includes(search)
+      ? stackActions.find((a) => (a + ' Stack').toLowerCase().includes(search))
+      : undefined;
+  const choices = stepKinds.filter(
+    (k) => registry[k].title.toLowerCase().includes(search) || (k === 'StackAction' && action),
+  );
   return (
     <div className="space-y-2">
       <div className="relative">
@@ -83,7 +91,7 @@ export function Palette({
           {inherit
             ? 'The new step inherits ' +
               (target.condition === 'Failure' ? 'On failure' : 'Always') +
-              '. The next step waits for it to succeed. Stack actions require On success.'
+              '. The next step waits for it to succeed. Backup and deployment checks require On success.'
             : 'This join keeps its condition and checks the new step’s result.'}
         </p>
       )}
@@ -96,7 +104,9 @@ export function Palette({
             <div key={group} role="group" aria-label={group}>
               <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">{group}</p>
               {items.map((kind) => {
-                const { title, Icon, initial } = registry[kind];
+                const { Icon, initial } = registry[kind];
+                const node = initial.kind === 'StackAction' && action ? { ...initial, action } : initial;
+                const title = kind === 'StackAction' && action ? nodeTitle(node) : registry[kind].title;
                 const used = singleton(kind) && editor.steps.some((s) => s.node?.kind === kind);
                 const disabled = used || editor.steps.length > maxSteps || (inherit && singleton(kind));
                 return (
@@ -118,9 +128,10 @@ export function Palette({
                     onDragStart={(e) => {
                       e.dataTransfer.effectAllowed = 'copy';
                       e.dataTransfer.setData(stepMime, kind);
+                      if (node.kind === 'StackAction') e.dataTransfer.setData(actionMime, node.action);
                     }}
                     onClick={() => {
-                      editor.add(initial, after, undefined, before);
+                      editor.add(node, after, undefined, before);
                       done?.();
                     }}>
                     <Icon className={registry[kind].color.icon} />

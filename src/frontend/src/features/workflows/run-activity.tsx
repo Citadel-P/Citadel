@@ -3,13 +3,13 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import Loader from '@/components/ui/loader';
 import { formatRunDuration } from '@/lib/date-time';
 import { useRead } from '@/lib/hooks';
-import { registry } from './nodes';
+import { nodeTitle, registry } from './nodes';
 
 function runIssues(run: WorkflowRunView) {
   const issues = (run.steps ?? []).flatMap((step, index) => {
     if (step.status !== 'Failed' && step.status !== 'Unconfirmed') return [];
     const node = run.definition?.nodes[index];
-    const title = node ? registry[node.kind].title : step.id;
+    const title = node ? nodeTitle(node) : step.id;
     const fallback = step.status === 'Unconfirmed' ? 'Outcome unconfirmed.' : 'No error details were recorded.';
     return [
       {

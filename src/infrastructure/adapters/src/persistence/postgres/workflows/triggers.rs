@@ -2,7 +2,7 @@ use super::runs::{PostgresWorkflows, storage};
 use chrono::{DateTime, Utc};
 use citadel_primitives::ActorId;
 use citadel_workflows::{
-    Definition, PendingTrigger, ResultOf, WorkflowError as Error, WorkflowTriggers,
+    Definition, PendingTrigger, ResultOf, TriggerRefusal, WorkflowError as Error, WorkflowTriggers,
 };
 use sqlx::{Postgres, Row, Transaction, types::Json};
 use uuid::Uuid;
@@ -67,7 +67,8 @@ impl WorkflowTriggers for PostgresWorkflows {
             // The Core lease owns dispatch. Requeue before decoding the
             // snapshot or checking permissions, so one broken request cannot
             // starve other owners. The request id is stable across retries.
-            let row = sqlx::query("WITH claimed AS (
+            let row = sqlx::query(
+                "WITH claimed AS (
                     UPDATE workflowpending SET queuedat=clock_timestamp()+interval '5 seconds'
                     WHERE requestid=(SELECT requestid FROM workflowpending
                         WHERE queuedat<=now() ORDER BY queuedat,requestid
@@ -75,17 +76,22 @@ impl WorkflowTriggers for PostgresWorkflows {
                     RETURNING *
                 )
                 SELECT p.requestid, p.revision, p.scheduledminute IS NOT NULL AS scheduled,
-                  d.actorid, d.definition, s.rowversion AS stackversion, b.rowversion AS policyversion
+                  d.actorid, d.definition, d.triggerrejectedat IS NOT NULL AS has_rejection,
+                  s.rowversion AS stackversion, b.rowversion AS policyversion
                 FROM claimed p JOIN workflowdefinitions d ON d.id=p.definitionid
                 LEFT JOIN stacks s ON s.id=(d.definition->'targets'->>'stack')::uuid
-                LEFT JOIN backuppolicies b ON b.id=(d.definition->'targets'->>'policy')::uuid")
-                .fetch_optional(&self.0).await.map_err(storage)?;
+                LEFT JOIN backuppolicies b ON b.id=(d.definition->'targets'->>'policy')::uuid",
+            )
+            .fetch_optional(&self.0)
+            .await
+            .map_err(storage)?;
             row.map(|row| {
                 Ok(PendingTrigger {
                     request: row.try_get("requestid").map_err(storage)?,
                     actor: ActorId::new(row.try_get("actorid").map_err(storage)?),
                     revision: row.try_get("revision").map_err(storage)?,
                     scheduled: row.try_get("scheduled").map_err(storage)?,
+                    has_rejection: row.try_get("has_rejection").map_err(storage)?,
                     definition: row
                         .try_get::<Json<Definition>, _>("definition")
                         .map_err(storage)?
@@ -98,15 +104,36 @@ impl WorkflowTriggers for PostgresWorkflows {
         })
     }
 
-    fn discard_trigger(&self, request: Uuid, revision: i64) -> ResultOf<'_, ()> {
+    fn reject_trigger(
+        &self,
+        request: Uuid,
+        revision: i64,
+        reason: TriggerRefusal,
+    ) -> ResultOf<'_, bool> {
         Box::pin(async move {
-            sqlx::query("DELETE FROM workflowpending WHERE requestid=$1 AND revision=$2")
-                .bind(request)
-                .bind(revision)
-                .execute(&self.0)
-                .await
-                .map_err(storage)?;
-            Ok(())
+            // Match the definition-before-pending lock order used by edits
+            // and admission. Only a committed deletion can set the diagnostic.
+            let recorded = sqlx::query(
+                "WITH locked AS (
+                    SELECT d.id FROM workflowdefinitions d
+                    JOIN workflowpending p ON p.definitionid=d.id AND p.revision=d.rowversion
+                    WHERE p.requestid=$1 AND p.revision=$2 AND NOT (d.definition ? 'deleted')
+                    FOR UPDATE OF d
+                 ), rejected AS (
+                    DELETE FROM workflowpending p USING locked
+                    WHERE p.definitionid=locked.id AND p.requestid=$1 AND p.revision=$2
+                    RETURNING p.definitionid
+                 )
+                 UPDATE workflowdefinitions d SET triggerrejectedat=clock_timestamp(),triggerrejection=$3
+                 FROM rejected WHERE d.id=rejected.definitionid AND d.rowversion=$2"
+            )
+            .bind(request)
+            .bind(revision)
+            .bind(reason.as_str())
+            .execute(&self.0)
+            .await
+            .map_err(storage)?;
+            Ok(recorded.rows_affected() == 1)
         })
     }
 }
@@ -132,5 +159,15 @@ pub(super) async fn consume(
         .execute(&mut **tx).await.map_err(storage)?.rows_affected()!=1 {
         return Err(Error::Changed);
     }
+    // A failed insert rolls this back with the pending request. Manual
+    // starts never come through here and do not clear automation failures.
+    sqlx::query(
+        "UPDATE workflowdefinitions SET triggerrejectedat=NULL,triggerrejection=NULL
+                 WHERE id=$1 AND triggerrejectedat IS NOT NULL",
+    )
+    .bind(d.id)
+    .execute(&mut **tx)
+    .await
+    .map_err(storage)?;
     Ok(())
 }

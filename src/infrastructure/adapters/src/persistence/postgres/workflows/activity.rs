@@ -48,6 +48,9 @@ pub(super) async fn snapshot(
         keys.extend(d.tag_ids.iter().map(|id| ("Tag", *id)));
         for node in &d.nodes {
             match *node {
+                Node::StackAction { stack_id, .. } => {
+                    keys.insert(("Stack", stack_id));
+                }
                 Node::Script { script_id } => {
                     keys.insert(("Script", script_id));
                 }

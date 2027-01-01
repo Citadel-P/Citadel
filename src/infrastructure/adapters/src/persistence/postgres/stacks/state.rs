@@ -6,6 +6,7 @@ impl PostgresStackRepository {
         administrator: bool,
         ids: &'a [Uuid],
         action: citadel_stacks::StackAction,
+        workflow: Option<(i64, (Uuid, i32))>,
     ) -> BoxFuture<'a, Result<Vec<StackStateClaim>, StackError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
@@ -35,7 +36,7 @@ impl PostgresStackRepository {
             .await
             .map_err(storage)?;
             for id in &ids {
-                let row = sqlx::query("SELECT s.name,s.controlstate,s.currentstackreleaseid,r.platformid,r.status,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
+                let row = sqlx::query("SELECT s.rowversion,s.name,s.controlstate,s.currentstackreleaseid,r.platformid,r.status,r.spec,p.status platform_status,p.platformdescriptor FROM stacks s JOIN stackreleases r ON r.id=s.currentstackreleaseid JOIN platforms p ON p.id=r.platformid WHERE s.id=$1 FOR NO KEY UPDATE OF s,r")
                     .bind(id)
                     .fetch_optional(&mut *tx)
                     .await
@@ -48,6 +49,24 @@ impl PostgresStackRepository {
                     ));
                 }
                 ensure_idle(&row)?;
+                if let Some((version, node)) = workflow
+                    && (row.try_get::<i64, _>("rowversion").map_err(storage)? != version
+                        || !super::super::workflows::link_child::<policy::ChangeStackState>(
+                            &mut tx,
+                            actor,
+                            node,
+                            *id,
+                            version,
+                            &operation_id.to_string(),
+                            Some(action),
+                        )
+                        .await
+                        .map_err(storage)?)
+                {
+                    return Err(StackError::Conflict(
+                        "Workflow or Stack changed before admission.".into(),
+                    ));
+                }
                 if row
                     .try_get::<String, _>("platform_status")
                     .map_err(storage)?
@@ -139,6 +158,11 @@ impl PostgresStackRepository {
             let action = claim
                 .action
                 .map_or("State change", citadel_stacks::StackAction::as_str);
+            let completion = match &outcome {
+                StackStateOutcome::Completed => citadel_workflows::Outcome::Succeeded,
+                StackStateOutcome::Failed(_) => citadel_workflows::Outcome::Failed,
+                StackStateOutcome::Unconfirmed(_) => citadel_workflows::Outcome::Unconfirmed,
+            };
             let (info, activity_status, message) = match outcome {
                 StackStateOutcome::Completed => {
                     let info = match status {
@@ -208,6 +232,16 @@ impl PostgresStackRepository {
                 ));
             }
             if let Some(operation) = claim.operation_id {
+                super::super::workflows::settle_state(
+                    &mut tx,
+                    citadel_workflows::Step::StackAction,
+                    claim.stack_id,
+                    claim.actor_id,
+                    &operation.to_string(),
+                    completion,
+                )
+                .await
+                .map_err(storage)?;
                 crate::persistence::postgres::activities::store::record_policy_outcome(
                     &mut tx,
                     &[claim.stack_id],
@@ -267,6 +301,16 @@ impl PostgresStackRepository {
                     .await
                     .map_err(storage)?;
                 if let Some(operation) = claim.operation_id {
+                    super::super::workflows::settle_state(
+                        &mut tx,
+                        citadel_workflows::Step::StackAction,
+                        claim.stack_id,
+                        claim.actor_id,
+                        &operation.to_string(),
+                        citadel_workflows::Outcome::Failed,
+                    )
+                    .await
+                    .map_err(storage)?;
                     let outcome = if rejection
                         .as_ref()
                         .is_some_and(|r| r.stack_id == claim.stack_id)

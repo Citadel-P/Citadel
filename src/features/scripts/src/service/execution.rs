@@ -70,6 +70,16 @@ impl ScriptService {
                 return Ok(());
             }
         };
+        let result = if result.status == crate::ScriptRunStatus::Succeeded
+            && let Err(message) = claim.run.contract.validate_outputs(&result.outputs)
+        {
+            ScriptRunResult {
+                logs: result.logs,
+                ..ScriptRunResult::failed(result.exit_code, message)
+            }
+        } else {
+            result
+        };
         if self.store.finish(claim, &result).await? {
             self.changed(Some(claim.run.script_id));
             self.raise_failure_alert(claim, &result).await;

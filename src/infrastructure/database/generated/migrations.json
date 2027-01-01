@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 22,
+  "schemaVersion": 24,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "efced5b6508cabf56876674736732a33f90a7a827861e2b9c8905f21bd0f8a0f"
+    "sha256": "fc6370250afd077c93c1851f4bf04eccca868e88faaaa4d9bbe5b008eb60651f"
   },
   "migrations": [
     {
@@ -178,6 +178,22 @@
       "name": "workflow_health_version",
       "file": "0022_workflow_health_version.sql",
       "sha256": "a2250004d3448af307d110ae78db6688e9d8a7015207213cc9a27410e1b3dbf6",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0023",
+      "name": "workflow_step_claims",
+      "file": "0023_workflow_step_claims.sql",
+      "sha256": "64ae3f8353b5462c8bd0862f64eb0ae4bbf63ca8efab47927a3c6665e470f61b",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0024",
+      "name": "script_contracts",
+      "file": "0024_script_contracts.sql",
+      "sha256": "402a1140a5a89ca8ce4fd88c1057ff84136e5662ae96cec5ac4e733e6550a05f",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

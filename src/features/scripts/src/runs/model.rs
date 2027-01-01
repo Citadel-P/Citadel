@@ -14,6 +14,8 @@ pub struct ScriptRun {
     pub executor: crate::ScriptExecutor,
     pub run_as_actor_id: Uuid,
     pub triggered_by_actor_id: Option<Uuid>,
+    pub contract: crate::ScriptContract,
+    pub outputs: crate::ScriptValues,
     pub args_json: String,
     pub code_snapshot: Option<String>,
     pub code_hash: String,

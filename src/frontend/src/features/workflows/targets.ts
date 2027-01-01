@@ -35,8 +35,13 @@ function reviewTargets(
 
 // Run settings use the full authorized catalogs, independent of filters
 // selected on the Stacks and Backup Policies pages.
-export function useWorkflowTargets(stacksEnabled: boolean, policiesEnabled: boolean) {
-  const stacks = useCollectionQuery('listStacks', { query: { catalog: true } }, { enabled: stacksEnabled });
+export function useWorkflowTargets(stacksEnabled: boolean, policiesEnabled: boolean, nodes: Node[] = []) {
+  const wantsActions = nodes.some((node) => node.kind === 'StackAction');
+  const stacks = useCollectionQuery(
+    'listStacks',
+    { query: { catalog: true } },
+    { enabled: stacksEnabled || wantsActions },
+  );
   const stackList = useCollectionSubscription({
     groupName: 'stacks',
     eventName: 'StackCatalogUpdated',
@@ -57,6 +62,8 @@ export function useWorkflowTargets(stacksEnabled: boolean, policiesEnabled: bool
   const visibleStacks = canShowCachedResource(stacks.query.error) ? (stackList ?? []) : [];
   const visiblePolicies = canShowCachedResource(policies.query.error) ? (policyList ?? []) : [];
   return {
+    nodes,
+    actionRead: wantsActions ? stacks.query : undefined,
     stackList: visibleStacks,
     policyList: visiblePolicies,
     review: (stackId?: string, policyId?: string, previous?: ReviewedTargets) =>
@@ -71,7 +78,12 @@ export function useWorkflowTargets(stacksEnabled: boolean, policiesEnabled: bool
   };
 }
 
-export function useNodeTargets(nodes: Node[], eventEnabled = false, yaml?: YamlTargets) {
+export function useNodeTargets(
+  nodes: Node[],
+  { stackList, actionRead }: ReturnType<typeof useWorkflowTargets>,
+  eventEnabled = false,
+  yaml?: YamlTargets,
+) {
   const wantsScripts = eventEnabled || nodes.some((n) => n.kind === 'Script');
   const wantsDeployments = nodes.some((n) => n.kind === 'Deployment');
   const scriptRead = useCollectionQuery('listScripts', undefined, {
@@ -100,7 +112,13 @@ export function useNodeTargets(nodes: Node[], eventEnabled = false, yaml?: YamlT
     const deployments = deploymentRows ?? [];
     const scriptOptions = scripts
       .filter((s) => s.enabled && s.capabilities.canExecute)
-      .map((s) => ({ label: s.name, value: s.id, icon: registry.Script.Icon }));
+      .map((s) => ({
+        label: s.name,
+        value: s.id,
+        icon: registry.Script.Icon,
+        contract: s.contract,
+        canWrite: s.capabilities.canWrite,
+      }));
     const deploymentOptions = deployments
       .filter((d) => d.capabilities?.canApply && !d.adopted)
       .map((d) => ({
@@ -109,17 +127,31 @@ export function useNodeTargets(nodes: Node[], eventEnabled = false, yaml?: YamlT
         value: d.id,
         icon: registry.Deployment.Icon,
       }));
-    const options = { scripts: scriptOptions, deployments: deploymentOptions };
+    // A previous step can change the Stack state before this step runs.
+    // Filter stable permissions and platform support, not current status.
+    const actionStacks = stackList
+      .filter((s) => s.capabilities?.canExecute && s.platformType === 'Docker' && s.hasApplied)
+      .map((s) => ({
+        name: s.name,
+        label: [s.name, s.platformName].filter(Boolean).join(' · '),
+        value: s.id,
+        icon: registry.StackAction.Icon,
+      }));
+    const options = { scripts: scriptOptions, deployments: deploymentOptions, actionStacks };
     const names = {
+      actionStacks: new Map(stackList.map((s) => [s.id, s.name])),
       scripts: new Map(scripts.map((s) => [s.id, s.name])),
       deployments: new Map(deployments.map((d) => [d.id, d.name])),
     };
     return { names, options };
-  }, [scriptRows, deploymentRows]);
-  const failed = [scriptRead.query, deploymentRead.query].find(
-    (read, i) => (i === 0 ? wantsScripts : wantsDeployments) && read.isError,
-  );
-  const pending = (wantsScripts && scriptRead.query.isPending) || (wantsDeployments && deploymentRead.query.isPending);
+  }, [scriptRows, deploymentRows, stackList]);
+  const reads = [
+    ...(wantsScripts ? [scriptRead.query] : []),
+    ...(wantsDeployments ? [deploymentRead.query] : []),
+    ...(actionRead ? [actionRead] : []),
+  ];
+  const failed = reads.find((read) => read.isError);
+  const pending = reads.some((read) => read.isPending);
   const issue = failed ? 'Could not load workflow targets.' : pending ? 'Checking workflow targets…' : undefined;
   function targetIssue(node: Node) {
     const target = nodeTarget(node);

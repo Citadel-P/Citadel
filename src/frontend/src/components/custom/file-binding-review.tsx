@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   ArrowRight,
   ChevronDown,
@@ -53,34 +53,34 @@ export function VariableReferences({
     rows.every((row) => 'status' in row && row.status === 'deferred' && row.source === first.source);
   const allLinked = bindings.length > 0 && bindings.every((row) => row.linked);
   return (
-    <details open={defaultExpanded || !!missing || !!needsReview} className="group/bindings border-t text-xs">
-      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5 font-medium">
-        <ChevronDown className="size-3.5 -rotate-90 text-muted-foreground transition-transform group-open/bindings:rotate-0 motion-reduce:transition-none" />
-        Variable references
-        <Badge variant="secondary" className="px-1.5 py-0 tabular-nums">
-          {rows.length}
-        </Badge>
-        {defaults > 0 && (
-          <span className="font-normal text-muted-foreground">
-            {defaults} using {defaults === 1 ? 'a default' : 'defaults'}
-          </span>
-        )}
-        {sharedCheck && (
-          <span className="ml-auto">
-            <ReferenceSource row={first} />
-          </span>
-        )}
-        {missing || needsReview ? (
-          <StateBadge
-            value={missing ? `${missing} missing` : `${needsReview} to review`}
-            tone="warning"
-            indicator={<TriangleAlert />}
-            className="ml-auto min-h-5 font-normal"
-          />
-        ) : (
-          allLinked && <span className="ml-auto font-normal text-muted-foreground">Linked to Citadel</span>
-        )}
-      </summary>
+    <ReferenceSection
+      title="Variable references"
+      expanded={defaultExpanded || !!missing || !!needsReview}
+      count={rows.length}
+      summary={
+        <>
+          {defaults > 0 && (
+            <span className="font-normal text-muted-foreground">
+              {defaults} using {defaults === 1 ? 'a default' : 'defaults'}
+            </span>
+          )}
+          {sharedCheck && (
+            <span className="ml-auto">
+              <ReferenceSource row={first} />
+            </span>
+          )}
+          {missing || needsReview ? (
+            <StateBadge
+              value={missing ? `${missing} missing` : `${needsReview} to review`}
+              tone="warning"
+              indicator={<TriangleAlert />}
+              className="ml-auto min-h-5 font-normal"
+            />
+          ) : (
+            allLinked && <span className="ml-auto font-normal text-muted-foreground">Linked to Citadel</span>
+          )}
+        </>
+      }>
       <div className="max-h-80 divide-y overflow-y-auto border-t">
         {rows.map((row) => {
           const name = 'key' in row ? row.key : row.name;
@@ -89,19 +89,7 @@ export function VariableReferences({
             <div
               key={String('local' in row && row.local) + name}
               className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <code className="break-all rounded-sm border bg-muted/40 px-1.5 py-0.5">{name}</code>
-                {row.destinations && row.destinations.length > 0 && (
-                  <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
-                    <ArrowRight className="size-3.5 shrink-0" />
-                    <code className="break-all">{row.destinations.join(', ')}</code>
-                  </span>
-                )}
-                <span className="text-muted-foreground">
-                  {row.lines.length} {row.lines.length === 1 ? 'reference' : 'references'}
-                </span>
-                <ReferenceLines lines={row.lines} goTo={goTo} />
-              </div>
+              <ReferenceName name={name} lines={row.lines} goTo={goTo} destinations={row.destinations} />
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {'status' in row ? (
                   <>
@@ -150,7 +138,7 @@ export function VariableReferences({
           )}
         </div>
       )}
-    </details>
+    </ReferenceSection>
   );
 }
 
@@ -204,7 +192,39 @@ function BindingSourceLabel({ binding }: { binding: Pick<FileBinding, 'scope' | 
   );
 }
 
-function ReferenceLines({ lines, goTo }: { lines: number[]; goTo: (line: number) => void }) {
+export function ReferenceName({
+  name,
+  lines,
+  goTo,
+  destinations,
+}: {
+  name: string;
+  lines: number[];
+  goTo: (line: number) => void;
+  destinations?: string[];
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <code className="break-all rounded-sm border bg-muted/40 px-1.5 py-0.5">{name}</code>
+      {!!destinations?.length && (
+        <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+          <ArrowRight className="size-3.5 shrink-0" />
+          <code className="break-all">{destinations.join(', ')}</code>
+        </span>
+      )}
+      {lines.length > 0 && (
+        <>
+          <span className="text-muted-foreground">
+            {lines.length} {lines.length === 1 ? 'reference' : 'references'}
+          </span>
+          <ReferenceLines lines={lines} goTo={goTo} />
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ReferenceLines({ lines, goTo }: { lines: number[]; goTo: (line: number) => void }) {
   const [index, setIndex] = useState(0);
   const unique = [...new Set(lines)];
   const current = Math.min(index, unique.length - 1);
@@ -234,5 +254,33 @@ function ReferenceLines({ lines, goTo }: { lines: number[]; goTo: (line: number)
         </Button>
       )}
     </div>
+  );
+}
+
+export function ReferenceSection({
+  title,
+  count,
+  expanded,
+  summary,
+  children,
+}: {
+  title: string;
+  count: number;
+  expanded: boolean;
+  summary?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <details open={expanded} className="group/bindings border-t text-xs">
+      <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-4 py-2.5 font-medium">
+        <ChevronDown className="size-3.5 -rotate-90 text-muted-foreground transition-transform group-open/bindings:rotate-0 motion-reduce:transition-none" />
+        {title}
+        <Badge variant="secondary" className="px-1.5 py-0 tabular-nums">
+          {count}
+        </Badge>
+        {summary}
+      </summary>
+      {children}
+    </details>
   );
 }

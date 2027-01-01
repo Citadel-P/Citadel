@@ -1,8 +1,10 @@
+import { useCallback, useEffect, useState } from 'react';
 import { type Monaco } from '@monaco-editor/react';
 
 const API_TYPES_URI = 'file:///node_modules/citadel-api-types/index.ts';
 const API_RESOURCES_URI = 'file:///node_modules/citadel-api-resources/index.ts';
 const SCRIPT_TYPES_URI = 'file:///citadel/script/globals.d.ts';
+const SCRIPT_INPUTS_URI = 'file:///citadel/script/inputs.d.ts';
 const MODULE_DETECTION_FORCE = 3;
 
 const scriptTypesSource = `
@@ -89,6 +91,8 @@ interface CitadelScriptRun {
   scriptName: string;
   trigger: CitadelScriptTrigger;
   queuedAt: string;
+  /** Publish a public value for later steps. Use a literal name. Citadel detects its type from this code. */
+  setOutput(name: string, value: string | number | boolean | string[]): void;
 }
 
 type CitadelScriptClient = Omit<CitadelGeneratedResourceGroups, "deployments" | "stacks"> & {
@@ -127,7 +131,8 @@ type CitadelScriptClient = Omit<CitadelGeneratedResourceGroups, "deployments" | 
 };
 
 declare global {
-  const args: JsonObject;
+  interface CitadelScriptInputs extends JsonObject {}
+  const args: CitadelScriptInputs;
   const run: Readonly<CitadelScriptRun>;
   const citadel: Readonly<CitadelScriptClient>;
 
@@ -152,7 +157,30 @@ export {};
 
 let scriptTypesRegistration: Promise<void> | null = null;
 
-export function configureScriptEditor(monaco: Monaco) {
+// The Script form owns the script.mts model. Augment its globals only while
+// mounted, without rewriting the model or restarting the TypeScript worker.
+export function useScriptEditor(inputs: { name: string; type: string }[]) {
+  const [defaults, setDefaults] = useState<Monaco['languages']['typescript']['typescriptDefaults']>();
+  const configure = useCallback((monaco: Monaco) => {
+    configureScriptEditor(monaco);
+    setDefaults(monaco.languages.typescript.typescriptDefaults);
+  }, []);
+  const fields = inputs
+    .filter(({ type }) => ['string', 'number', 'boolean', 'string[]'].includes(type))
+    .map(({ name, type }) => JSON.stringify(name) + ': ' + type + ';')
+    .join('\n');
+  useEffect(() => {
+    if (!defaults || !fields) return;
+    const library = defaults.addExtraLib(
+      'export {}; declare global { interface CitadelScriptInputs { ' + fields + ' } }',
+      SCRIPT_INPUTS_URI,
+    );
+    return () => library.dispose();
+  }, [defaults, fields]);
+  return configure;
+}
+
+function configureScriptEditor(monaco: Monaco) {
   const ts = monaco.languages.typescript;
   const compilerOptions = {
     target: ts.ScriptTarget.ESNext,

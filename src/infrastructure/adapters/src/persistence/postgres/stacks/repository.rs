@@ -545,9 +545,23 @@ impl StackRepository for PostgresStackRepository {
         ids: &'a [Uuid],
         action: citadel_stacks::StackAction,
     ) -> BoxFuture<'a, Result<Vec<StackStateClaim>, StackError>> {
-        self.claim_state_impl(actor, administrator, ids, action)
+        self.claim_state_impl(actor, administrator, ids, action, None)
     }
 
+    fn claim_workflow_state(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        action: citadel_stacks::StackAction,
+        version: i64,
+        node: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<Vec<StackStateClaim>, StackError>> {
+        Box::pin(async move {
+            self.claim_state_impl(actor, administrator, &[id], action, Some((version, node)))
+                .await
+        })
+    }
     fn complete_state<'a>(
         &'a self,
         actor: ActorId,

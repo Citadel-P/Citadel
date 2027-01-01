@@ -1,4 +1,5 @@
 use super::execution::{Transition, WorkflowService, access};
+use crate::bindings::StepContract;
 use crate::{Definition, Node, NodeTarget, Outcome, Plan, Run, WorkflowError as Error};
 use chrono::{Duration, Utc};
 use citadel_identity::ActorPrincipal;
@@ -24,25 +25,51 @@ impl WorkflowService {
             self.observe_node(run).await?;
             return Ok(Transition::Local);
         }
-        let version = *run
-            .plan
-            .as_ref()
-            .and_then(|p| p.revisions.get(&run.cursor))
-            .ok_or(Error::NotFound)?;
+        let target = node.target().ok_or(Error::Invalid(
+            "Workflow step does not match the saved plan.",
+        ))?;
+        let plan = run.plan.as_ref().ok_or(Error::NotFound)?;
+        let version = *plan.revisions.get(&run.cursor).ok_or(Error::NotFound)?;
+        let Some(inputs) = plan.step_inputs(run.cursor as usize) else {
+            run.block_evidence(
+                "A required upstream result is unavailable or incomplete. The step did not start.",
+            );
+            return Ok(Transition::Local);
+        };
         let key = (run.id, run.cursor);
-        match node.target() {
-            Some(NodeTarget::Script(script_id)) => {
-                if self
-                    .scripts
-                    .queue_workflow(run.actor, script_id, version, key)
+        match target {
+            NodeTarget::StackAction(id, action) => {
+                match self
+                    .stacks
+                    .change_state_workflow(run.actor, admin, id, action, version, key)
                     .await
-                    .is_ok()
                 {
-                    return Ok(Transition::Committed);
+                    Ok(true) => return Ok(Transition::Committed),
+                    Ok(false) => return Ok(Transition::Local),
+                    Err(citadel_stacks::StackError::Forbidden) => return Ok(Transition::Revoked),
+                    Err(citadel_stacks::StackError::Storage(e)) => return Err(Error::Storage(e)),
+                    Err(_) => run.block(
+                        "Stack state change could not start. Check the Stack version, availability and Platform connection.",
+                    ),
                 }
-                run.block("Script could not start. Check its version, availability and executor.");
             }
-            Some(NodeTarget::Deployment(deployment_id)) => {
+            NodeTarget::Script(script_id) => {
+                match self
+                    .scripts
+                    .queue_workflow(run.actor, script_id, version, key, inputs)
+                    .await
+                {
+                    Ok(()) => return Ok(Transition::Committed),
+                    Err(citadel_scripts::ScriptError::Storage(e)) => return Err(Error::Storage(e)),
+                    Err(citadel_scripts::ScriptError::Validation(_)) => run.block(
+                        "Script settings are invalid. Check the resolved inputs, defaults and execution limits.",
+                    ),
+                    Err(_) => run.block(
+                        "Script could not start. Check its version, availability and executor.",
+                    ),
+                }
+            }
+            NodeTarget::Deployment(deployment_id) => {
                 match self
                     .deployments
                     .apply_workflow(run.actor, admin, deployment_id, version, key)
@@ -52,14 +79,12 @@ impl WorkflowService {
                     Err(citadel_deployments::DeploymentError::Forbidden) => {
                         return Ok(Transition::Revoked);
                     }
+                    Err(citadel_deployments::DeploymentError::Storage(e)) => {
+                        return Err(Error::Storage(e));
+                    }
                     Err(_) => {}
                 }
                 run.block("Deployment Apply was not admitted. Check its settings and permissions.");
-            }
-            None => {
-                return Err(Error::Invalid(
-                    "Workflow step does not match the saved plan.",
-                ));
             }
         }
         Ok(Transition::Local)
@@ -67,37 +92,66 @@ impl WorkflowService {
 
     pub(super) async fn observe_node(&self, run: &mut Run) -> Result<(), Error> {
         let child = run.children.get(&run.cursor).ok_or(Error::NotFound)?;
-        let result = match run.current_node().and_then(Node::target) {
-            Some(NodeTarget::Deployment(deployment_id)) => {
+        let target = run
+            .current_node()
+            .and_then(Node::target)
+            .ok_or(Error::NotFound)?;
+        let result = match target {
+            NodeTarget::StackAction(stack_id, action) => self
+                .store
+                .stack_state_status(run.actor, run.id, run.cursor, stack_id, child)
+                .await?
+                .map(|outcome| crate::Completion {
+                    outcome,
+                    output: (outcome == Outcome::Succeeded)
+                        .then_some(crate::StepOutput::StackAction { stack_id, action }),
+                }),
+            NodeTarget::Deployment(deployment_id) => {
                 self.store
-                    .deployment_status(run.actor, deployment_id, child)
+                    .deployment_result(run.actor, deployment_id, child)
                     .await?
             }
-            Some(NodeTarget::Script(script_id)) => {
+            NodeTarget::Script(script_id) => {
                 let id = child.parse().map_err(|_| Error::NotFound)?;
-                self.store.script_status(run.actor, script_id, id).await?
+                self.store.script_result(run.actor, script_id, id).await?
             }
-            None => return Err(Error::NotFound),
         };
-        match result {
-            None => {}
-            Some(Outcome::Succeeded) => run.outcome = Outcome::Succeeded,
-            Some(Outcome::Unconfirmed) => {
+        let Some(result) = result else { return Ok(()) };
+        if let Some(output) = result.output {
+            run.set_output(output);
+        }
+        match result.outcome {
+            Outcome::Succeeded => run.outcome = Outcome::Succeeded,
+            Outcome::Unconfirmed => {
                 run.block("Operation outcome unknown. Review the original operation before running again.");
                 run.outcome = Outcome::Unconfirmed;
             }
-            Some(_) => run.block("Operation did not succeed. Review its logs."),
+            _ => run.block(match target {
+                NodeTarget::StackAction(..) => {
+                    "Stack state change failed. Check Stack History and the current container states."
+                }
+                NodeTarget::Script(_) => "Script failed. Review the Script run and exit code.",
+                NodeTarget::Deployment(_) => "Deployment failed. Review the operation logs.",
+            }),
         }
         Ok(())
     }
     pub(super) async fn authorize_node(&self, p: &ActorPrincipal, node: Node) -> Result<(), Error> {
-        match node.target() {
-            Some(NodeTarget::Script(script_id)) => self
+        let Some(target) = node.target() else {
+            return Ok(());
+        };
+        match target {
+            NodeTarget::StackAction(id, _) => self
+                .identity
+                .require_resource::<citadel_stacks::permissions::ChangeStackState>(p, id)
+                .await
+                .map_err(access)?,
+            NodeTarget::Script(script_id) => self
                 .identity
                 .require_resource::<citadel_scripts::permissions::ExecuteScript>(p, script_id)
                 .await
                 .map_err(access)?,
-            Some(NodeTarget::Deployment(deployment_id)) => self
+            NodeTarget::Deployment(deployment_id) => self
                 .identity
                 .require_resource::<citadel_deployments::permissions::ApplyDeployment>(
                     p,
@@ -105,7 +159,6 @@ impl WorkflowService {
                 )
                 .await
                 .map_err(access)?,
-            None => return Ok(()),
         };
         Ok(())
     }
@@ -116,32 +169,67 @@ impl WorkflowService {
         definition: Definition,
     ) -> Result<Plan, Error> {
         definition.validate()?;
+        let mut script_ids = Vec::new();
+        for node in definition.action_targets() {
+            self.authorize_node(p, node).await?;
+            if let Node::Script { script_id } = node {
+                script_ids.push(script_id);
+            }
+        }
+        let scripts = self
+            .scripts
+            .store()
+            .execution_specs(&script_ids)
+            .await
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        let mut contracts = vec![None; definition.nodes.len()];
         let mut revisions = std::collections::BTreeMap::new();
         for (index, node) in definition.nodes.iter().copied().enumerate() {
-            self.authorize_node(p, node).await?;
-            let version = match node.target() {
-                Some(NodeTarget::Script(script_id)) => {
-                    // Pin the same original revision for every occurrence, even
-                    // if the Script changes while the plan is being prepared.
-                    if let Some(first) = definition.nodes[..index].iter().position(|n| *n == node) {
-                        revisions.insert(index as i32, revisions[&(first as i32)]);
-                        continue;
-                    }
-                    let s = self
-                        .scripts
-                        .store()
-                        .get(script_id)
+            // Review a target once per plan, even when several ordered steps mutate it.
+            let Some(target) = node.target() else {
+                continue;
+            };
+            if let Some(first) = definition.nodes[..index]
+                .iter()
+                .position(|n| n.same_target(node))
+            {
+                contracts[index] = contracts[first];
+                revisions.insert(index as i32, revisions[&(first as i32)]);
+                continue;
+            }
+            let version = match target {
+                NodeTarget::StackAction(id, _) => {
+                    let stack = self
+                        .stacks
+                        .get(p.actor_id, p.is_administrator(), id)
                         .await
                         .map_err(|e| match e {
-                            citadel_scripts::ScriptError::Storage(detail) => Error::Storage(detail),
+                            citadel_stacks::StackError::Storage(e) => Error::Storage(e),
                             _ => Error::NotFound,
-                        })?;
+                        })?
+                        .resource;
+                    if stack.platform_type != citadel_platforms::PlatformKind::Docker
+                        || !stack.has_applied
+                    {
+                        return Err(Error::Invalid(
+                            "Choose an applied Standalone Stack for state changes.",
+                        ));
+                    }
+                    stack.row_version
+                }
+                NodeTarget::Script(script_id) => {
+                    let s = scripts.get(&script_id).ok_or(Error::NotFound)?;
                     if !s.enabled {
                         return Err(Error::Invalid("Choose an enabled Script."));
                     }
+                    contracts[index] = Some(StepContract {
+                        inputs: &s.contract.inputs,
+                        defaults: &s.defaults,
+                        outputs: &s.contract.outputs,
+                    });
                     s.row_version
                 }
-                Some(NodeTarget::Deployment(deployment_id)) => {
+                NodeTarget::Deployment(deployment_id) => {
                     let deployment = self
                         .deployments
                         .get(p.actor_id, p.is_administrator(), deployment_id)
@@ -160,10 +248,10 @@ impl WorkflowService {
                     }
                     deployment.row_version
                 }
-                None => continue,
             };
             revisions.insert(index as i32, version);
         }
+        definition.validate_bindings(&contracts)?;
         Ok(Plan {
             steps: vec![],
             trigger: None,

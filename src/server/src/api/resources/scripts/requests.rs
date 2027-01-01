@@ -3,6 +3,30 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+#[derive(Debug, Default, Clone, Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptInputContract {
+    #[schema(value_type = std::collections::BTreeMap<String, String>)]
+    pub inputs: std::collections::BTreeMap<String, citadel_scripts::ScriptValueType>,
+}
+
+impl From<ScriptInputContract> for citadel_scripts::ScriptContract {
+    fn from(value: ScriptInputContract) -> Self {
+        Self {
+            inputs: value.inputs,
+            outputs: Default::default(),
+        }
+    }
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PreviewScriptOutputsInput {
+    pub script_id: Option<Uuid>,
+    pub code: String,
+    pub contract: ScriptInputContract,
+}
+
 #[derive(Debug, Clone, Deserialize, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptInput {
@@ -11,6 +35,8 @@ pub struct ScriptInput {
     pub name: String,
     pub description: Option<String>,
     pub code: String,
+    #[serde(default)]
+    pub contract: ScriptInputContract,
     pub default_args_json: Option<String>,
     pub enabled: bool,
     pub schedule_enabled: bool,
@@ -36,6 +62,7 @@ impl From<ScriptInput> for citadel_scripts::ScriptConfiguration {
             name: value.name,
             description: value.description,
             code: value.code,
+            contract: value.contract.into(),
             default_args_json: value.default_args_json,
             enabled: value.enabled,
             schedule_enabled: value.schedule_enabled,
@@ -58,6 +85,9 @@ impl From<citadel_scripts::ScriptConfiguration> for ScriptInput {
             name: value.name,
             description: value.description,
             code: value.code,
+            contract: ScriptInputContract {
+                inputs: value.contract.inputs,
+            },
             default_args_json: value.default_args_json,
             enabled: value.enabled,
             schedule_enabled: value.schedule_enabled,

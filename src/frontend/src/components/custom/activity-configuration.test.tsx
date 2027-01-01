@@ -235,6 +235,14 @@ describe('Recorded activity configuration', () => {
     expect(screen.getByTestId('changes')).not.toHaveTextContent('console.log');
   });
 
+  it('shows changes to public script inputs and outputs in the configuration diff', () => {
+    const oldScript = { contract: { inputs: { dryRun: 'boolean' }, outputs: {} } };
+    const newScript = { contract: { inputs: {}, outputs: { count: 'number' } } };
+    open('Script', 'ScriptUpdated', { oldScript, newScript });
+    expect(screen.getByTestId('changes')).toHaveTextContent('dryRun');
+    expect(screen.getByTestId('changes')).toHaveTextContent('count');
+  });
+
   it('preserves distinct argument values above the safe integer range', () => {
     const oldScript = { defaultArgsJson: '{"id":9007199254740992}', enabled: true };
     const newScript = { ...oldScript, defaultArgsJson: '{"id":9007199254740993}' };

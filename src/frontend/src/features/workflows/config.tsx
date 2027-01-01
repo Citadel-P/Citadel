@@ -14,7 +14,7 @@ import {
   type FieldChange,
 } from '@/components/custom/form-builder';
 import { TimezoneSelectField } from '@/components/custom/timezone-select';
-import { defaultParallelism, maxParallelism, maxNameLength, maxDescriptionLength } from './nodes';
+import { defaultParallelism, maxParallelism, maxNameLength, workflowNamePattern, maxDescriptionLength } from './nodes';
 
 import { ResourceTagSelector } from '@/features/tags/components';
 import type { ReviewedTargets, useNodeTargets } from './targets';
@@ -109,8 +109,12 @@ export function configIssue(config: Config, licensed: boolean, targets: ReturnTy
 }
 
 export function validateName(value: string) {
-  if (/\p{Cc}/u.test(value)) return 'Remove control characters from the workflow name.';
-  return !value.trim() || [...value].length > maxNameLength ? 'Provide a workflow name of 1–80 characters.' : null;
+  if (!value) return 'Enter a workflow name.';
+  if (value.length > maxNameLength) return 'Limit the workflow name to 64 characters.';
+  if (/\s/.test(value)) return 'Replace spaces in the workflow name with hyphens or underscores.';
+  if (!workflowNamePattern.test(value))
+    return 'Start the workflow name with a letter or digit. Use letters, digits, dots, hyphens or underscores.';
+  return null;
 }
 export function validateDescription(value: string) {
   if (value.includes('\0')) return 'Remove null characters from the description.';
@@ -142,7 +146,7 @@ export function workflowSchema(
                 disabled: locked,
                 validate: locked ? undefined : validateName,
                 render: (value, set) => (
-                  <FieldInput value={value} placeholder="Workflow name" onChange={(name) => set({ name })} />
+                  <FieldInput value={value} placeholder="image-verification-test" onChange={(name) => set({ name })} />
                 ),
               }),
               defineField<WorkflowFields>({

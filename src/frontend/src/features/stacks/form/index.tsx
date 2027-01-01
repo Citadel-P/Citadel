@@ -162,9 +162,7 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
     },
     TabActions: ({ resource }) => (
       <div className="flex items-center gap-2">
-        {resource.stackSource === 'WebEditor' && resource.platformType === 'Docker' && resource.hasApplied && (
-          <ActiveStackWorkflow stackId={resource.id} />
-        )}
+        {resource.platformType === 'Docker' && resource.hasApplied && <ActiveStackWorkflow stackId={resource.id} />}
         <WorkloadDiagnostics resource={resource} kind="Stack" />
       </div>
     ),

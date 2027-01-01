@@ -25,6 +25,7 @@ async fn remote_attempts_fence_tokens_deferral_shared_capacity_and_recovery() {
         description: None,
         code: "console.log('fixture')".into(),
         duplicate_source_id: None,
+        contract: Default::default(),
         default_args_json: None,
         enabled: true,
         schedule_enabled: false,
@@ -158,6 +159,7 @@ async fn remote_attempts_fence_tokens_deferral_shared_capacity_and_recovery() {
         .finish(
             &claim,
             &citadel_scripts::ScriptRunResult {
+                outputs: Default::default(),
                 status: citadel_scripts::ScriptRunStatus::Cancelled,
                 exit_code: None,
                 logs: String::new(),
@@ -232,6 +234,7 @@ async fn remote_attempts_fence_tokens_deferral_shared_capacity_and_recovery() {
         .finish(
             &second,
             &citadel_scripts::ScriptRunResult {
+                outputs: Default::default(),
                 status: citadel_scripts::ScriptRunStatus::Succeeded,
                 exit_code: Some(0),
                 logs: String::new(),

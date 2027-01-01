@@ -350,6 +350,7 @@ export const foundationOperations = {
   preflightSwarmStack: { method: 'POST', path: '/api/v1/stacks/preflight/swarm' },
   previewImageDeletion: { method: 'POST', path: '/api/v1/images/deletion-preview' },
   previewResourceCopy: { method: 'POST', path: '/api/v1/resource-copies/preview' },
+  previewScriptOutputs: { method: 'POST', path: '/api/v1/scripts/preview-outputs' },
   pruneBackupRepository: { method: 'POST', path: '/api/v1/backupRepositories/{id}/prune' },
   prunePlatform: { method: 'POST', path: '/api/v1/platforms/{id}/prune' },
   pullImage: { method: 'POST', path: '/api/v1/images/pull' },
@@ -506,4 +507,33 @@ export const foundationOperations = {
   validateComposeProjectImportDraft: { method: 'POST', path: '/api/v1/platforms/{platformId}/unmanaged-compose-projects/{projectName}/import-draft' },
   verifyAlertChannel: { method: 'POST', path: '/api/v1/alertRules/channels/verify' },
   verifyAuthenticationMfa: { method: 'POST', path: '/api/v1/authentication/mfa/verify' },
+} as const;
+export const workflowOutputFields = {
+  "Backup": {
+    "backupRunId": "string",
+    "snapshotCount": "number",
+    "snapshotIds": "string[]"
+  },
+  "Delay": {
+    "seconds": "number"
+  },
+  "Deploy": {
+    "releaseId": "string"
+  },
+  "Deployment": {
+    "activityId": "string",
+    "deploymentId": "string"
+  },
+  "Health": {
+    "releaseId": "string",
+    "verifiedAt": "string"
+  },
+  "Script": {
+    "exitCode": "number",
+    "scriptRunId": "string"
+  },
+  "StackAction": {
+    "action": "string",
+    "stackId": "string"
+  }
 } as const;

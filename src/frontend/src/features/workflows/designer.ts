@@ -1,6 +1,17 @@
 import { useState } from 'react';
+import { matchStepInputs, outputReference } from './bindings';
 import { WorkflowCondition } from '@/api/generated/api.types';
-import { type Node, type WorkflowLink, registry, linearGraph, maxSteps, singleton } from './nodes';
+import {
+  type Node,
+  type WorkflowLink,
+  registry,
+  inputTarget,
+  stepContracts,
+  type InputCatalog,
+  linearGraph,
+  maxSteps,
+  singleton,
+} from './nodes';
 
 export const startId = 'start';
 export const width = 196;
@@ -13,6 +24,9 @@ export type Step = {
   id: string;
   node?: Node;
   inputs: string[];
+  bindings?: WorkflowLink['inputs'];
+  // Draft only. Reconnecting a saved step must respect its existing defaults.
+  inputMatching?: { useDefaults: string[]; preserveDefaults?: boolean };
   condition: WorkflowLink['condition'];
   position: Point;
   backup?: BackupSelection;
@@ -32,6 +46,7 @@ export function initialGraph(
       id: link?.id ?? startId,
       node,
       inputs: !link ? [] : link.needs.length ? link.needs : [startId],
+      bindings: link?.inputs,
       condition: link?.condition ?? WorkflowCondition.Success,
       position: { x, y },
       backup: node?.kind === 'Backup' ? backup : undefined,
@@ -66,7 +81,12 @@ export function path(steps: Step[]): Step[] {
 }
 
 export function linksFor(actions: Step[]): WorkflowLink[] {
-  return actions.map(({ id, inputs, condition }) => ({ id, needs: inputs.filter((i) => i !== startId), condition }));
+  return actions.map(({ id, inputs, condition, bindings }) => ({
+    id,
+    needs: inputs.filter((i) => i !== startId),
+    condition,
+    ...(bindings && Object.keys(bindings).length ? { inputs: bindings } : {}),
+  }));
 }
 
 export function canConnect(steps: Step[], source: string, target: string) {
@@ -84,7 +104,13 @@ export function canConnect(steps: Step[], source: string, target: string) {
 
 export function connect(steps: Step[], source: string, target: string) {
   if (!canConnect(steps, source, target)) return steps;
-  return steps.map((s) => (s.id === target ? { ...s, inputs: [...s.inputs.filter((i) => i !== startId), source] } : s));
+  return steps.map((s) => {
+    if (s.id !== target) return s;
+    const inputs = [...s.inputs.filter((i) => i !== startId), source];
+    if (source !== startId && s.node && inputTarget(s.node) && !s.inputMatching)
+      return { ...s, inputs, inputMatching: { useDefaults: [], preserveDefaults: true } };
+    return { ...s, inputs };
+  });
 }
 
 export function disconnect(steps: Step[], source: string, target: string) {
@@ -235,7 +261,22 @@ export function graphState(steps: Step[]) {
   };
 }
 
-export function useDesigner(steps: Step[], onChange: (steps: Step[]) => void) {
+export function resolveDesignerInputs(state: ReturnType<typeof graphState>, catalog: InputCatalog) {
+  const contracts = stepContracts(state.nodes, catalog);
+  const ambiguous = new Map<string, string[]>();
+  const graph = state.graph.map((link, index) => {
+    const { inputMatching } = state.actions[index];
+    if (!inputMatching || index >= state.ordered.length - 1) return link;
+    const defaults = inputMatching.preserveDefaults ? (contracts[index]?.defaults ?? []) : inputMatching.useDefaults;
+    const result = matchStepInputs(state.nodes, state.graph, index, contracts, defaults);
+    if (result.ambiguous.length) ambiguous.set(link.id, result.ambiguous);
+    return result.link;
+  });
+  return { ...state, graph, ambiguous, contracts };
+}
+
+export function useDesigner(state: ReturnType<typeof resolveDesignerInputs>, onChange: (steps: Step[]) => void) {
+  const { steps } = state;
   const [history, setHistory] = useState({ past: [] as Step[][], future: [] as Step[][] });
   const [selection, select] = useState<string>();
   const inspected = steps.find((s) => s.id === selection);
@@ -256,19 +297,35 @@ export function useDesigner(steps: Step[], onChange: (steps: Step[]) => void) {
     setHistory({ past: [...past.slice(-49), steps], future: [] });
     onChange(next);
   };
-  function add(node: Node, after?: string, position: Point = { x: 0, y: 0 }, before?: string | null) {
+  function add(
+    node: Node,
+    after?: string,
+    position: Point = { x: 0, y: 0 },
+    before?: string | null,
+    bindings?: Step['bindings'],
+  ) {
     const prefix = node.kind.toLowerCase() + '-';
     let index = 1;
-    while (steps.some((s) => s.id === prefix + index)) index++;
+    // Removing a source leaves its dependants invalid until explicitly repaired.
+    // Reusing its ID here could silently point inputs at another Script.
+    const reserved = new Set(
+      steps.flatMap((s) => [s.id, ...Object.values(s.bindings ?? {}).map((v) => outputReference(v)?.id)]),
+    );
+    while (reserved.has(prefix + index)) index++;
     const id = prefix + index;
-    const next = insert(steps, { id, node, position, inputs: [], condition: WorkflowCondition.Success }, after, before);
+    const next = insert(
+      steps,
+      { id, node, position, bindings, inputs: [], condition: WorkflowCondition.Success },
+      after,
+      before,
+    );
     if (next === steps) return;
     update(next);
     select(id);
     return id;
   }
   return {
-    ...graphState(steps),
+    ...state,
     clearHistory: () => {
       setHistory({ past: [], future: [] });
       select(undefined);
@@ -278,9 +335,31 @@ export function useDesigner(steps: Step[], onChange: (steps: Step[]) => void) {
     select,
     update,
     add,
-    configure: (node: Node) => update(steps.map((s) => (s === selected && s.node ? { ...s, node } : s))),
+    configure: (node: Node) =>
+      update(
+        steps.map((s) => {
+          if (s !== selected || !s.node) return s;
+          const before = inputTarget(s.node);
+          const after = inputTarget(node);
+          if (before?.id !== after?.id || s.node.kind !== node.kind)
+            return {
+              ...s,
+              node,
+              bindings: undefined,
+              inputMatching: after ? { useDefaults: [] } : undefined,
+            };
+          return { ...s, node };
+        }),
+      ),
     duplicate: (step: Step) =>
-      step.node && add(step.node.kind === 'Deployment' ? registry.Deployment.initial : step.node, step.id),
+      step.node &&
+      add(
+        step.node.kind === 'Deployment' ? registry.Deployment.initial : step.node,
+        step.id,
+        undefined,
+        undefined,
+        state.graph.find((link) => link.id === step.id)?.inputs,
+      ),
     undo: past.length
       ? () => {
           setHistory({ past: past.slice(0, -1), future: [steps, ...future] });

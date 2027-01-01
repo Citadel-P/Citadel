@@ -11,14 +11,25 @@ impl ScriptService {
         id: Uuid,
         version: i64,
         node: (Uuid, i32),
+        inputs: crate::ScriptValues,
     ) -> Result<(), ScriptError> {
-        let script = self.store.get(id).await?;
+        let script = self
+            .store
+            .execution_specs(&[id])
+            .await?
+            .remove(&id)
+            .ok_or(ScriptError::NotFound)?;
+        if script.row_version != version {
+            return Err(ScriptError::Conflict(
+                "Script changed after workflow start.".into(),
+            ));
+        }
         if matches!(script.executor, ScriptExecutor::Automatic) {
             self.ensure_automated_operations().await?;
         }
         self.options.validate_execution(script.timeout_seconds)?;
-        let args = serde_json::from_str(&script.default_args_json)
-            .map_err(|_| ScriptError::Validation("Invalid default arguments.".into()))?;
+        // The queue resolves defaults under the same lock as the pinned code.
+        let args = Value::Object(inputs.into_iter().collect());
         self.store
             .enqueue_workflow(actor, id, version, node, &args)
             .await?;
@@ -118,6 +129,7 @@ impl ScriptService {
                     if is_terminal(service.store.run_status(id, run.id).await?) {
                         let current = service.store.get_run(id, run.id).await?;
                         let result = ScriptRunResult {
+                            outputs: current.outputs,
                             status: current.status,
                             exit_code: current.exit_code,
                             logs: current.logs.unwrap_or_default(),

@@ -38,5 +38,7 @@ message ScriptEvent {
   optional int32 exit_code = 5;
   string logs = 6;
   optional string error = 7;
+  // Successful terminal frames only. Up to 8192 bytes, independent of logs.
+  string outputs_json = 8;
 }
 message ScriptCleanup { bool confirmed = 1; }

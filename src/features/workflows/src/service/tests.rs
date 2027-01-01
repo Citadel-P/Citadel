@@ -311,6 +311,33 @@ fn definition(nodes: Vec<crate::Node>) -> crate::Definition {
 }
 
 #[test]
+fn workflow_names_follow_resource_rules_without_invalidating_saved_plans() {
+    let mut current = definition(vec![crate::Node::Backup {}]);
+    assert!(current.validate().is_ok());
+    for name in [
+        "two words",
+        "a\tb",
+        "a/b",
+        "-demo",
+        "_demo",
+        ".demo",
+        &"a".repeat(65),
+    ] {
+        let patch = crate::UpdateWorkflowMetadata {
+            version: current.version,
+            name: Some(name.into()),
+            description: citadel_primitives::PatchField::Missing,
+            tag_ids: None,
+        };
+        assert!(patch.apply_to(&current).is_err(), "{name}");
+    }
+    for name in ["a", "1.abc-DEF_2", &"x".repeat(64)] {
+        current.name = name.into();
+        current.validate_name().unwrap();
+    }
+}
+
+#[test]
 fn metadata_patch_preserves_execution_settings_and_fences_old_edits() {
     use citadel_primitives::PatchField;
     let mut current = definition(vec![crate::Node::Backup {}]);
@@ -380,6 +407,11 @@ fn workflow_validates_order_and_typed_node_settings() {
     assert!(json["nodes"][0]["scriptId"].is_string());
     assert_eq!(valid, serde_json::from_value(json).unwrap());
     assert!(serde_json::from_str::<crate::Node>(r#"{"kind":"Backup","command":"extra"}"#).is_err());
+    assert!(
+        definition(vec![backup, deployment, deployment])
+            .validate()
+            .is_ok()
+    );
     assert!(definition(vec![backup, script, script]).validate().is_ok());
     assert!(
         definition(vec![script, backup, deploy, health, script])
@@ -407,7 +439,6 @@ fn workflow_validates_order_and_typed_node_settings() {
                 script_id: Uuid::nil(),
             },
         ],
-        vec![backup, deployment, deployment],
         vec![backup; 33],
     ] {
         assert!(definition(invalid).validate().is_err());
@@ -574,6 +605,7 @@ mod graphs {
 
     fn link(id: &str, needs: &[&str], condition: crate::Condition) -> WorkflowLink {
         WorkflowLink {
+            inputs: Default::default(),
             id: id.into(),
             needs: needs.iter().map(|s| s.to_string()).collect(),
             condition,
@@ -945,6 +977,64 @@ mod graphs {
     }
 
     #[test]
+    fn deferred_stack_admission_must_regain_the_persisted_cursor() {
+        let mut r = branches(2);
+        r.plan.as_mut().unwrap().definition.nodes[0] = StackAction {
+            stack_id: Uuid::now_v7(),
+            action: citadel_stacks::StackAction::Restart,
+        };
+        r.step = Step::StackAction;
+        let now = Utc::now();
+        // Full executor. The independent Script is admitted on the next pass.
+        advance_graph(&mut r, Step::StackAction, false, now);
+        assert_eq!(r.cursor, 1);
+        r.children.insert(1, "script".into());
+        let before = r.visible_steps();
+        advance_graph(
+            &mut r,
+            Step::Script,
+            false,
+            now + chrono::Duration::seconds(1),
+        );
+        assert_eq!(r.visible_steps(), before);
+        assert_eq!(r.cursor, 0);
+        assert!(r.needs_admission());
+        assert!(!r.select_observation(0));
+        r.children.insert(0, "stack".into());
+        assert!(!r.needs_admission());
+    }
+
+    #[test]
+    fn protected_steps_distinguish_rejected_claims_from_failed_children_and_missing_evidence() {
+        use crate::StepErrorCode::{AdmissionRejected, EvidenceMissing, NativeFailed};
+        for (step, admitted, evidence, expected) in [
+            (Step::Backup, false, false, AdmissionRejected),
+            (Step::Backup, true, false, NativeFailed),
+            (Step::Backup, true, true, EvidenceMissing),
+            (Step::Deploy, false, true, EvidenceMissing),
+            (Step::Deploy, false, false, AdmissionRejected),
+            (Step::Deploy, true, false, NativeFailed),
+        ] {
+            let mut r = branches(1);
+            r.step = step;
+            if admitted {
+                if step == Step::Backup {
+                    r.backup = Some(Uuid::now_v7());
+                } else {
+                    r.operation = Some("apply".into());
+                }
+            }
+            if evidence {
+                r.block_evidence("Evidence missing.");
+            } else {
+                r.block("Operation failed.");
+            }
+            r.record_graph(step, false, Utc::now());
+            assert_eq!(r.current_state().unwrap().error_code, Some(expected));
+        }
+    }
+
+    #[test]
     fn idle_parallel_observations_do_not_require_a_plan_write() {
         let mut r = branches(2);
         r.children.insert(0, "one".into());
@@ -993,4 +1083,325 @@ mod graphs {
                 .all(|s| s.status == Skipped && s.started_at.is_none())
         );
     }
+}
+
+#[test]
+fn committed_plan_checks_each_action_resource_once_independently_of_the_event_source() {
+    use crate::Node::*;
+    let id = Uuid::now_v7();
+    let script = Script { script_id: id };
+    let deployment = Deployment { deployment_id: id };
+    let stop = StackAction {
+        stack_id: id,
+        action: citadel_stacks::StackAction::Stop,
+    };
+    let start = StackAction {
+        stack_id: id,
+        action: citadel_stacks::StackAction::Start,
+    };
+    let mut d = definition(vec![
+        stop,
+        script,
+        Delay { seconds: 2 },
+        start,
+        deployment,
+        script,
+        deployment,
+    ]);
+    d.event = Some(crate::ScriptEvent {
+        script_id: id,
+        outcome: crate::EventOutcome::Failed,
+    });
+    assert_eq!(
+        d.action_targets().collect::<Vec<_>>(),
+        [stop, script, deployment]
+    );
+    d.nodes = vec![stop, start];
+    assert_eq!(d.action_targets().collect::<Vec<_>>(), [stop]);
+}
+
+#[test]
+fn independent_stack_actions_require_order_and_do_not_displace_protected_targets() {
+    use crate::{Condition, Node::StackAction, WorkflowLink};
+    use citadel_stacks::StackAction::{Start, Stop};
+    let id = Uuid::now_v7();
+    let mut d = definition(vec![
+        StackAction {
+            stack_id: id,
+            action: Stop,
+        },
+        StackAction {
+            stack_id: id,
+            action: Start,
+        },
+    ]);
+    d.targets.stack = None;
+    d.targets.policy = None;
+    d.validate().unwrap();
+    d.graph = ["first", "second"]
+        .map(|id| WorkflowLink {
+            inputs: Default::default(),
+            id: id.into(),
+            needs: vec![],
+            condition: Condition::Success,
+        })
+        .into();
+    assert!(d.validate().is_err());
+    let mut repeated = d.clone();
+    repeated.nodes = vec![crate::Node::Deployment { deployment_id: id }; 2];
+    assert!(repeated.validate().is_err());
+    repeated.graph[1].needs.push("first".into());
+    repeated.validate().unwrap();
+    let mut plan = crate::Plan {
+        definition: repeated,
+        revisions: [(0, 3), (1, 3)].into(),
+        steps: vec![],
+        trigger: None,
+    };
+    assert!(!plan.advance_target_revision(0, 6, 2));
+    assert!(plan.advance_target_revision(0, 5, 2));
+    assert_eq!(plan.revisions[&1], 5);
+    d.nodes[1] = StackAction {
+        stack_id: Uuid::now_v7(),
+        action: Start,
+    };
+    d.validate().unwrap();
+    let mut protected = definition(vec![crate::Node::Backup {}, d.nodes[0]]);
+    protected.targets.stack = Some(id);
+    assert!(protected.validate().is_err());
+    let mut r = run();
+    r.targets = d.targets;
+    r.plan = Some(crate::Plan {
+        steps: d.initial_steps(Utc::now()).unwrap(),
+        trigger: None,
+        revisions: Default::default(),
+        definition: d.clone(),
+    });
+    assert_eq!(r.alert_target(), Some(("Workflow", d.id)));
+    r.step = Step::StackAction;
+    r.children.insert(0, "op".into());
+    r.set_output(crate::StepOutput::StackAction {
+        stack_id: id,
+        action: Stop,
+    });
+    r.outcome = Outcome::Succeeded;
+    r.record_graph(Step::StackAction, false, Utc::now());
+    let stored = serde_json::to_value(&r.plan).unwrap();
+    assert_eq!(
+        stored["steps"][0]["output"],
+        serde_json::json!({"kind":"StackAction","stackId":id,"action":"Stop"})
+    );
+    assert!(stored["steps"][1].get("output").is_none());
+    let plan: crate::Plan = serde_json::from_value(stored).unwrap();
+    assert_eq!(plan.steps, r.plan.unwrap().steps);
+}
+
+#[test]
+fn public_results_are_bounded_and_unconfirmed_work_has_no_usable_output() {
+    let mut r = run();
+    r.snapshots = (0..100).map(|i| format!("snapshot-{i}")).collect();
+    r.plan = Some(crate::Plan {
+        definition: definition(vec![crate::Node::Backup {}]),
+        steps: definition(vec![crate::Node::Backup {}])
+            .initial_steps(Utc::now())
+            .unwrap(),
+        trigger: None,
+        revisions: Default::default(),
+    });
+    r.outcome = Outcome::Succeeded;
+    r.record_graph(Step::Backup, false, Utc::now());
+    let Some(crate::StepOutput::Backup {
+        snapshot_ids,
+        snapshot_count,
+        ..
+    }) = &r.current_state().unwrap().output
+    else {
+        panic!("missing backup output")
+    };
+    assert_eq!(
+        (*snapshot_count, snapshot_ids.len(), r.snapshots.len()),
+        (100, 64, 100)
+    );
+    assert_eq!(snapshot_ids, &r.public_snapshot_ids());
+    r.snapshots = vec!["a".repeat(129), "valid".into()];
+    assert_eq!(r.public_snapshot_ids(), ["valid"]);
+    assert_eq!(r.snapshots.len(), 2);
+    let mut second = run();
+    second.plan = Some(crate::Plan {
+        definition: definition(vec![crate::Node::Backup {}]),
+        steps: definition(vec![crate::Node::Backup {}])
+            .initial_steps(Utc::now())
+            .unwrap(),
+        trigger: None,
+        revisions: Default::default(),
+    });
+    second.outcome = Outcome::Unconfirmed;
+    second.record_graph(Step::Backup, false, Utc::now());
+    let state = second.current_state().unwrap();
+    assert_eq!(state.error_code, Some(crate::StepErrorCode::Unconfirmed));
+    assert!(state.output.is_none());
+}
+
+#[test]
+fn bindings_validate_dependency_types_and_resolve_only_complete_frozen_results() {
+    use crate::bindings::StepContract;
+    use crate::{Node, StepOutput, StepStatus};
+    use citadel_primitives::parameters::ParameterType::{Boolean, Number, Strings};
+    use serde_json::json;
+    let one = Uuid::now_v7();
+    let two = Uuid::now_v7();
+    let mut d = definition(vec![
+        Node::Backup {},
+        Node::Script { script_id: one },
+        Node::Script { script_id: two },
+    ]);
+    d.graph = d.links();
+    d.graph[1].inputs.insert(
+        "snapshots".into(),
+        json!("${{ steps.step-1.outputs.snapshotIds }}"),
+    );
+    d.graph[2].inputs = [
+        ("ok".into(), json!("${{steps.step-2.outputs.passed}}")),
+        (
+            "total".into(),
+            json!("${{ steps.step-1.outputs.snapshotCount }}"),
+        ),
+    ]
+    .into();
+    let contracts = [
+        None,
+        Some(StepContract {
+            inputs: &[("snapshots".into(), Strings)].into(),
+            outputs: &[("passed".into(), Boolean)].into(),
+            defaults: &Default::default(),
+        }),
+        Some(StepContract {
+            inputs: &[
+                ("ok".into(), Boolean),
+                ("total".into(), Number),
+                ("dryRun".into(), Boolean),
+            ]
+            .into(),
+            outputs: &Default::default(),
+            defaults: &["dryRun".into()].into(),
+        }),
+    ];
+    d.validate().unwrap();
+    d.validate_bindings(&contracts).unwrap();
+    assert!(d.validate_bindings(&contracts[..2]).is_err());
+    let mut unsupported = d.clone();
+    unsupported.graph[0]
+        .inputs
+        .insert("dryRun".into(), json!(true));
+    assert!(unsupported.validate().is_err());
+    let mut explicit = d.clone();
+    explicit.graph[2]
+        .inputs
+        .insert("dryRun".into(), json!(false));
+    explicit.validate_bindings(&contracts).unwrap();
+    explicit.graph[2]
+        .inputs
+        .insert("dryRun".into(), json!("false"));
+    assert!(explicit.validate_bindings(&contracts).is_err());
+    let mut sibling = d.clone();
+    sibling.graph[2].needs = vec!["step-1".into()];
+    assert!(sibling.validate().is_err());
+    let mut invalid = d.clone();
+    invalid.graph[1].inputs.clear();
+    assert!(invalid.validate_bindings(&contracts).is_err());
+    for bad in [
+        json!("prefix ${{ steps.step-1.outputs.snapshotIds }}"),
+        json!("${{ steps.step-1.outputs.logs }}"),
+        json!("${{ steps.step-1.outputs.snapshotCount }}"),
+        json!(false),
+    ] {
+        invalid.graph[1].inputs.insert("snapshots".into(), bad);
+        assert!(invalid.validate().is_err() || invalid.validate_bindings(&contracts).is_err());
+    }
+    let mut p = crate::Plan {
+        steps: d.initial_steps(Utc::now()).unwrap(),
+        definition: d,
+        trigger: None,
+        revisions: Default::default(),
+    };
+    assert!(p.step_inputs(1).is_none());
+    p.steps[0].status = StepStatus::Succeeded;
+    p.steps[0].output = Some(StepOutput::Backup {
+        backup_run_id: Uuid::now_v7(),
+        snapshot_ids: vec!["abc".into()],
+        snapshot_count: 2,
+    });
+    assert!(p.step_inputs(1).is_none());
+    if let Some(StepOutput::Backup { snapshot_ids, .. }) = &mut p.steps[0].output {
+        snapshot_ids.push("xyz".into());
+    }
+    assert_eq!(
+        p.step_inputs(1).unwrap()["snapshots"],
+        json!(["abc", "xyz"])
+    );
+    let mut mismatched = p.clone();
+    mismatched.definition.nodes[0] = Node::Delay { seconds: 1 };
+    assert!(mismatched.step_inputs(1).is_none());
+    mismatched.definition.nodes[0] = Node::Health {};
+    mismatched.steps[0].output = Some(StepOutput::Deploy {
+        release_id: Uuid::now_v7(),
+    });
+    mismatched.definition.graph[1].inputs.insert(
+        "snapshots".into(),
+        json!("${{ steps.step-1.outputs.releaseId }}"),
+    );
+    assert!(mismatched.step_inputs(1).is_none());
+    p.steps[1].status = StepStatus::Succeeded;
+    p.steps[1].output = Some(StepOutput::Script {
+        script_run_id: Uuid::now_v7(),
+        exit_code: Some(0),
+        outputs: [("passed".into(), json!(false))].into(),
+    });
+    let restored: crate::Plan = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::json!(restored.step_inputs(2).unwrap()),
+        json!({"ok":false,"total":2})
+    );
+    for status in [
+        StepStatus::Skipped,
+        StepStatus::Unconfirmed,
+        StepStatus::Failed,
+    ] {
+        p.steps[1].status = status;
+        assert!(p.step_inputs(2).is_none());
+    }
+}
+
+#[test]
+fn failed_steps_expose_only_script_diagnostics() {
+    use crate::{Step, StepOutput, StepStatus};
+    use serde_json::json;
+    let id = Uuid::now_v7();
+    let output = StepOutput::Script {
+        script_run_id: id,
+        exit_code: Some(1),
+        outputs: [("partial".into(), json!(true))].into(),
+    };
+    for (field, expected) in [("exitCode", json!(1)), ("scriptRunId", json!(id))] {
+        assert_eq!(
+            output.field(Step::Script, StepStatus::Failed, field),
+            Some(expected)
+        );
+        assert_eq!(
+            output.field(Step::Script, StepStatus::Unconfirmed, field),
+            None
+        );
+        assert_eq!(
+            output.field(Step::Deployment, StepStatus::Failed, field),
+            None
+        );
+    }
+    assert_eq!(
+        output.field(Step::Script, StepStatus::Failed, "partial"),
+        None
+    );
+    assert_eq!(
+        StepOutput::Delay { seconds: 1 }.field(Step::Delay, StepStatus::Failed, "seconds"),
+        None
+    );
 }

@@ -7,6 +7,7 @@ import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { reconcileEventPages } from '@/lib/collection-scope';
 import { useRead } from '@/lib/hooks';
+import { stackTargets } from '../nodes';
 
 type RunChange = 'snapshot' | 'start' | 'cancel';
 
@@ -34,7 +35,7 @@ function mergeRun(existing: WorkflowRunView | undefined, run: WorkflowRunView, s
   // A mutation response or a snapshot crossing an HTTP read may already
   // have been overtaken by settlement or committed alert evaluation.
   if (existing.status !== 'Running') {
-    if (source !== 'snapshot' || run.status === 'Running') return;
+    if (source !== 'snapshot' || run.status !== existing.status) return;
     if (existing.alertStatus && existing.alertStatus !== 'Pending' && run.alertStatus !== existing.alertStatus) return;
   }
   if (source !== 'snapshot' && run.status === 'Running')
@@ -81,8 +82,9 @@ async function patchPage<T>(client: QueryClient, page: Query | undefined, merge:
 }
 
 type Catalog = ResourceResponse<'listWorkflowDefinitions'>;
-// Keep only a settlement marker until the next authoritative Stack read.
-type RunPage = ResourceResponse<'listWorkflowRuns'> & { settled?: WorkflowLastRunView };
+// Active-only reads remember settlements until the next authoritative read.
+// Keep IDs, so a delayed start cannot restore a finished run or retain its payload.
+type RunPage = ResourceResponse<'listWorkflowRuns'> & { settled?: WorkflowLastRunView; settledIds?: string[] };
 
 function summary({ id, startedAt, status }: WorkflowRunView): WorkflowLastRunView {
   return { id, startedAt, status };
@@ -98,6 +100,21 @@ function updateStack(page: RunPage, run: WorkflowRunView, source: RunChange) {
   if (next) return { ...page, data: [next] };
 }
 
+export function runStacks(run: WorkflowRunView) {
+  return stackTargets(run.definition?.nodes, run.stackId);
+}
+
+// Realtime sends one exact run. Keep large payloads out of table and admission caches.
+function compactRun(run: WorkflowRunView): WorkflowRunView {
+  return {
+    ...run,
+    snapshotIds: [],
+    snapshotCount: undefined,
+    definition: run.definition && { ...run.definition, graph: undefined, positions: undefined },
+    steps: run.steps?.map(({ output: _output, ...step }) => step),
+  };
+}
+
 function applyRun(client: QueryClient, run: WorkflowRunView, source: RunChange) {
   const cache = client.getQueryCache();
   const definitionId = run.definition?.id;
@@ -105,6 +122,8 @@ function applyRun(client: QueryClient, run: WorkflowRunView, source: RunChange) 
     const key = resourceQueryKey('listWorkflowRuns', query && { query });
     return patchPage<RunPage>(client, cache.find({ queryKey: key, exact: true }), (page) => {
       if (query?.activeStackId) return updateStack(page, run, source);
+      const activeOnly = query?.summary && !query.definitionId;
+      if (activeOnly && page.settledIds?.includes(run.id)) return;
       const next = mergeRun(
         page.data.find((r) => r.id === run.id),
         run,
@@ -113,17 +132,20 @@ function applyRun(client: QueryClient, run: WorkflowRunView, source: RunChange) 
       if (!next) return;
       if (query?.runId) return { ...page, data: [next] };
       const data = page.data.filter((r) => r.id !== run.id);
-      data.push(next);
+      if (activeOnly && next.status !== 'Running') {
+        return { ...page, data, settledIds: [next.id, ...(page.settledIds ?? [])].slice(0, 100) };
+      }
+      data.push(query?.summary ? compactRun(next) : next);
       return { ...page, data: data.sort(compareRuns).slice(0, 100) };
     });
   };
-  const writes = [update(), update({ runId: run.id })];
-  if (run.stackId) writes.push(update({ activeStackId: run.stackId }));
+  const writes = [update(), update({ summary: true }), update({ runId: run.id })];
+  for (const activeStackId of runStacks(run)) writes.push(update({ activeStackId }));
   if (definitionId) {
-    writes.push(update({ definitionId }));
+    writes.push(update({ definitionId, summary: true }));
     for (const page of cache.findAll({ queryKey: ['listWorkflowDefinitions'], type: 'active' })) {
       const query = (page.queryKey[1] as ResourceArgs<'listWorkflowDefinitions'> | undefined)?.query;
-      if (query?.stackId || query?.deploymentId) continue;
+      if (query?.stackId || query?.deploymentId || query?.scriptId || query?.backupPolicyId) continue;
       writes.push(
         patchPage<Catalog>(client, page, (previous) => {
           const row = previous.data.find((d) => d.id === definitionId);
@@ -210,7 +232,7 @@ export function useWorkflowRunsGroup(query?: ResourceArgs<'listWorkflowRuns'>['q
 }
 
 export function useWorkflowHistory(selected: string | null, enabled = true) {
-  const { history, accepted } = useWorkflowRunsGroup(selected ? { runId: selected } : undefined, enabled);
+  const { history, accepted } = useWorkflowRunsGroup(selected ? { runId: selected } : { summary: true }, enabled);
   const runs = history.isError ? [] : (history.data?.data ?? []);
   return { history, accepted, runs, run: runs.find((r) => r.id === selected) };
 }

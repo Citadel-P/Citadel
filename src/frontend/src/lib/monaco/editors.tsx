@@ -11,7 +11,7 @@ import { cn } from '../utils';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Columns2, Rows4 } from 'lucide-react';
 
-export { configureScriptEditor } from './script';
+export { useScriptEditor } from './script';
 
 // --- Configuration Constants ---
 const LINE_HEIGHT_PX = 18;
@@ -370,7 +370,7 @@ export const MonacoEditor = ({
       });
     return () => {
       disposable.dispose();
-      hover?.dispose();
+      if (hover) hover.dispose();
     };
   }, [completionItemDetail, completionItems, completionMode, editorInstance, language, variableDetail]);
 

@@ -21,6 +21,9 @@ pub struct UpdateScriptInput {
     #[schema(value_type = Option<String>, required = false)]
     default_args_json: FieldUpdate<Option<String>>,
     #[serde(default)]
+    #[schema(value_type = super::requests::ScriptInputContract, required = false)]
+    contract: FieldUpdate<super::requests::ScriptInputContract>,
+    #[serde(default)]
     #[schema(value_type = bool, required = false)]
     enabled: FieldUpdate<bool>,
     #[serde(default)]
@@ -109,6 +112,10 @@ impl UpdateScriptInput {
         citadel_scripts::UpdateScriptInput {
             description: self.description,
             code: self.code,
+            contract: match self.contract {
+                FieldUpdate::Missing => FieldUpdate::Missing,
+                FieldUpdate::Value(contract) => FieldUpdate::Value(contract.into()),
+            },
             default_args_json: self.default_args_json,
             enabled: self.enabled,
             schedule_enabled: self.schedule_enabled,

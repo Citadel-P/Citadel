@@ -63,7 +63,12 @@ pub(crate) async fn script_summaries(
         .into_iter()
         .map(|s| {
             Ok(super::views::ScriptSummaryView {
+                contract: (!s.contract.is_empty()).then_some(super::spec::ScriptContractSummary {
+                    contract: s.contract,
+                    defaults: s.defaults,
+                }),
                 id: s.id,
+                created_at: s.created_at,
                 name: s.name,
                 description: s.description,
                 enabled: s.enabled,

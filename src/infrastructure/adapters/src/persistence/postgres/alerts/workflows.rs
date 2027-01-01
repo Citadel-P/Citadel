@@ -67,7 +67,8 @@ impl WorkflowAlerts for PostgresAlertRepository {
             let (resource_type, target) = run.alert_target().ok_or(WorkflowError::NotFound)?;
             let target_name:Option<Option<String>>=sqlx::query_scalar(
                 "SELECT CASE $3::text
-                    WHEN 'Stack' THEN (SELECT name FROM stacks WHERE id=w.stackid)
+                    WHEN 'Workflow' THEN w.plan->'definition'->>'name'
+                    WHEN 'Stack' THEN (SELECT name FROM stacks WHERE id=$4)
                     WHEN 'Script' THEN (SELECT name FROM scripts WHERE id=$4)
                     WHEN 'Deployment' THEN (SELECT name FROM deployments WHERE id=$4)
                  END FROM workflowruns w

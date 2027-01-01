@@ -7,6 +7,7 @@ pub mod file_binding;
 pub mod postgres;
 pub mod sops;
 pub use actor::ActorId;
+pub mod parameters;
 pub mod permissions;
 pub use permissions::{PermissionLevel, ResourceType, SpecificPermission};
 pub mod authorization;

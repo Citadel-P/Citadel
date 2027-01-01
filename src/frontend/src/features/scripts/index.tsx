@@ -6,10 +6,12 @@ import { RequiredComponents, ResourceDataHookResult } from '@/pages/types';
 import { ScriptDropdownActions, ScriptGroupActions } from './actions';
 import { ScriptsTable } from './table';
 import { useScriptsGroup } from './hooks/useScriptsGroup';
+import { ScriptRunProvider } from './run-inputs';
 
 const EMPTY_SCRIPTS: never[] = [];
 
 export const ScriptComponents: RequiredComponents<ScriptSummaryView> = {
+  Provider: ScriptRunProvider,
   Icon: CitadelIcons.Script,
   Content: ScriptsTable,
   header: {

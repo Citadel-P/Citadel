@@ -5,10 +5,33 @@ use super::*;
 fn event_scope(admin: &'static str, tags: Option<&'static str>) -> String {
     let viewer = include_str!("viewer.sql");
     let owners = crate::persistence::postgres::authorization::readable_event_owners(tags, admin);
-    let owner = "(CASE WHEN event.resourcetype='Webhook' AND event.type='WebhookGitRepoSyncFailed'
+    // A personal workflow does not confer access to every viewer of its
+    // first target. Match the exact historical run and all its references.
+    let workflow_tags = if tags.is_some() {
+        crate::persistence::postgres::authorization::all_requested_tags!(
+            "event.resourceid",
+            "'Workflow'",
+            "$9"
+        )
+    } else {
+        "TRUE"
+    };
+    let workflow_access = include_str!("../workflows/accessible.sql");
+    let owner = format!(
+        "((event.resourcetype='Workflow' AND {workflow_tags} AND EXISTS (
+        SELECT FROM workflowruns w WHERE w.id::text=event.info->>'WorkflowRunId'
+        AND w.plan->'definition'->>'id'=event.resourceid::text AND w.alerteventid=event.id
+        AND w.actorid=$1 AND NOT EXISTS(SELECT FROM workflowrunreferences target
+            WHERE target.runid=w.id {workflow_access})))
+        OR (CASE WHEN event.resourcetype='Webhook' AND event.type='WebhookGitRepoSyncFailed'
                      THEN 'GitRepository' ELSE event.resourcetype END, event.resourceid)
-                 IN (SELECT kind,id FROM readable_event_owners)";
-    let filter = if tags.is_some() { owner } else { "TRUE" };
+                 IN (SELECT kind,id FROM readable_event_owners))"
+    );
+    let filter = if tags.is_some() {
+        owner.as_str()
+    } else {
+        "TRUE"
+    };
     format!(
         r#"{AUTHORIZED_CTE}{viewer}{owners}, visible_events AS NOT MATERIALIZED (
         SELECT event.* FROM alertevents event

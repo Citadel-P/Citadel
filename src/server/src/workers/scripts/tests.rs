@@ -66,11 +66,11 @@ impl RemoteScriptExecutor for Executor {
             tokio::select! {
                 () = cancellation.cancelled() => {
                     self.cleanup.acquire().await.unwrap().forget();
-                    Ok(ScriptRunResult { status: ScriptRunStatus::Cancelled, exit_code: None, logs: String::new(), error: Some("fixture cancellation".into()) }.into())
+                    Ok(ScriptRunResult { outputs: Default::default(), status: ScriptRunStatus::Cancelled, exit_code: None, logs: String::new(), error: Some("fixture cancellation".into()) }.into())
                 }
                 permit = self.complete.acquire() => {
                     permit.unwrap().forget();
-                    Ok(ScriptRunResult { status: ScriptRunStatus::Succeeded, exit_code: Some(0), logs: String::new(), error: None }.into())
+                    Ok(ScriptRunResult { outputs: Default::default(), status: ScriptRunStatus::Succeeded, exit_code: Some(0), logs: String::new(), error: None }.into())
                 }
             }
         })
@@ -149,6 +149,7 @@ async fn enqueue(store: &PostgresScriptRepository, executor: ScriptExecutor) -> 
         name: format!("dispatch-{}", Uuid::now_v7()),
         description: None,
         code: "console.log('fixture')".into(),
+        contract: Default::default(),
         default_args_json: None,
         enabled: true,
         schedule_enabled: false,

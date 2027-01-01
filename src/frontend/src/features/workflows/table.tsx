@@ -1,13 +1,15 @@
 import { WorkflowRunAnchor } from '@/components/custom/sheet-link-actions';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
-import { CalendarClock, Zap } from 'lucide-react';
+import { CalendarClock, TriangleAlert, Zap } from 'lucide-react';
 import { type ColumnDef, type StockFeatures, sortFn_basic } from '@tanstack/react-table';
 import type { WorkflowSummaryView, TagView } from '@/api/generated/api.types';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import SortableCell from '@/components/custom/sortable-cell';
 import { LastRunCell } from '@/components/custom/last-run-cell';
-import { Timestamp } from '@/components/custom/timestamp';
+import { ProfileTimestamp, Timestamp } from '@/components/custom/timestamp';
+import { Button } from '@/components/ui/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { parseCitadelDate, type DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { DataTable } from '@/components/ui/data-table';
@@ -44,14 +46,37 @@ function TriggerCell({ workflow }: { workflow: WorkflowRow }) {
   if (!workflow.schedule && !workflow.event) return <span className="text-sm text-muted-foreground">Manual</span>;
   const Icon = workflow.schedule ? CalendarClock : Zap;
   const label = triggerLabel(workflow);
+  const rejection = workflow.lastTriggerRejection;
   return (
-    <span className="inline-flex max-w-60 items-center gap-2 text-sm">
-      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="truncate" title={label}>
-        {label}
+    <div className="flex flex-col items-start">
+      <span className="inline-flex max-w-60 items-center gap-2 text-sm">
+        <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate" title={label}>
+          {label}
+        </span>
+        {workflow.enabled === false && <span className="text-xs text-muted-foreground">Paused</span>}
       </span>
-      {workflow.enabled === false && <span className="text-xs text-muted-foreground">Paused</span>}
-    </span>
+      {rejection && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button variant="link" size="xs" className="font-normal text-status-warning-foreground has-[>svg]:px-0">
+              <TriangleAlert aria-hidden />
+              Automatic start blocked
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" aria-label="Automatic start blocked" className="space-y-2 text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium">Last blocked start</span>
+              <ProfileTimestamp value={rejection.rejectedAt} className="text-xs text-muted-foreground" />
+            </div>
+            <p>{rejection.reason}</p>
+            <Link className="inline-block text-primary hover:underline" to={`/workflows/edit/${workflow.id}/#config`}>
+              Review workflow
+            </Link>
+          </PopoverContent>
+        </Popover>
+      )}
+    </div>
   );
 }
 

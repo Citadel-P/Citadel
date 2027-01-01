@@ -4,6 +4,8 @@ import {
   connect,
   disconnect,
   initialGraph,
+  graphState,
+  resolveDesignerInputs,
   linksFor,
   insert,
   path,
@@ -11,8 +13,9 @@ import {
   reorder,
   type Step,
 } from './designer';
-import { WorkflowCondition } from '@/api/generated/api.types';
-import { defaultNodes, stepIssues, type Node, type WorkflowLink } from './nodes';
+import { bindingIssue, matchStepInputs } from './bindings';
+import { WorkflowCondition, WorkflowStackAction } from '@/api/generated/api.types';
+import { defaultNodes, stepIssues, type ScriptOption, type Node, type WorkflowLink } from './nodes';
 
 it('compiles connections independently from screen position and rejects loops, duplicates and invalid endpoints', () => {
   const steps = initialGraph(defaultNodes, [
@@ -282,4 +285,67 @@ it('balances parallel branches around their input and centres their join without
   expect(steps[4].position.x).toBeGreaterThan(steps[3].position.x);
   expect(linksFor(path(steps).slice(1))).toEqual(graph);
   expect(arrange(steps)).toEqual(steps);
+});
+
+it('requires a dependency path for repeated Stack targets across different lifecycle actions', () => {
+  const stop: Node = { kind: 'StackAction', stackId: 'api', action: WorkflowStackAction.Stop };
+  const start: Node = { ...stop, action: WorkflowStackAction.Start };
+  const graph = [link('stop-worker'), link('start-worker')];
+  expect(stepIssues([stop, start], undefined, graph)[1]).toMatch(/in sequence/);
+  expect(stepIssues([stop, { ...start, stackId: 'other' }], undefined, graph).some(Boolean)).toBe(false);
+  expect(stepIssues([stop, { kind: 'Delay', seconds: 10 }, start]).some(Boolean)).toBe(false);
+  expect(stepIssues([stop, { kind: 'Backup' }], undefined, undefined, 4, 'api')[0]).toMatch(/different Stack/);
+});
+
+it('only auto-links unique typed ancestors and leaves saved mappings and defaults alone', () => {
+  const scripts: ScriptOption[] = [
+    { value: 'first', contract: { inputs: {}, outputs: { image: 'string', version: 'number', ready: 'string' } } },
+    { value: 'second', contract: { inputs: {}, outputs: { image: 'string', other: 'boolean' } } },
+    {
+      value: 'verify',
+      contract: { inputs: { image: 'string', version: 'number', ready: 'boolean' }, outputs: {}, defaults: ['image'] },
+    },
+  ];
+  const steps = initialGraph([
+    { kind: 'Script', scriptId: 'first' },
+    { kind: 'Script', scriptId: 'second' },
+    { kind: 'Delay', seconds: 1 },
+    { kind: 'Script', scriptId: 'verify' },
+  ]);
+  steps[2].inputs = ['start'];
+  steps[3].inputs = ['step-1'];
+  const resolve = (draft = steps) => resolveDesignerInputs(graphState(draft), { scripts });
+  expect(resolve().graph[3].inputs).toBeUndefined();
+  const version = '${{ steps.step-1.outputs.version }}';
+  const reconnected = connect(disconnect(steps, 'step-3', 'step-4'), 'step-3', 'step-4');
+  expect(resolve(reconnected).graph[3].inputs).toEqual({ version });
+  steps[4].inputMatching = { useDefaults: [] };
+  expect(resolve().graph[3].inputs).toEqual({ image: '${{ steps.step-1.outputs.image }}', version });
+  const joined = connect(steps, 'step-2', 'step-4');
+  expect(resolve(joined).ambiguous.get('step-4')).toEqual(['image']);
+  expect(resolve(joined).graph[3].inputs).toEqual({ version });
+  joined[4].bindings = { image: '${{ steps.step-2.outputs.image }}', version: 0 };
+  expect(resolve(joined).ambiguous.size).toBe(0);
+  expect(resolve(joined).graph[3].inputs).toEqual(joined[4].bindings);
+  expect(resolve(disconnect(joined, 'step-2', 'step-4')).graph[3].inputs).toEqual(joined[4].bindings);
+  steps[3].condition = WorkflowCondition.Always;
+  expect(resolve().graph[3].inputs).toBeUndefined();
+  steps[4].condition = WorkflowCondition.Failure;
+  expect(resolve().graph[3].inputs).toBeUndefined();
+});
+
+it('matches native Deployment metadata to a connected step with the same input type', () => {
+  const nodes: Node[] = [
+    { kind: 'Deployment', deploymentId: 'app' },
+    { kind: 'Script', scriptId: 'check' },
+  ];
+  const graph = [link('apply'), link('check', ['apply'])];
+  const contracts = [undefined, { inputs: { deploymentId: 'string' }, outputs: {} }];
+  const matched = matchStepInputs(nodes, graph, 1, contracts, []).link;
+  expect(matched.inputs).toEqual({ deploymentId: '${{ steps.apply.outputs.deploymentId }}' });
+  expect(bindingIssue(nodes, [graph[0], matched], 1, contracts)).toBeUndefined();
+  expect(bindingIssue(nodes, [graph[0], { ...matched, needs: [] }], 1, contracts)).toMatch(/connected upstream/);
+  const mismatch = [undefined, { inputs: { deploymentId: 'number' }, outputs: {} }];
+  expect(matchStepInputs(nodes, graph, 1, mismatch, []).link.inputs).toBeUndefined();
+  expect(bindingIssue(nodes, [graph[0], matched], 1, mismatch)).toMatch(/requires number/);
 });

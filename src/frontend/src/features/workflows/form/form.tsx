@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router';
 import { containsCredential, maskFormSecrets, useDraftUnloadWarning } from '@/lib/form-drafts';
 import { FormShell } from '@/components/custom/form-builder';
 import { MonacoDiff } from '@/lib/monaco';
-import { graphState } from '../designer';
+import { graphState, resolveDesignerInputs } from '../designer';
 import { option } from '../settings';
 import { workflowYaml, yamlDocument } from '../yaml-definition';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
@@ -56,7 +56,7 @@ export function WorkflowForm({ mode, state }: { mode: 'add' | 'edit'; state: Wor
     metadataChanged,
     licensed,
     nodeTargets,
-    yamlDirty ? document?.issue?.message : state.problem,
+    yamlDirty ? document?.issue?.message : state.emptyDesigner ? undefined : state.problem,
     (set) => <DesignerField key={generation} state={state} set={set} document={document} />,
     yamlDirty,
   );
@@ -90,13 +90,23 @@ export function WorkflowForm({ mode, state }: { mode: 'add' | 'edit'; state: Wor
         saveDisabledReason={
           yamlDirty && document?.issue ? 'Fix the YAML errors before saving.' : (state.disabledReason ?? '')
         }
-        showValidationLink
+        showValidationLink={!state.emptyDesigner || state.dirty}
         prepareDraft={(patch) =>
           patch.yamlSource !== undefined && state.reviewed && !patch.reviewed && !containsCredential(patch.yamlSource)
             ? { ...patch, reviewed: state.reviewed }
             : patch
         }
-        preparePreview={({ reviewed: _reviewed, ...fields }) => (yamlDirty ? { tagIds: fields.tagIds } : fields)}
+        preparePreview={({ reviewed: _reviewed, ...fields }) => {
+          if (yamlDirty) return { tagIds: fields.tagIds };
+          if (!fields.steps.some((step) => step.inputMatching)) return fields;
+          const { graph } = resolveDesignerInputs(graphState(fields.steps), nodeTargets.options);
+          return {
+            ...fields,
+            steps: fields.steps.map(({ inputMatching: _matching, ...step }) =>
+              _matching ? { ...step, bindings: graph.find((link) => link.id === step.id)?.inputs } : step,
+            ),
+          };
+        }}
         renderPreview={
           yamlDirty && document
             ? (settings) => (

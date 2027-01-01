@@ -6,6 +6,57 @@ use serde::Serialize;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ScriptReference {
+    pub name: String,
+    pub output: bool,
+    pub line: usize,
+    /// One-based UTF-16 column of the name.
+    pub column: usize,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+pub struct ScriptAnalysis {
+    pub references: Vec<ScriptReference>,
+    /// Editor suggestions only. Conflicting or unknown input types are omitted.
+    #[serde(
+        rename = "inferredInputs",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    #[schema(value_type = std::collections::BTreeMap<String, String>, required = false)]
+    pub inferred_inputs: std::collections::BTreeMap<String, citadel_scripts::ScriptValueType>,
+    pub issue: Option<String>,
+    pub truncated: bool,
+}
+
+impl From<citadel_scripts::ScriptAnalysis> for ScriptAnalysis {
+    fn from(value: citadel_scripts::ScriptAnalysis) -> Self {
+        Self {
+            inferred_inputs: value.inferred_inputs,
+            references: value
+                .references
+                .into_iter()
+                .map(|r| ScriptReference {
+                    name: r.name,
+                    output: r.output,
+                    line: r.line,
+                    column: r.column,
+                })
+                .collect(),
+            issue: value.issue,
+            truncated: value.truncated,
+        }
+    }
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct ScriptOutputPreview {
+    #[serde(flatten)]
+    #[schema(value_type = super::spec::ScriptContract)]
+    pub contract: citadel_scripts::ScriptContract,
+    pub analysis: ScriptAnalysis,
+}
+
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptView {
     pub id: Uuid,
@@ -13,6 +64,10 @@ pub struct ScriptView {
     #[schema(required = true)]
     pub description: Option<String>,
     pub code: String,
+    pub analysis: Option<ScriptAnalysis>,
+    #[serde(skip_serializing_if = "citadel_scripts::ScriptContract::is_empty")]
+    #[schema(value_type = super::spec::ScriptContract, required = false)]
+    pub contract: citadel_scripts::ScriptContract,
     pub default_args_json: String,
     pub enabled: bool,
     pub schedule_enabled: bool,
@@ -41,6 +96,36 @@ pub struct ScriptView {
     pub latest_run: Option<ScriptRunView>,
 }
 
+// Both HTTP and realtime detail reads hit this path on run status changes.
+// Only memoize editor hints. Save and execution admission always validate independently.
+pub(super) fn saved_analysis(
+    code: &str,
+    contract: &citadel_scripts::ScriptContract,
+) -> Option<ScriptAnalysis> {
+    use std::{collections::VecDeque, sync::Mutex};
+    if !code.contains("args") && !code.contains("setOutput") {
+        return None;
+    }
+    type Entry = (String, citadel_scripts::ScriptContract, ScriptAnalysis);
+    static CACHE: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
+    let hash = citadel_scripts::code_hash(code);
+    let lock = || CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, _, analysis)) = lock()
+        .iter()
+        .find(|(key, inputs, _)| *key == hash && inputs == contract)
+    {
+        return Some(analysis.clone());
+    }
+    // Never hold the lock during parsing or retain Script source/default values.
+    let analysis: ScriptAnalysis = contract.clone().preview(code).into();
+    if analysis.issue.is_none() {
+        let mut cache = lock();
+        cache.truncate(31);
+        cache.push_front((hash, contract.clone(), analysis.clone()));
+    }
+    Some(analysis)
+}
+
 impl TryFrom<citadel_scripts::Script> for ScriptView {
     type Error = serde_json::Error;
     fn try_from(value: citadel_scripts::Script) -> Result<Self, Self::Error> {
@@ -48,7 +133,9 @@ impl TryFrom<citadel_scripts::Script> for ScriptView {
             id: value.id,
             name: value.name,
             description: value.description,
+            analysis: saved_analysis(&value.code, &value.contract),
             code: value.code,
+            contract: value.contract,
             default_args_json: value.default_args_json,
             enabled: value.enabled,
             schedule_enabled: value.schedule_enabled,
@@ -89,6 +176,9 @@ pub struct ScriptRunView {
     pub run_as_actor_id: Uuid,
     #[schema(required = true)]
     pub triggered_by_actor_id: Option<Uuid>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schema(value_type = std::collections::BTreeMap<String, serde_json::Value>,required=false)]
+    pub outputs: citadel_scripts::ScriptValues,
     pub args_json: String,
     #[schema(required = true)]
     pub code_snapshot: Option<String>,
@@ -112,6 +202,8 @@ pub struct ScriptRunView {
 impl TryFrom<citadel_scripts::ScriptRun> for ScriptRunView {
     type Error = serde_json::Error;
     fn try_from(value: citadel_scripts::ScriptRun) -> Result<Self, Self::Error> {
+        // Script readers may not have access to the supplying workflow or its other targets.
+        let bound_inputs = value.trigger == "Workflow" && !value.contract.inputs.is_empty();
         Ok(Self {
             id: value.id,
             executor_id: value.executor_id,
@@ -123,7 +215,12 @@ impl TryFrom<citadel_scripts::ScriptRun> for ScriptRunView {
             status: value.status,
             run_as_actor_id: value.run_as_actor_id,
             triggered_by_actor_id: value.triggered_by_actor_id,
-            args_json: value.args_json,
+            outputs: value.outputs,
+            args_json: if bound_inputs {
+                "{}".into()
+            } else {
+                value.args_json
+            },
             code_snapshot: value.code_snapshot,
             code_hash: value.code_hash,
             timeout_seconds: value.timeout_seconds,
@@ -194,6 +291,9 @@ pub(crate) struct ScriptList {
 #[derive(Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ScriptSummaryView {
+    pub created_at: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract: Option<super::spec::ScriptContractSummary>,
     pub id: Uuid,
     pub name: String,
     #[schema(required = true)]

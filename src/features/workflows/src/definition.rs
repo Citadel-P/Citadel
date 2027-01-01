@@ -12,27 +12,55 @@ pub enum Node {
     Backup {},
     Deploy {},
     Health {},
-    Script { script_id: Uuid },
-    Deployment { deployment_id: Uuid },
-    Delay { seconds: u32 },
+    Script {
+        script_id: Uuid,
+    },
+    Deployment {
+        deployment_id: Uuid,
+    },
+    StackAction {
+        stack_id: Uuid,
+        action: citadel_stacks::StackAction,
+    },
+    Delay {
+        seconds: u32,
+    },
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum NodeTarget {
     Script(Uuid),
     Deployment(Uuid),
+    StackAction(Uuid, citadel_stacks::StackAction),
 }
 
 impl Node {
+    pub(crate) fn accepts_inputs(self) -> bool {
+        matches!(self, Self::Script { .. })
+    }
+
     pub(crate) fn target(self) -> Option<NodeTarget> {
         match self {
             Self::Script { script_id } => Some(NodeTarget::Script(script_id)),
+            Self::StackAction { stack_id, action } => {
+                Some(NodeTarget::StackAction(stack_id, action))
+            }
             Self::Deployment { deployment_id } => Some(NodeTarget::Deployment(deployment_id)),
             Self::Backup {} | Self::Deploy {} | Self::Health {} | Self::Delay { .. } => None,
         }
     }
 
+    pub fn same_target(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::StackAction { stack_id: a, .. }, Self::StackAction { stack_id: b, .. }) => {
+                a == b
+            }
+            _ => self == other,
+        }
+    }
+
     /// Validate local settings and identify actions using the shared Stack target.
-    fn validate(&self, previous: &[Node]) -> Result<Option<Step>, WorkflowError> {
+    fn validate(&self) -> Result<Option<Step>, WorkflowError> {
         use WorkflowError::Invalid;
         match self {
             Node::Backup {} | Node::Deploy {} | Node::Health {} => return Ok(Some(self.step())),
@@ -46,11 +74,14 @@ impl Node {
                     return Err(Invalid("Select a Script."));
                 }
             }
+            Node::StackAction { stack_id, .. } => {
+                if stack_id.is_nil() {
+                    return Err(Invalid("Select a Stack."));
+                }
+            }
             Node::Deployment { deployment_id } => {
-                if deployment_id.is_nil() || previous.contains(self) {
-                    return Err(Invalid(
-                        "Select a different Deployment for each Apply step.",
-                    ));
+                if deployment_id.is_nil() {
+                    return Err(Invalid("Select a Deployment."));
                 }
             }
         }
@@ -64,6 +95,7 @@ impl Node {
             Self::Health {} => Step::Health,
             Self::Script { .. } => Step::Script,
             Self::Deployment { .. } => Step::Deployment,
+            Self::StackAction { .. } => Step::StackAction,
             Self::Delay { .. } => Step::Delay,
         }
     }
@@ -113,6 +145,9 @@ impl UpdateWorkflowMetadata {
         let mut next = current.clone();
         if let Some(name) = self.name {
             next.name = name.trim().to_owned();
+            if next.name != current.name {
+                next.validate_name()?;
+            }
         }
         next.description = self
             .description
@@ -140,6 +175,40 @@ impl UpdateWorkflowMetadata {
 }
 
 impl Definition {
+    /// Recheck each action grant once when reading a committed plan. Dispatch
+    /// still checks the individual step immediately before a native claim.
+    pub(crate) fn action_targets(&self) -> impl Iterator<Item = Node> + '_ {
+        self.nodes
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(i, node)| {
+                node.target()?;
+                (!self.nodes[..i].iter().any(|n| n.same_target(node))).then_some(node)
+            })
+    }
+
+    // Enforce the resource naming policy on writes. A stored name must
+    // never interrupt execution of an already scheduled workflow.
+    pub(crate) fn validate_name(&self) -> Result<(), WorkflowError> {
+        if self.name.len() > 64
+            || !self
+                .name
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            || !self
+                .name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+        {
+            return Err(WorkflowError::Invalid(
+                "Start the workflow name with a letter or digit. Use up to 64 letters, digits, dots, hyphens or underscores.",
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_metadata(&self) -> Result<(), WorkflowError> {
         use WorkflowError::Invalid;
         if self.id.is_nil()
@@ -182,17 +251,23 @@ impl Definition {
         }
         let mut stack_steps = vec![];
 
-        for (index, node) in self.nodes.iter().enumerate() {
-            if let Some(step) = node.validate(&self.nodes[..index])? {
+        for node in &self.nodes {
+            if matches!(node, Node::StackAction { stack_id, .. } if Some(*stack_id) == self.targets.stack)
+            {
+                return Err(Invalid(
+                    "Choose a different Stack for state changes and protected deployment.",
+                ));
+            }
+            if let Some(step) = node.validate()? {
                 stack_steps.push(step);
             }
         }
         if self.targets.stack_pair()?.is_none() {
             if !stack_steps.is_empty() {
-                return Err(Invalid("Stack actions require a Stack and backup policy."));
+                return Err(Invalid("Back up requires a Stack and a backup policy."));
             }
             if self.nodes.iter().all(|n| matches!(n, Node::Delay { .. })) {
-                return Err(Invalid("Add a backup, Script or Deployment."));
+                return Err(Invalid("Add a Stack action, backup, Script or Deployment."));
             }
         } else if !matches!(
             stack_steps.as_slice(),
@@ -227,11 +302,24 @@ impl Plan {
         if self.definition.nodes.get(index as usize) != Some(&target) {
             return false;
         }
+        self.advance_target_revision(index, version, 1)
+    }
+
+    /// Advance only later uses of the same target, and only across writes
+    /// accounted for by the exact child operation.
+    pub fn advance_target_revision(&mut self, index: i32, version: i64, writes: i64) -> bool {
+        let Some(&target) = self.definition.nodes.get(index as usize) else {
+            return false;
+        };
         let mut changed = false;
         for (&next, pin) in &mut self.revisions {
             if next > index
-                && self.definition.nodes.get(next as usize) == Some(&target)
-                && pin.checked_add(1) == Some(version)
+                && self
+                    .definition
+                    .nodes
+                    .get(next as usize)
+                    .is_some_and(|node| node.same_target(target))
+                && pin.checked_add(writes) == Some(version)
             {
                 *pin = version;
                 changed = true;

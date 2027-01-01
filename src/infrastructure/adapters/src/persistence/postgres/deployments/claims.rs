@@ -428,6 +428,7 @@ impl PostgresDeploymentRepository {
                     id,
                     row_version - 1,
                     &format!("deployment-{id}-{row_version}"),
+                    None,
                 )
                 .await
                 .map_err(storage)?

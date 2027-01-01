@@ -243,6 +243,12 @@ impl ScriptService for Runtime {
                     status: result.status.as_str().into(),
                     exit_code: result.exit_code,
                     logs: result.logs,
+                    outputs_json: if result.outputs.is_empty() {
+                        String::new()
+                    } else {
+                        serde_json::to_string(&result.outputs)
+                            .expect("Script outputs are JSON values")
+                    },
                     error: result.error,
                     ..Default::default()
                 }),
@@ -410,6 +416,14 @@ mod execution_tests {
         for (source, status) in [
             ("console.log('fixture-secret');", "Succeeded"),
             (
+                r#"Deno.writeTextFileSync(".citadel-outputs.json", '{"ready":true}');"#,
+                "Succeeded",
+            ),
+            (
+                r#"Deno.writeTextFileSync(".citadel-outputs.json", '{"value":"fixture-secret"}');"#,
+                "Failed",
+            ),
+            (
                 "import { createCitadelClient } from 'citadel:sdk'; const citadel = createCitadelClient({baseUrl:'https://core.invalid', token:'fixture-secret'}); if (typeof citadel.platforms.listPlatforms !== 'function') throw Error('Packaged SDK unavailable');",
                 "Succeeded",
             ),
@@ -433,6 +447,13 @@ mod execution_tests {
                 let event = event.unwrap();
                 assert!(!event.stream.contains("fixture-secret"));
                 assert!(!event.logs.contains("fixture-secret"));
+                assert!(!event.outputs_json.contains("fixture-secret"));
+                if event.completed && source.contains("ready") {
+                    assert_eq!(event.outputs_json, r#"{"ready":true}"#);
+                    assert!(!event.logs.contains("ready"));
+                } else {
+                    assert!(event.outputs_json.is_empty());
+                }
                 if event.completed {
                     assert_eq!(event.status, status, "{source}: {}", event.logs);
                     complete = true;

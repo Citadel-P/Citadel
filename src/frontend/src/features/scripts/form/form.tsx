@@ -28,7 +28,7 @@ import { normalizeRunWebhook, runWebhookGroup } from '@/components/custom/run-we
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ResourceTagSelector } from '@/features/tags/components';
-import { configureScriptEditor, MonacoEditor } from '@/lib/monaco';
+import { MonacoEditor } from '@/lib/monaco';
 import { useMutate, useRead, useSaveResource } from '@/lib/hooks';
 import { useTaskSheet } from '@/lib/atoms';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -38,9 +38,15 @@ import { AlertMessage } from '@/components/custom/alert-message';
 import { LicensedFeatureLabel } from '@/components/custom/license-feature-indicator';
 import { DescribedSelect } from '@/components/custom/described-select';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
+import { ScriptInputsDialog } from '../run-inputs';
+import { defaultsError, parameterError, parameters, toContract, type Parameter } from '../contract';
+import { ScriptEditor } from './script-editor';
+import { useDetectedOutputs } from '../hooks/useDetectedOutputs';
 
-type ScriptFormValue = Omit<ScriptInput, 'runAsActorId'> & {
+type ScriptFormValue = Omit<ScriptInput, 'runAsActorId' | 'contract'> & {
   id?: string;
+  inputs: Parameter[];
+  autoInputs?: boolean;
   runAsActorId: string;
   webhook: WebhookConfig | null;
   tagIds?: string[] | null;
@@ -57,7 +63,6 @@ const executorOptions = [
 ] as const;
 
 const DEFAULT_CODE = `console.log("Script run", run.id);
-console.log("Arguments", args);
 
 const result = await citadel.deployments.listDeployments();
 console.log("Deployments:", result?.deployments?.length ?? 0);
@@ -67,7 +72,8 @@ const emptyScript = (timeoutSeconds?: number): ScriptFormValue => ({
   name: '',
   description: '',
   code: DEFAULT_CODE,
-  defaultArgsJson: '{\n  "dryRun": true\n}',
+  defaultArgsJson: '{}',
+  inputs: [],
   enabled: true,
   scheduleEnabled: false,
   scheduleCron: '',
@@ -106,10 +112,17 @@ export function ScriptForm({
   const createScript = useMutate('createScript', { onSuccess: () => reconcile() });
   const updateScript = useMutate('updateScript', { onSuccess: (_, { id }) => reconcile(id) });
   const [update, setUpdate] = useState<Partial<ScriptFormValue>>({});
+  const [testing, setTesting] = useState(false);
   useEffect(() => {
     if (!duplicateFrom || !duplicate || loadedDuplicate.current === duplicateFrom) return;
     loadedDuplicate.current = duplicateFrom;
-    setUpdate({ ...duplicate.draft, runAsActorId: '', webhook: null });
+    const { contract, ...draft } = duplicate.draft;
+    setUpdate({
+      ...draft,
+      inputs: parameters(contract?.inputs),
+      runAsActorId: '',
+      webhook: null,
+    });
   }, [duplicateFrom, duplicate]);
   const copyReview = useConfigurationCopyReview<ScriptFormValue>({
     title: 'Review script copy',
@@ -133,6 +146,27 @@ export function ScriptForm({
   );
   const current = useMemo(() => ({ ...original, ...update }), [original, update]);
   const currentScheduleEnabled = update.scheduleEnabled ?? original.scheduleEnabled;
+  const inputsChanged = JSON.stringify(current.inputs) !== JSON.stringify(original.inputs);
+  // Opening an existing Script must never restrict a free-form webhook
+  // or turn a previously optional argument into a required one.
+  const autoInputs =
+    current.autoInputs ??
+    (!duplicateFrom &&
+      !current.webhook?.enabled &&
+      (mode === 'add' ||
+        current.inputs.some((row) => row.inferred) ||
+        (original.inputs.length > 0 && current.code !== original.code)));
+  const detected = useDetectedOutputs(current.code, current.inputs, resource, inputsChanged, disabled);
+  const { defaultIssue, showInputIssue, testArgsIssue } = useMemo(() => {
+    const testArgsIssue = defaultsError(current.defaultArgsJson, current.inputs, false);
+    const defaultIssue =
+      currentScheduleEnabled && !testArgsIssue
+        ? defaultsError(current.defaultArgsJson, current.inputs, true)
+        : testArgsIssue;
+    const showInputIssue =
+      !!defaultIssue && current.inputs.length > 0 && !defaultsError(current.defaultArgsJson, [], false);
+    return { defaultIssue, showInputIssue, testArgsIssue };
+  }, [current.defaultArgsJson, current.inputs, currentScheduleEnabled]);
   const testDisabledReason =
     resource?.capabilities?.canExecute !== true
       ? 'Execute permission is required to test this Script.'
@@ -140,7 +174,9 @@ export function ScriptForm({
         ? 'Wait for the current run to finish.'
         : !current.code.trim()
           ? 'Code is required to test this Script.'
-          : (validateJsonObject(current.defaultArgsJson, 'Default args') ?? undefined);
+          : inputsChanged
+            ? 'Save input changes before testing.'
+            : (detected.issue ?? testArgsIssue ?? undefined);
 
   const refreshData = useCallback(() => {
     localStorage.removeItem(`script:${id ?? 'new'}`);
@@ -155,34 +191,44 @@ export function ScriptForm({
     onRefresh: refreshData,
   });
 
-  const handleTestDraft = useCallback(() => {
-    if (mode !== 'edit' || !id || testDisabledReason) return;
+  const handleTestDraft = useCallback(
+    (overrides?: Record<string, unknown>) => {
+      if (mode !== 'edit' || !id || testDisabledReason) return;
+      if (current.inputs.length && !overrides) {
+        setTesting(true);
+        return;
+      }
 
-    const payload: RunInput = {
-      argsJson: current.defaultArgsJson || '{}',
-      ...(current.code !== original.code ? { code: current.code } : {}),
-    };
+      const payload: RunInput = {
+        argsJson: overrides
+          ? { ...JSON.parse(current.defaultArgsJson?.trim() || '{}'), ...overrides }
+          : current.defaultArgsJson?.trim() || '{}',
+        ...(current.code !== original.code ? { code: current.code } : {}),
+      };
 
-    openSheet({
-      kind: 'scriptRun',
-      payload: {
-        id,
-        name: current.name?.trim() || resource?.name || 'Script',
-        mode: 'test',
-        ...payload,
-      },
-    });
-  }, [
-    current.name,
-    current.code,
-    current.defaultArgsJson,
-    original.code,
-    testDisabledReason,
-    id,
-    mode,
-    openSheet,
-    resource?.name,
-  ]);
+      openSheet({
+        kind: 'scriptRun',
+        payload: {
+          id,
+          name: current.name?.trim() || resource?.name || 'Script',
+          mode: 'test',
+          ...payload,
+        },
+      });
+    },
+    [
+      current.name,
+      current.code,
+      current.defaultArgsJson,
+      current.inputs,
+      original.code,
+      testDisabledReason,
+      id,
+      mode,
+      openSheet,
+      resource?.name,
+    ],
+  );
 
   const schema = useMemo(
     () => ({
@@ -282,24 +328,29 @@ export function ScriptForm({
                 key: 'code',
                 label: 'Code',
                 required: true,
-                validate: (value) => (!String(value ?? '').trim() ? 'Code is required' : null),
+                dirtyKey: inputsChanged ? 'inputs' : 'code',
+                hideValidationMessage: !!current.code.trim(),
+                validate: (value) =>
+                  !String(value ?? '').trim()
+                    ? 'Code is required'
+                    : (parameterError(current.inputs) ?? detected.issue ?? null),
                 render: (value, set) => (
                   <div className="flex flex-col gap-2">
-                    <MonacoEditor
-                      className={formEditorClass}
-                      value={value ?? ''}
-                      language="typescript"
-                      filename="script.mts"
-                      minHeight={360}
-                      folding
-                      minimap
-                      readOnly={disabled}
-                      configureMonaco={configureScriptEditor}
-                      onValueChange={(code) => set({ code })}
+                    <ScriptEditor
+                      code={value ?? ''}
+                      inputs={current.inputs}
+                      autoInputs={autoInputs}
+                      defaultArgsJson={current.defaultArgsJson}
+                      defaultIssue={showInputIssue ? defaultIssue : null}
+                      disabled={disabled}
+                      onChange={set}
+                      onCode={(code) => set({ code })}
+                      detected={detected}
+                      saved={resource?.contract?.outputs}
                     />
                     {mode === 'edit' && (
                       <div className="flex justify-end">
-                        <TestDraftButton disabledReason={testDisabledReason} onClick={handleTestDraft} />
+                        <TestDraftButton disabledReason={testDisabledReason} onClick={() => handleTestDraft()} />
                       </div>
                     )}
                   </div>
@@ -309,8 +360,10 @@ export function ScriptForm({
                 key: 'defaultArgsJson',
                 label: 'Default Args',
                 inlineDescription: true,
-                description: 'JSON object passed to args when the script runs without custom input.',
-                validate: (value) => validateJsonObject(value, 'Default args'),
+                description:
+                  'Provide defaults as a JSON object. Declared inputs without a default are required at run time.',
+                hideValidationMessage: showInputIssue,
+                validate: () => defaultIssue,
                 render: (value, set) => (
                   <MonacoEditor
                     className={formEditorClass}
@@ -519,6 +572,15 @@ export function ScriptForm({
     [
       automatedOperationsEnabled,
       currentScheduleEnabled,
+      autoInputs,
+      current.code,
+      current.inputs,
+      current.defaultArgsJson,
+      defaultIssue,
+      showInputIssue,
+      inputsChanged,
+      detected,
+      resource?.contract?.outputs,
       defaults,
       duplicateFrom,
       disabled,
@@ -546,12 +608,27 @@ export function ScriptForm({
         pending={isPending}
         disabled={disabled}
         saveDisabled={!!duplicateFrom && (duplicateLoading || !duplicate)}
+        saveDisabledReason={autoInputs && detected.pending ? detected.hint : undefined}
+        preparePreview={({ autoInputs: _mode, inputs, ...fields }) => ({
+          ...fields,
+          inputs: inputs.map(({ name, type }) => ({ name, type })),
+        })}
         saveLabel={duplicateFrom ? 'Review & create' : undefined}
         confirmSave={duplicateFrom ? copyReview.confirmSave : undefined}
         draftKey={duplicateFrom ? undefined : `script:${id ?? 'new'}`}
         draftVersion={metadataChanged ? 2 : 1}
       />
       {copyReview.review}
+      {testing && !testDisabledReason && (
+        <ScriptInputsDialog
+          test
+          name={current.name}
+          inputs={toContract(current).inputs}
+          defaults={JSON.parse(current.defaultArgsJson?.trim() || '{}')}
+          submit={handleTestDraft}
+          close={() => setTesting(false)}
+        />
+      )}
     </>
   );
 }
@@ -584,6 +661,7 @@ function toFormValue(script?: AuthorizedScript, defaultTimeoutSeconds?: number):
     name: script.name,
     description: script.description ?? '',
     code: script.code,
+    inputs: parameters(script.contract?.inputs),
     defaultArgsJson: script.defaultArgsJson || '{}',
     enabled: script.enabled,
     scheduleEnabled: script.scheduleEnabled,
@@ -604,6 +682,7 @@ function toCreateInput(value: ScriptFormValue): ScriptInput {
     name: value.name.trim(),
     description: value.description?.trim() || null,
     code: value.code,
+    contract: toContract(value),
     defaultArgsJson: normalizeJsonObject(value.defaultArgsJson),
     enabled: value.enabled,
     scheduleEnabled: value.scheduleEnabled,
@@ -632,6 +711,10 @@ function toUpdateInput(value: ScriptFormValue, update: Partial<ScriptFormValue>)
     executor: value.executor ?? { kind: 'Core' },
   };
 
+  if (update.inputs !== undefined) {
+    input.contract = toContract(value);
+  }
+
   if (update.scheduleCron !== undefined || update.scheduleEnabled !== undefined) {
     input.scheduleCron = value.scheduleEnabled ? value.scheduleCron?.trim() || null : null;
   }
@@ -641,18 +724,6 @@ function toUpdateInput(value: ScriptFormValue, update: Partial<ScriptFormValue>)
   }
 
   return input;
-}
-
-function validateJsonObject(value: unknown, label: string) {
-  try {
-    const parsed = JSON.parse(String(value || '{}'));
-    if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') {
-      return `${label} must be a JSON object`;
-    }
-    return null;
-  } catch {
-    return `${label} must be valid JSON`;
-  }
 }
 
 function normalizeJsonObject(value: unknown) {

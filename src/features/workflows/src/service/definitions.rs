@@ -10,16 +10,17 @@ impl WorkflowService {
         tags: &[String],
         stack: Option<Uuid>,
         deployment: Option<Uuid>,
+        script: Option<Uuid>,
+        backup_policy: Option<Uuid>,
     ) -> Result<Vec<crate::WorkflowSummary>, Error> {
-        let target = match (stack, deployment) {
-            (Some(id), None) => Some(crate::WorkflowTarget::Stack(id)),
-            (None, Some(id)) => Some(crate::WorkflowTarget::Deployment(id)),
-            (None, None) => None,
-            _ => {
-                return Err(Error::Invalid(
-                    "Filter by one Stack or Deployment at a time.",
-                ));
-            }
+        use crate::WorkflowTarget;
+        let target = match (stack, deployment, script, backup_policy) {
+            (Some(id), None, None, None) => Some(WorkflowTarget::Stack(id)),
+            (None, Some(id), None, None) => Some(WorkflowTarget::Deployment(id)),
+            (None, None, Some(id), None) => Some(WorkflowTarget::Script(id)),
+            (None, None, None, Some(id)) => Some(WorkflowTarget::BackupPolicy(id)),
+            (None, None, None, None) => None,
+            _ => return Err(Error::Invalid("Filter by one workflow resource at a time.")),
         };
         let p = self
             .identity
@@ -38,6 +39,11 @@ impl WorkflowService {
     ) -> Result<Definition, Error> {
         d.name = d.name.trim().to_owned();
         d.validate()?;
+        if let Err(error) = d.validate_name()
+            && (d.version == 0 || self.definition(actor, d.id).await?.name != d.name)
+        {
+            return Err(error);
+        }
         let t = d.targets;
         let p = self.authorize(actor, t).await?;
         self.validate_rules(&p, t).await?;

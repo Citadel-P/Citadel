@@ -127,7 +127,9 @@ workflow. Select several rows to delete them together. Deleting a workflow
 preserves existing runs.
 
 Choose **Add Workflow**, enter a name and optionally add a description and
-tags. Scroll to **Designer** in the same form. For a first run without a
+tags. Start the name with a letter or digit and use up to 64 ASCII letters,
+digits, dots, hyphens or underscores. For example, use `image-verification-test`.
+Scroll to **Designer** in the same form. For a first run without a
 Stack, add **Run Script**, choose an enabled Script and review its code,
 default arguments and run-as identity. You need Execute access.
 
@@ -146,7 +148,7 @@ default arguments and run-as identity. You need Execute access.
   **Expand editor** gives Visual and YAML the full window. Press Escape
   to return to the form with your draft intact. If saving is blocked, choose
   **Review step** to locate the first problem.
-- For a Stack, configure **Back up** with its Stack and policy. You can
+- For a protected Stack deployment, configure **Back up** with its Stack and policy. You can
   remove both **Deploy Stack** and **Check health** for a backup-only run.
   Deployment requires a successful backup and a subsequent health check.
   Keep a path of success conditions connecting these steps. A failure
@@ -155,12 +157,12 @@ default arguments and run-as identity. You need Execute access.
   health deadline includes any waits and other actions after deployment.
 - **Apply Deployment** requires Apply access. Apply adopted Deployments
   manually first. Storage for a separate Deployment is outside the Stack
-  backup. Each Deployment may appear once.
+  backup. Connect repeated applications of the same Deployment in sequence.
 - **Delay** waits between one second and 24 hours. Closing the page or
   restarting Core does not restart the countdown.
 
 Workflows are personal. Add up to 32 actions with at least one backup,
-Script or Deployment. Choose **Create Workflow**. On a saved workflow, edit
+Stack action, Script or Deployment. Choose **Create Workflow**. On a saved workflow, edit
 the name, description and tags in the header. Use **Config** to change the
 graph, triggers and alerts, then choose **Save Changes**. Save or discard
 pending configuration changes before editing the header. You can rename
@@ -190,10 +192,94 @@ a referenced resource.
 
 Choose **Run workflow** to start it manually. Workflows that back up a Stack
 require backup workers to be enabled. Each workflow and Stack can have
-one active run at a time. Runs keep the settings they started with, even
+one active run at a time. This applies to every Stack the workflow controls.
+If another visible run is using one of those Stacks, Citadel shows which
+Stack is busy. Runs keep the settings they started with, even
 after edits or deletion. If a target changes before its step starts,
 Citadel can block that step. If another tab saves changes, open the latest
 version and review it before running.
+
+### Control a Stack
+
+In the workflow designer, select **Add step** → **Stack action**. Choose **Start**, **Stop**, **Pause**, **Resume** or **Restart**, then select a Stack. Searching for an action such as “restart” in the step picker preselects it.
+
+Choose a Docker Standalone Stack that has been deployed and that you have Execute access to. The picker includes Stacks in different states because an earlier step may change the state before this step runs. A Stack action uses the existing containers and needs no backup policy.
+
+Connect actions on the same Stack in sequence. Actions on different Stacks can run in parallel. If your workflow includes **Back up**, choose a different Stack for the lifecycle actions. Use **Back up** → **Deploy Stack** → **Check health** to apply a saved Stack configuration.
+
+For example, this workflow stops a worker, waits 30 seconds, then starts it again. Choose a unique Stack name or use its ID. Cancelling during the delay skips the Start step and leaves the worker stopped.
+
+```yaml
+name: cycle-worker
+steps:
+  - stackAction:
+      stack: worker
+      action: Stop
+  - delay: 30
+  - stackAction:
+      stack: worker
+      action: Start
+```
+
+Open the run and select a Stack action to review the target, timing and result. These steps show recorded state changes. They have no separate deployment log.
+
+### Find linked workflows
+
+Look for the workflow icon on the tab bar of a Stack, Deployment, Script or Backup Policy. It appears when the resource belongs to a workflow you can view. Script links include both steps and event triggers. On a Stack with an active workflow, the icon opens the run directly.
+
+### Review step results
+
+Select a step in the run sheet to see its status and recorded output.
+For example, Script steps can show an exit code, backup steps show the
+snapshot count and successful health checks show the verification time.
+Open **Technical details** from the run menu to see up to 64 snapshot IDs.
+If the list is shortened, Citadel shows the total. Choose **View backup**
+to inspect the backup run.
+Downloaded logs include recorded step results.
+
+### Pass results to a Script
+
+Choose **Run Script** and select a Script with [declared inputs](/resources/scripts/#declare-inputs-and-publish-outputs).
+In the visual designer, Citadel links each input to a connected earlier
+output with the same name and type. For example, a Text output called
+`image` feeds a Text input called `image`. **Auto-linked** shows which
+inputs Citadel matched. Choose another source, **Use Script default** or
+a fixed public value to override a match.
+
+If several outputs match, choose one in **Inputs**. If none match,
+Citadel uses the Script default or asks for a required value. For steps
+that run on failure or always, choose sources manually because earlier
+results may be unavailable. Saving the workflow records each link as an
+explicit reference in YAML.
+
+If the receiving Script has no configured inputs, choose **Configure Script
+inputs** to open it in a new tab. Under **Inputs**, configure each name and
+save the Script. Return to the workflow and review the matches.
+Only users with Write access can configure the Script.
+A parallel branch can supply a value once you join it to the receiving step.
+
+For example, let **Collect** call `run.setOutput("image", "nginx:alpine")` and **Verify**
+accept a string called `image` and a boolean called `dryRun`. In **YAML**,
+use the producing step's ID in the reference.
+
+```yaml
+name: verify-image
+steps:
+  - id: collect
+    script: Collect
+  - script: Verify
+    needs: [collect]
+    inputs:
+      image: ${{ steps.collect.outputs.image }}
+      dryRun: true
+```
+
+Use a reference for the entire input value. You can also select built-in
+results such as the number of snapshots from **Back up**. Logs are never
+parsed for values. If an expected result is unavailable, the receiving
+Script cannot start. A shortened snapshot list cannot supply `snapshotIds`.
+Keep settings under 8 KiB per step and 32 KiB across the workflow. Use
+public values only because settings are saved with the workflow.
 
 ### Run steps in parallel
 
@@ -240,7 +326,7 @@ current draft. Use resource IDs or unique accessible names. Exports use
 IDs, so check the references when moving a workflow between installations.
 
 ```yaml
-name: Release checks
+name: release-checks
 parallelism: 2
 steps:
   - id: api
@@ -289,18 +375,23 @@ while pending or running do not build a backlog. Citadel retries pending
 starts after temporary storage errors. Changing the name, description, tags
 or canvas layout preserves a pending start. Changing execution settings or
 pausing automation clears it. If a target is busy or
-permissions have changed, a rejected start creates no run. Pause automatic
-runs to keep the workflow available for manual use. Duplicates start with
-automation paused.
+permissions have changed, a rejected start creates no run.
+
+In the Workflows table, select **Automatic start blocked** to see when
+Citadel rejected a start and why. A successful manual run leaves this
+message in place. The next accepted automatic start clears it. You can
+pause automatic runs and still use the workflow manually. Duplicates
+start with automation paused.
 
 ### Optional alerts
 
 Expand **Alerts** below the visual designer to choose a rule
 for each outcome you care about. Citadel evaluates one final outcome after
 the branches finish.
-Each selector lists enabled Workflow rules for that outcome and Stack
-that you can execute. Without a Stack, only rules with no resource restriction
-are available. Leave **None** selected to skip that alert.
+Each selector lists enabled Workflow rules you can execute for that
+outcome. A workflow with a backup can use rules scoped to the protected
+Stack. Other workflows, including those with only Stack actions, require
+unrestricted rules. Leave **None** selected to skip that alert.
 Changing the Stack keeps your selections. If a rule no longer applies,
 expand **Alerts** and replace it or choose **None** before starting.
 Custom rules require Advanced Alerting. Built-in rules remain available
@@ -344,8 +435,10 @@ step counts and duration.
 
 The header shows the trigger, start time, duration and step progress.
 If a step failed or its outcome is unconfirmed, select its name in the
-header to inspect its logs. For a failed health check, the header also
-indicates whether the Stack was deployed successfully.
+header to inspect its logs. If one branch failed and another has an
+unconfirmed outcome, the header links to the unconfirmed step first.
+Check its target before running again. For a failed health check, the
+header also indicates whether the Stack was deployed successfully.
 
 Use the **Run actions** (⋯) menu to open the workflow in a new tab or choose
 **Technical details** for exact times, run and snapshot IDs, alert

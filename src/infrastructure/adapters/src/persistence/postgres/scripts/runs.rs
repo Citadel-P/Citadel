@@ -62,10 +62,23 @@ impl PostgresScriptRepository {
             if !enabled && trigger != "Test" {
                 return Err(ScriptError::Conflict("Script is disabled.".to_owned()));
             }
+            let mut contract = script
+                .try_get::<sqlx::types::Json<citadel_scripts::ScriptContract>, _>("contract")
+                .map_err(storage)?;
+            // Read defaults under the same row lock as the pinned source code.
+            let defaults = script.try_get("defaultargsjson").map_err(storage)?;
+            let args = if matches!(mode, EnqueueMode::Workflow { .. }) {
+                contract.workflow_arguments(defaults, args)?
+            } else {
+                contract.arguments(defaults, args)?
+            };
             let state: String = script.try_get("controlstate").map_err(storage)?;
             let run_id = Uuid::now_v7();
             let code: String = match mode {
-                EnqueueMode::Draft(Some(draft)) if trigger == "Test" => draft.code.clone(),
+                EnqueueMode::Draft(Some(draft)) if trigger == "Test" => {
+                    contract.detect_outputs(&draft.code)?;
+                    draft.code.clone()
+                }
                 _ => script.try_get("code").map_err(storage)?,
             };
             let name: String = script.try_get("name").map_err(storage)?;
@@ -84,7 +97,7 @@ impl PostgresScriptRepository {
                     actor,
                     node,
                     id,version,
-                    &run_id.to_string(),
+                    &run_id.to_string(),None,
                 )
                 .await
                 .map_err(storage)?
@@ -113,13 +126,14 @@ impl PostgresScriptRepository {
                 .bind(run_id).bind(id).bind(name).bind(args).bind(code_hash(&code)).bind(code)
                 .bind(Utc::now()).bind(run_as).bind(timeout).bind(trigger).bind(triggered_by)
                 .execute(&mut *tx).await.map_err(database)?;
-            sqlx::query("UPDATE scriptruns SET executor=$2 WHERE id=$1")
+            sqlx::query("UPDATE scriptruns SET executor=$2,contract=$3 WHERE id=$1")
                 .bind(run_id)
                 .bind(
                     script
                         .try_get::<serde_json::Value, _>("executor")
                         .map_err(storage)?,
                 )
+                .bind(contract)
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
@@ -258,8 +272,9 @@ impl PostgresScriptRepository {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let finished = Utc::now();
             let affected = sqlx::query("UPDATE scriptruns SET status=$2,finishedat=$3,
+                outputs=CASE WHEN $2='Succeeded' AND NOT EXISTS(SELECT FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$7 AND NOT cleanupconfirmed) THEN $8 ELSE '{}'::jsonb END,
                 outcomeuncertain=EXISTS(SELECT FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$7 AND NOT cleanupconfirmed),durationms=GREATEST(0,(EXTRACT(EPOCH FROM ($3-startedat))*1000)::bigint),exitcode=$4,logs=$5,errormessage=$6 WHERE id=$1 AND status='Running' AND attemptid=$7")
-                .bind(claim.run.id).bind(result.status.as_str()).bind(finished).bind(result.exit_code).bind(&result.logs).bind(result.error.as_deref()).bind(claim.run.attempt_id).execute(&mut *tx).await.map_err(storage)?.rows_affected();
+                .bind(claim.run.id).bind(result.status.as_str()).bind(finished).bind(result.exit_code).bind(&result.logs).bind(result.error.as_deref()).bind(claim.run.attempt_id).bind(sqlx::types::Json(&result.outputs)).execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if affected == 1 {
                 sqlx::query("DELETE FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$2 AND cleanupconfirmed")
                     .bind(claim.run.id).bind(claim.run.attempt_id).execute(&mut *tx).await.map_err(storage)?;

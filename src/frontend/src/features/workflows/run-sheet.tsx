@@ -23,7 +23,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
 import { ProfileTimestamp } from '@/components/custom/timestamp';
-import { registry } from './nodes';
+import { nodeTitle } from './nodes';
 import { WorkflowRunSubscription } from './hooks/useWorkflowRunsGroup';
 import { SheetLinkActions } from '@/components/custom/sheet-link-actions';
 import { OperationHeader } from '@/components/custom/operation-header';
@@ -119,7 +119,7 @@ export default function RunSheet({
                     {' · '}
                     {states[failed] === 'Failed' ? 'Failed step' : 'Unconfirmed step'}{' '}
                     <button type="button" className="text-primary hover:underline" onClick={() => reveal(failed)}>
-                      {failed + 1}. {registry[nodes[failed].kind].title}
+                      {failed + 1}. {nodeTitle(nodes[failed])}
                     </button>
                     {nodes[failed].kind === 'Health' && deployed && ' · Stack deployed'}
                   </>
@@ -266,7 +266,7 @@ function TechnicalDetails({ run }: { run: WorkflowRunView }) {
             </dd>
           </div>
         )}
-        {(run.snapshotIds.length > 0 || (run.backupRunId && run.backupPolicyId)) && (
+        {((run.snapshotCount ?? run.snapshotIds.length) > 0 || (run.backupRunId && run.backupPolicyId)) && (
           <div>
             <dt>Backup snapshots</dt>
             {run.backupRunId && run.backupPolicyId && (
@@ -278,6 +278,11 @@ function TechnicalDetails({ run }: { run: WorkflowRunView }) {
                   className="inline-flex items-center gap-1 text-primary hover:underline">
                   View backup <ArrowUpRight aria-hidden className="size-3" />
                 </Link>
+              </dd>
+            )}
+            {run.snapshotCount != null && run.snapshotCount > run.snapshotIds.length && (
+              <dd className="text-muted-foreground">
+                Showing {run.snapshotIds.length} of {run.snapshotCount} snapshot IDs
               </dd>
             )}
             {run.snapshotIds.map((id) => (

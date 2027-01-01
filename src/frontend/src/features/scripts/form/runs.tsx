@@ -259,6 +259,19 @@ function ScriptRunLogsSheet({
             )}
             {run?.errorMessage && <AlertMessage type="error">{run.errorMessage}</AlertMessage>}
             {run && <ScriptRunRecovery run={run} />}
+            {run?.status === ScriptRunStatus.Succeeded && run.outputs && Object.keys(run.outputs).length > 0 && (
+              <section aria-label="Outputs" className="space-y-2">
+                <h3 className="text-sm font-medium">Outputs</h3>
+                <dl className="max-h-48 divide-y overflow-y-auto rounded-md border text-xs">
+                  {Object.entries(run.outputs).map(([name, value]) => (
+                    <div key={name} className="grid grid-cols-[minmax(6rem,25%)_1fr] gap-3 p-2 break-all">
+                      <dt className="text-muted-foreground">{name}</dt>
+                      <dd className="font-mono">{JSON.stringify(value)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            )}
             <LogViewer
               logs={isLoading ? '' : logs}
               emptyMessage={isLoading ? 'Loading run logs…' : 'No logs available.'}

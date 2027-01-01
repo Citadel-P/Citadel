@@ -16,12 +16,29 @@ pub(crate) fn script_source(base_url: &str, token: &str, run: &ScriptRun) -> Str
 const __citadelBaseUrl = {base_url};
 const __citadelToken = {token};
 const citadel = __citadelCreateClient({{ baseUrl: __citadelBaseUrl, token: __citadelToken }});
-const args = {args};
-const run = Object.freeze({run_json});
+const args = globalThis.JSON.parse({args});
+const run = (() => {{
+    const {{ Object, URL, Array, Number, TextEncoder, JSON, Deno, Error }} = globalThis;
+    const outputs = Object.create(null);
+    const path = new URL("./{output_file}", import.meta.url);
+    return Object.freeze({{ ...{run_json}, setOutput(name, value) {{
+        if (typeof name !== "string" || !/^[a-zA-Z][a-zA-Z0-9_]{{0,63}}$/.test(name))
+            throw new Error("Invalid Script output name.");
+        if (typeof value !== "string" && typeof value !== "boolean" && !Number.isFinite(value)
+            && !(Array.isArray(value) && value.every(item => typeof item === "string")))
+            throw new Error("Invalid Script output value.");
+        outputs[name] = Array.isArray(value) ? [...value] : value;
+        const bytes = new TextEncoder().encode(JSON.stringify(outputs));
+        if (bytes.length > {limit}) throw new Error("Script outputs exceed {limit} bytes.");
+        Deno.writeFileSync(path, bytes, {{ create: false }});
+    }} }});
+}})();
 
 {code}
 "#,
-        args = run.args_json,
+        args = serde_json::to_string(&run.args_json).expect("string serializes"),
+        output_file = workspace::OUTPUT_FILE,
+        limit = workspace::MAX_OUTPUT_BYTES,
         code = run
             .code_snapshot
             .as_deref()
