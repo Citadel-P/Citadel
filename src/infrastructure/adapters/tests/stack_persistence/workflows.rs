@@ -2573,14 +2573,14 @@ async fn workflow_state_claim_reloads_exact_result_and_advances_only_its_own_rev
     assert!(!workflows.save(&original).await.unwrap());
     assert_eq!(
         workflows
-            .stack_state_status(owner, id, 0, stack.id, &op)
+            .state_status(owner, id, 0, stack.id, &op)
             .await
             .unwrap(),
         None
     );
     assert_eq!(
         workflows
-            .stack_state_status(owner, id, 1, stack.id, &op)
+            .state_status(owner, id, 1, stack.id, &op)
             .await
             .unwrap(),
         Some(Outcome::Unconfirmed)
@@ -2599,7 +2599,7 @@ async fn workflow_state_claim_reloads_exact_result_and_advances_only_its_own_rev
     assert_eq!(resumed.children[&0], op);
     assert_eq!(
         workflows
-            .stack_state_status(owner, id, 0, stack.id, &op)
+            .state_status(owner, id, 0, stack.id, &op)
             .await
             .unwrap(),
         Some(Outcome::Succeeded)
@@ -3167,6 +3167,36 @@ async fn workflow_git_sync_pins_the_observed_commit_for_a_direct_build() {
         .await
         .unwrap();
     assert_eq!(build.resolved_commit_sha.as_deref(), Some(commit.as_str()));
+    use citadel_adapters::persistence::postgres::discovery::lookup::PostgresLookupStore;
+    use citadel_discovery::{
+        LookupCaller, LookupReader,
+        lookup::targets::{TargetKind, TargetQuery},
+    };
+    let lookup = PostgresLookupStore::new(pool.clone());
+    let caller = LookupCaller {
+        actor_id: actor,
+        user_id: actor.value(),
+        administrator: false,
+        service_accounts_enabled: false,
+    };
+    for (kind, target, status) in [
+        (TargetKind::GitSync, repo, "Healthy"),
+        (TargetKind::Build, project, "Queued"),
+    ] {
+        let query = TargetQuery {
+            kind,
+            platform_id: None,
+            search: String::new(),
+            offset: 0,
+            references: vec![target.to_string()],
+        };
+        let items = lookup.targets(&caller, &query).await.unwrap();
+        assert_eq!(items[0].status.as_deref(), Some(status));
+        assert_eq!(
+            items[0].status_at.is_some(),
+            matches!(kind, TargetKind::GitSync)
+        );
+    }
 }
 
 #[tokio::test]
@@ -3225,4 +3255,247 @@ async fn workflow_git_sync_interrupted_hook_requires_review() {
         .unwrap();
     assert_eq!(result.outcome, Outcome::Unconfirmed);
     assert!(result.output.is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_lifecycle_scopes_search_claim_and_observed_result() {
+    use citadel_adapters::persistence::postgres::{
+        discovery::lookup::PostgresLookupStore,
+        platforms::containers::repository::PostgresContainerRepository,
+    };
+    use citadel_discovery::{
+        LookupCaller, LookupReader,
+        lookup::targets::{TargetKind, TargetQuery},
+    };
+    use citadel_platforms::containers::{
+        ContainerAction, ContainerCompletionEvidence, ContainerRepository, ContainerSelectionKind,
+        WorkflowSelection,
+    };
+    use citadel_stacks::StackAction;
+    let (pool, _, actor, stack) = concurrency_fixture().await;
+    let platform = stack.platform_id.unwrap();
+    let deployment = Uuid::now_v7();
+    sqlx::query("INSERT INTO deployments(id,name,platformid,spec,status,createdbyactorid) VALUES($1,$2,$3,'{}','Healthy',$4)").bind(deployment).bind(deployment.to_string()).bind(platform).bind(actor.value()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO containers(id,created,dockercontainerid,dockerimageid,name,platformid,ports,deploymentid,state,updated,controlstate)
+ SELECT uuidv7(),0,uuidv7()::text,'image','web-'||n,$1,'[]',CASE WHEN n=1 THEN $2::uuid END,'running',0,'Idle' FROM generate_series(1,24) n").bind(platform).bind(deployment).execute(&pool).await.unwrap();
+    let lookup = PostgresLookupStore::new(pool.clone());
+    let caller = LookupCaller {
+        actor_id: actor,
+        user_id: actor.value(),
+        administrator: false,
+        service_accounts_enabled: false,
+    };
+    let mut query = TargetQuery {
+        kind: TargetKind::ContainerAction,
+        platform_id: None,
+        search: "web".into(),
+        offset: 0,
+        references: vec![],
+    };
+    assert!(lookup.targets(&caller, &query).await.is_err());
+    query.platform_id = Some(platform);
+    assert!(lookup.targets(&caller, &query).await.unwrap().is_empty());
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(uuidv7(),$1,2,$2,0,0),(uuidv7(),$1,2,$3,1,0)").bind(actor.value()).bind(platform).bind(deployment).execute(&pool).await.unwrap();
+    let page = lookup.targets(&caller, &query).await.unwrap();
+    assert_eq!(page.len(), 21);
+    assert_eq!(page[0].status.as_deref(), Some("running"));
+    query.offset = 20;
+    let more = lookup.targets(&caller, &query).await.unwrap();
+    assert_eq!(more.len(), 4);
+    let container = more[0].id;
+    query.offset = 0;
+    query.search.clear();
+    query.platform_id = None;
+    query.kind = TargetKind::Platform;
+    query.references = vec![platform.to_string()];
+    assert_eq!(
+        lookup.targets(&caller, &query).await.unwrap()[0]
+            .status
+            .as_deref(),
+        Some("Online")
+    );
+    query.kind = TargetKind::StackAction;
+    query.references = vec![stack.id.to_string()];
+    sqlx::query("UPDATE stacks SET lastappliedspec=sr.spec FROM stackreleases sr WHERE stacks.id=$1 AND sr.id=stacks.currentstackreleaseid")
+        .bind(stack.id).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE stackreleases SET status='Paused' WHERE stackid=$1")
+        .bind(stack.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let admin = LookupCaller {
+        administrator: true,
+        ..caller
+    };
+    let stacks = lookup.targets(&admin, &query).await.unwrap();
+    assert_eq!(stacks[0].status.as_deref(), Some("Paused"));
+    assert_eq!(stacks[0].platform_id, Some(platform));
+    query.kind = TargetKind::ContainerAction;
+    let stale = page.iter().find(|r| r.name == "web-10").unwrap().id;
+    sqlx::query("UPDATE containers SET projectionstalesince=1 WHERE id=$1")
+        .bind(stale)
+        .execute(&pool)
+        .await
+        .unwrap();
+    query.references = vec![container.to_string(), stale.to_string()];
+    let containers = lookup.targets(&caller, &query).await.unwrap();
+    assert_eq!(containers.len(), 2);
+    assert_eq!(containers[0].status.as_deref(), Some("Unknown"));
+    query.kind = TargetKind::Deployment;
+    query.references = vec![deployment.to_string()];
+    assert!(lookup.targets(&caller, &query).await.unwrap().is_empty());
+    let script = insert_script(&pool, actor).await;
+    grant_script(&pool, actor, script).await;
+    sqlx::query("UPDATE scripts SET contract=$1, defaultargsjson=$2 WHERE id=$3")
+        .bind(serde_json::json!({"inputs":{"tag":"string"},"outputs":{"ready":"boolean"}}))
+        .bind(serde_json::json!({"tag":"stable","unrelated":"ignore"}))
+        .bind(script)
+        .execute(&pool)
+        .await
+        .unwrap();
+    query.kind = TargetKind::Script;
+    query.references = vec![script.to_string()];
+    let scripts = lookup.targets(&caller, &query).await.unwrap();
+    assert_eq!(scripts[0].status, None);
+    assert_eq!(scripts[0].defaults, ["tag"]);
+    assert!(
+        scripts[0]
+            .contract
+            .as_ref()
+            .unwrap()
+            .outputs
+            .contains_key("ready")
+    );
+    query.references.clear();
+    query.search = script.to_string();
+    sqlx::query("INSERT INTO scriptruns(id,scriptid,scriptname,codehash,codesnapshot,runasactorid,status,timeoutseconds,trigger,queuedat,finishedat)
+        VALUES(uuidv7(),$1,'test','','',$2,'Succeeded',60,'Manual',now()-interval '1 hour',now()),
+              (uuidv7(),$1,'test','','',$2,'Failed',60,'Manual',now(),now())")
+        .bind(script).bind(actor.value()).execute(&pool).await.unwrap();
+    let latest = lookup.targets(&caller, &query).await.unwrap();
+    assert_eq!(latest[0].status.as_deref(), Some("Failed"));
+    assert!(latest[0].status_at.is_some());
+    assert!(
+        lookup.targets(&caller, &query).await.unwrap()[0]
+            .contract
+            .is_none()
+    );
+    query.search.clear();
+    query.references = vec![deployment.to_string()];
+    query.kind = TargetKind::DeploymentAction;
+    let deployments = lookup.targets(&caller, &query).await.unwrap();
+    assert_eq!(deployments.len(), 1);
+    assert_eq!(deployments[0].status.as_deref(), Some("Healthy"));
+    let workflows = PostgresWorkflows(pool.clone());
+    let store = PostgresContainerRepository::new(pool.clone());
+    for (target, platform_id, kind, node) in [
+        (
+            container,
+            Some(platform),
+            ContainerSelectionKind::Containers,
+            Node::ContainerAction {
+                platform_id: platform,
+                container_id: container,
+                action: StackAction::Stop,
+            },
+        ),
+        (
+            deployment,
+            None,
+            ContainerSelectionKind::Deployments,
+            Node::DeploymentAction {
+                deployment_id: deployment,
+                action: StackAction::Stop,
+            },
+        ),
+    ] {
+        let targets = Targets {
+            policy: None,
+            stack: None,
+            rules: Default::default(),
+        };
+        let definition = workflows
+            .put(
+                actor,
+                Definition {
+                    nodes: vec![node, node],
+                    ..definition_fixture(&target.to_string(), targets)
+                },
+            )
+            .await
+            .unwrap();
+        let revision = workflows
+            .lifecycle_revision(target, platform_id)
+            .await
+            .unwrap();
+        let plan = Plan {
+            definition,
+            steps: vec![],
+            trigger: None,
+            revisions: [(0, revision), (1, revision)].into(),
+        };
+        let run = Uuid::now_v7();
+        workflows
+            .insert_plan(run, actor, targets, 0, 0, Some(plan))
+            .await
+            .unwrap();
+        let step = WorkflowSelection {
+            run,
+            index: 0,
+            revision,
+            platform_id,
+        };
+        let claim = async |step, action| {
+            store
+                .claim_scoped(actor, false, &[target], action, (kind, Some(step)))
+                .await
+        };
+        assert!(claim(step, ContainerAction::Start).await.is_err());
+        assert!(
+            claim(
+                WorkflowSelection {
+                    revision: revision + 1,
+                    ..step
+                },
+                ContainerAction::Stop
+            )
+            .await
+            .is_err()
+        );
+        let child = claim(step, ContainerAction::Stop).await.unwrap();
+        let op = child.operation_id.to_string();
+        assert_eq!(
+            workflows
+                .state_status(actor, run, 0, target, &op)
+                .await
+                .unwrap(),
+            None
+        );
+        store
+            .observed(child.operation_id, &child.targets[0], Some("exited"))
+            .await
+            .unwrap();
+        store
+            .finish_claim(&child, ContainerCompletionEvidence::Clean)
+            .await
+            .unwrap();
+        assert_eq!(
+            workflows
+                .state_status(actor, run, 0, target, &op)
+                .await
+                .unwrap(),
+            Some(Outcome::Succeeded)
+        );
+        let saved = workflows.find(actor, run).await.unwrap().unwrap();
+        assert_eq!(
+            saved.plan.unwrap().revisions[&1],
+            if platform_id.is_none() {
+                revision + 2
+            } else {
+                revision
+            }
+        );
+        assert!(claim(step, ContainerAction::Stop).await.is_err());
+    }
 }

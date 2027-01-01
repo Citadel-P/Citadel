@@ -23,10 +23,13 @@ import {
   nodeTitle,
   stackActions,
   isStackAction,
+  isLifecycle,
+  lifecycleKinds,
   maxDelay,
   maxSteps,
   type Labels,
 } from './nodes';
+import { TargetField } from './target-field';
 import { StepPicker } from './step-picker';
 import { StepInputs } from './step-inputs';
 
@@ -74,10 +77,6 @@ export function Inspector({
   const target = node && nodeTarget(node);
   const option = node && !targets.issue && inputOption(node, targets.options);
   const backup = steps.find((s) => s.node?.kind === 'Backup');
-  const actionStacks =
-    node?.kind === 'StackAction'
-      ? targets.options.actionStacks.filter((s) => s.value !== backup?.backup?.stackId)
-      : undefined;
   const Icon = spec?.Icon ?? Play;
   const title = node ? nodeTitle(node) : startTitle;
   const index = ordered.indexOf(selected);
@@ -152,44 +151,65 @@ export function Inspector({
           </span>
         </div>
       )}
-      {node?.kind === 'StackAction' && (
-        <div className="space-y-1.5">
-          <span>Action</span>
-          <SelectField
-            aria-label="Action"
-            value={node.action}
-            placeholder="Choose an action"
-            selectableLabel={false}
-            allLabel="Stack actions"
-            options={stackActions}
-            onChange={(action) => {
-              if (isStackAction(action)) configure({ ...node, action });
-            }}
-          />
-        </div>
+      {node && isLifecycle(node) && (
+        <>
+          <div className="space-y-1.5">
+            <span className="block">Target type</span>
+            <SegmentedControl
+              aria-label="Target type"
+              value={node.kind}
+              options={lifecycleKinds.map((kind) => ({ value: kind, label: registry[kind].label }))}
+              onValueChange={(value) => {
+                const kind = lifecycleKinds.find((k) => k === value);
+                if (kind && kind !== node.kind) configure({ ...registry[kind].initial, action: node.action });
+              }}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <span>Action</span>
+            <SelectField
+              aria-label="Action"
+              value={node.action}
+              placeholder="Choose an action"
+              selectableLabel={false}
+              allLabel="Lifecycle actions"
+              options={stackActions}
+              onChange={(action) => {
+                if (isStackAction(action)) configure({ ...node, action });
+              }}
+            />
+          </div>
+          {node.kind === 'ContainerAction' && (
+            <div className="space-y-1.5">
+              <span>Platform</span>
+              <TargetField
+                catalog="platforms"
+                label="Platform"
+                value={node.platformId}
+                options={targets.options.platforms}
+                onChange={(platformId) => {
+                  if (platformId !== node.platformId) configure({ ...node, platformId, containerId: '' });
+                }}
+              />
+            </div>
+          )}
+        </>
       )}
       {target && (
         <div className="space-y-1.5">
           <span>{target.spec.label}</span>
-          <SelectField
-            aria-label={target.spec.label}
+          <TargetField
+            key={target.spec.catalog + (node?.kind === 'ContainerAction' ? node.platformId : '')}
+            catalog={target.spec.catalog}
+            label={target.spec.label}
             value={target.id}
-            options={actionStacks ?? targets.options[target.spec.catalog]}
-            disabled={actionStacks?.length === 0}
-            selectableLabel={false}
-            placeholder={'Choose a ' + target.spec.label}
-            allLabel={target.spec.allLabel}
+            options={targets.options[target.spec.catalog]}
+            disabled={node?.kind === 'ContainerAction' && !node.platformId}
+            platformId={node?.kind === 'ContainerAction' ? node.platformId : undefined}
+            exclude={node?.kind === 'StackAction' ? backup?.backup?.stackId : undefined}
             onChange={(id) => configure(target.select(id))}
           />
-          {!option && (
-            <p className="text-xs text-muted-foreground">
-              {actionStacks?.length === 0 && !targets.issue
-                ? backup?.backup?.stackId
-                  ? 'No other Stacks available. The backup Stack is reserved for protected steps.'
-                  : 'No eligible Stacks. You need Execute access to a deployed Standalone Stack.'
-                : target.spec.help}
-            </p>
-          )}
+          {!option && <p className="text-xs text-muted-foreground">{target.spec.help}</p>}
         </div>
       )}
       {option && target && (

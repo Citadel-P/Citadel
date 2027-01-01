@@ -1,14 +1,26 @@
 import { useState } from 'react';
-import { GitBranchPlus, GripVertical, Plus, Search } from 'lucide-react';
+import { GitBranchPlus, GripVertical, Plus, Search, Play, Square, Pause, RotateCw, StepForward } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import type { Designer, Step } from './designer';
-import { registry, stepGroups, type Kind, maxSteps, singleton, nodeTitle, stackActions } from './nodes';
+import {
+  registry,
+  stepGroups,
+  type Kind,
+  maxSteps,
+  singleton,
+  nodeTitle,
+  stackActions,
+  lifecycleKinds,
+  isLifecycle,
+  type Node,
+} from './nodes';
 
 export const stepMime = 'application/x-citadel-workflow-node';
-export const actionMime = 'application/x-citadel-stack-action';
+export const actionMime = 'application/x-citadel-workflow-action';
+const actionIcons = { Start: Play, Stop: Square, Pause, Restart: RotateCw, Resume: StepForward };
 export const stepKinds = Object.keys(registry) as Kind[];
 
 export function StepPicker({
@@ -67,13 +79,29 @@ export function Palette({
   const target = before ? editor.steps.find((s) => s.id === before && s.condition !== 'Success') : undefined;
   const inherit = target?.inputs.length === 1;
   const search = filter.trim().toLowerCase();
-  const action =
-    search && !registry.StackAction.title.toLowerCase().includes(search)
-      ? stackActions.find((a) => (a + ' Stack').toLowerCase().includes(search))
-      : undefined;
-  const choices = stepKinds.filter(
-    (k) => registry[k].title.toLowerCase().includes(search) || (k === 'StackAction' && action),
-  );
+  const previous = editor.steps.find((s) => s.id === after)?.node;
+  const preferred =
+    lifecycleKinds.find((k) => search.includes(registry[k].label.toLowerCase())) ??
+    (previous && isLifecycle(previous)
+      ? previous.kind
+      : previous?.kind === 'Deploy'
+        ? 'StackAction'
+        : 'DeploymentAction');
+  const choices: Node[] = stepKinds
+    .map((k) => registry[k].initial)
+    .filter((n) => !isLifecycle(n) && registry[n.kind].title.toLowerCase().includes(search));
+  for (const action of stackActions) {
+    if (
+      !search ||
+      'lifecycle'.includes(search) ||
+      lifecycleKinds.some(
+        (k) =>
+          (action + ' ' + registry[k].label).toLowerCase().includes(search) ||
+          registry[k].title.toLowerCase().includes(search),
+      )
+    )
+      choices.push({ ...registry[preferred].initial, action });
+  }
   return (
     <div className="space-y-2">
       <div className="relative">
@@ -98,20 +126,24 @@ export function Palette({
       {!choices.length && <p className="p-2 text-xs text-muted-foreground">No matching steps</p>}
       <div className="max-h-[min(48dvh,24rem)] overflow-y-auto overscroll-contain">
         {stepGroups.map((group) => {
-          const items = choices.filter((kind) => registry[kind].group === group);
+          const items = choices.filter(({ kind }) => registry[kind].group === group);
           if (!items.length) return null;
           return (
             <div key={group} role="group" aria-label={group}>
               <p className="px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground">{group}</p>
-              {items.map((kind) => {
-                const { Icon, initial } = registry[kind];
-                const node = initial.kind === 'StackAction' && action ? { ...initial, action } : initial;
-                const title = kind === 'StackAction' && action ? nodeTitle(node) : registry[kind].title;
+              {items.map((node) => {
+                const { kind } = node;
+                const Icon = isLifecycle(node) ? actionIcons[node.action] : registry[kind].Icon;
+                const title = isLifecycle(node)
+                  ? search.includes(registry[node.kind].label.toLowerCase())
+                    ? nodeTitle(node)
+                    : node.action
+                  : registry[kind].title;
                 const used = singleton(kind) && editor.steps.some((s) => s.node?.kind === kind);
                 const disabled = used || editor.steps.length > maxSteps || (inherit && singleton(kind));
                 return (
                   <Button
-                    key={kind}
+                    key={title}
                     type="button"
                     className={cn('w-full justify-start gap-2', library && 'cursor-grab')}
                     variant="ghost"
@@ -128,7 +160,7 @@ export function Palette({
                     onDragStart={(e) => {
                       e.dataTransfer.effectAllowed = 'copy';
                       e.dataTransfer.setData(stepMime, kind);
-                      if (node.kind === 'StackAction') e.dataTransfer.setData(actionMime, node.action);
+                      if (isLifecycle(node)) e.dataTransfer.setData(actionMime, node.action);
                     }}
                     onClick={() => {
                       editor.add(node, after, undefined, before);

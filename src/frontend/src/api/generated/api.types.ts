@@ -5691,6 +5691,25 @@ export interface LookupResourceInfo {
   name: string;
 }
 
+export interface LookupTarget {
+  builderKind?: string | null;
+  contract?: ScriptContractSummary | null;
+  defaultBranch?: string | null;
+  /** @format uuid */
+  id: string;
+  name: string;
+  /** @format uuid */
+  platformId?: string | null;
+  platformName?: string | null;
+  /** Last observed resource state, latest run status, or default branch sync status. */
+  status?: string | null;
+  /**
+   * Completion time of the latest run or time of the default branch check, when available.
+   * @format date-time
+   */
+  statusAt?: string | null;
+}
+
 export interface ManagedSwarmServiceView {
   /** Verified Docker Service digest. For an adoption, this comes from live inventory. */
   appliedImageDigest: string | null;
@@ -10249,6 +10268,11 @@ export interface TagsResponse {
   tags: AuthorizedTagView[];
 }
 
+export interface TargetPage {
+  hasMore: boolean;
+  items: LookupTarget[];
+}
+
 export interface TaskHistory {
   /** @format uuid */
   containerProjectionId: string;
@@ -10859,6 +10883,20 @@ export type WorkflowNodeSchema =
       stackId: string;
     }
   | {
+      action: WorkflowStackAction;
+      /** @format uuid */
+      deploymentId: string;
+      kind: "DeploymentAction";
+    }
+  | {
+      action: WorkflowStackAction;
+      /** @format uuid */
+      containerId: string;
+      kind: "ContainerAction";
+      /** @format uuid */
+      platformId: string;
+    }
+  | {
       kind: "Backup";
     }
   | {
@@ -10994,6 +11032,20 @@ export type WorkflowStepOutput =
       kind: "StackAction";
       /** @format uuid */
       stackId: string;
+    }
+  | {
+      action: WorkflowStackAction;
+      /** @format uuid */
+      deploymentId: string;
+      kind: "DeploymentAction";
+    }
+  | {
+      action: WorkflowStackAction;
+      /** @format uuid */
+      containerId: string;
+      kind: "ContainerAction";
+      /** @format uuid */
+      platformId: string;
     }
   | {
       /** @format uuid */
@@ -17851,6 +17903,49 @@ export class Api<
     ) =>
       this.request<LookupResourceInfo[], ProblemDetails>({
         path: `/api/v1/lookup`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Lookup
+     * @name LookupTargets
+     * @summary Search eligible targets or resolve exact references
+     * @request GET:/api/v1/lookup/targets
+     * @secure
+     * @response `200` `TargetPage` Authorized targets
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    lookupTargets: (
+      query: {
+        kind: string;
+        /** @format uuid */
+        platformId?: string;
+        q?: string;
+        /**
+         * @format int32
+         * @min 0
+         */
+        offset?: number;
+        /** JSON array of exact IDs or names */
+        refs?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<TargetPage, ProblemDetails>({
+        path: `/api/v1/lookup/targets`,
         method: "GET",
         query: query,
         secure: true,

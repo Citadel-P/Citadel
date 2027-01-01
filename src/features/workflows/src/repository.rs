@@ -32,7 +32,7 @@ pub trait WorkflowDefinitions: Send + Sync {
     fn remove(&self, actor: ActorId, id: Uuid, version: i64) -> ResultOf<'_, ()>;
 }
 pub trait WorkflowRepository: WorkflowDefinitions + crate::WorkflowTriggers {
-    fn stack_state_status<'a>(
+    fn state_status<'a>(
         &'a self,
         actor: ActorId,
         run: Uuid,
@@ -40,6 +40,7 @@ pub trait WorkflowRepository: WorkflowDefinitions + crate::WorkflowTriggers {
         target: Uuid,
         operation: &'a str,
     ) -> ResultOf<'a, Option<crate::Outcome>>;
+    fn lifecycle_revision(&self, id: Uuid, platform: Option<Uuid>) -> ResultOf<'_, i64>;
     fn git_revision(&self, repository: Uuid) -> ResultOf<'_, i64>;
     fn git_result<'a>(
         &'a self,

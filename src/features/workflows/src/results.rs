@@ -32,6 +32,12 @@ impl Step {
                 ("commitSha", Type::String),
             ],
             Self::Deployment => &[("deploymentId", Type::String), ("activityId", Type::String)],
+            Self::DeploymentAction => &[("deploymentId", Type::String), ("action", Type::String)],
+            Self::ContainerAction => &[
+                ("platformId", Type::String),
+                ("containerId", Type::String),
+                ("action", Type::String),
+            ],
             Self::StackAction => &[("stackId", Type::String), ("action", Type::String)],
             Self::Backup => &[
                 ("backupRunId", Type::String),
@@ -73,6 +79,15 @@ pub enum StepOutput {
     },
     StackAction {
         stack_id: Uuid,
+        action: citadel_stacks::StackAction,
+    },
+    DeploymentAction {
+        deployment_id: Uuid,
+        action: citadel_stacks::StackAction,
+    },
+    ContainerAction {
+        container_id: Uuid,
+        platform_id: Uuid,
         action: citadel_stacks::StackAction,
     },
     Backup {

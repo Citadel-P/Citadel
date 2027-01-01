@@ -1,3 +1,4 @@
+import type { TargetRefs, TargetCatalog } from './targets';
 import { Document, LineCounter, Scalar, isMap, isNode, isScalar, isSeq, parseDocument } from 'yaml';
 import {
   AlertType,
@@ -26,9 +27,26 @@ import {
 
 export const maxYamlBytes = 64 * 1024;
 const parseOptions = { prettyErrors: false, stringKeys: true, resolveKnownTags: false };
-type Option = { label: string; value: string; name?: string; type?: AlertType; stackId?: string; stackIds?: string[] };
+type Option = {
+  platformId?: string;
+  label: string;
+  value: string;
+  name?: string;
+  type?: AlertType;
+  stackId?: string;
+  stackIds?: string[];
+};
 export type Catalog = Record<
-  'gitRepositories' | 'builds' | 'deployments' | 'stacks' | 'actionStacks' | 'policies' | 'rules',
+  | 'platforms'
+  | 'actionDeployments'
+  | 'containers'
+  | 'gitRepositories'
+  | 'builds'
+  | 'deployments'
+  | 'stacks'
+  | 'actionStacks'
+  | 'policies'
+  | 'rules',
   Option[]
 > & {
   scripts: (ScriptOption & Option)[];
@@ -67,25 +85,39 @@ export function activeStack(source: string, catalog: Catalog) {
 // Root stack and stackAction.stack use different permissions. Check the
 // actual key location so indentation and partially edited values are safe.
 export function stackSuggestions(source: string, line: number, catalog: Catalog) {
-  if (source.length > maxYamlBytes) return [];
+  const context = lifecycleContext(source, line);
+  if (context?.catalog === 'actionStacks')
+    return catalog.actionStacks.filter((s) => s.value !== activeStack(source, catalog));
+  return catalog.stacks;
+}
+export function lifecycleContext(
+  source: string,
+  line: number,
+): { catalog: TargetCatalog; platform?: unknown } | undefined {
+  if (source.length > maxYamlBytes) return;
   try {
     const lines = new LineCounter();
     const doc = parseDocument(source, { ...parseOptions, lineCounter: lines });
     const steps = doc.get('steps', true);
     if (isSeq(steps)) {
       for (const step of steps.items.slice(0, maxSteps)) {
-        const action = isMap(step) && step.get(registry.StackAction.yaml, true);
-        if (!isMap(action)) continue;
-        const key = action.items.find((item) => isScalar(item.key) && item.key.value === 'stack')?.key;
-        if (isNode(key) && key.range && lines.linePos(key.range[0]).line === line) {
-          const protectedId = activeStack(source, catalog);
-          return catalog.actionStacks.filter((s) => s.value !== protectedId);
+        for (const spec of specs) {
+          if (spec.input !== 'lifecycle') continue;
+          const action = isMap(step) && step.get(spec.yaml, true);
+          if (!isMap(action)) continue;
+          for (const { key } of action.items) {
+            if (isScalar(key) && key.range && lines.linePos(key.range[0]).line === line) {
+              if (key.value === spec.label.toLowerCase())
+                return { catalog: spec.catalog, platform: action.get('platform') };
+              if (key.value === 'platform' && spec.yaml === 'containerAction') return { catalog: 'platforms' };
+            }
+          }
         }
       }
     }
-    return catalog.stacks;
+    return;
   } catch {
-    return [];
+    return;
   }
 }
 
@@ -156,6 +188,21 @@ export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog, mode
     return value;
   }
   function action(node: Node) {
+    if (node.kind === 'DeploymentAction')
+      return {
+        deploymentAction: {
+          deployment: reference(node.deploymentId, catalog.actionDeployments) ?? '',
+          action: node.action,
+        },
+      };
+    if (node.kind === 'ContainerAction')
+      return {
+        containerAction: {
+          platform: reference(node.platformId, catalog.platforms) ?? '',
+          container: reference(node.containerId, catalog.containers) ?? '',
+          action: node.action,
+        },
+      };
     if (node.kind === 'StackAction') {
       return {
         [registry.StackAction.yaml]: {
@@ -249,6 +296,26 @@ function readAction(step: Record<string, unknown>, catalog: Catalog): Node {
   const spec = present[0];
   const value = step[spec.yaml];
   if (spec.input === 'lifecycle') {
+    if (spec.yaml === 'deploymentAction') {
+      const { deployment, action } = object(value, ['deployment', 'action']);
+      if (!isStackAction(action)) throw new Error('Choose a Deployment action.');
+      return {
+        kind: 'DeploymentAction',
+        deploymentId: resolve(deployment, 'Deployment', catalog.actionDeployments),
+        action,
+      };
+    }
+    if (spec.yaml === 'containerAction') {
+      const { platform, container, action } = object(value, ['platform', 'container', 'action']);
+      if (!isStackAction(action)) throw new Error('Choose a Container action.');
+      const platformId = resolve(platform, 'Platform', catalog.platforms);
+      const containerId = resolve(
+        container,
+        'Container',
+        catalog.containers.filter((c) => c.platformId === platformId && c.value === container),
+      );
+      return { kind: 'ContainerAction', platformId, containerId, action };
+    }
     const { stack, action } = object(value, ['stack', 'action']);
     if (!isStackAction(action)) throw new Error('Choose Start, Stop, Restart, Pause or Resume for the Stack action.');
     return { kind: 'StackAction', stackId: resolve(stack, 'Stack', catalog.actionStacks), action };
@@ -333,11 +400,7 @@ export function inputCompletions(source: string, line: number, prefix: string, c
 
 export type YamlTargets = {
   stacks: boolean;
-  stackActions?: boolean;
-  scripts: boolean;
-  gitRepositories?: boolean;
-  builds?: boolean;
-  deployments: boolean;
+  refs: TargetRefs;
   rules: boolean;
 };
 
@@ -374,13 +437,28 @@ export function readWorkflowYaml(
     // references can resolve even while their values are still incomplete.
     const steps = Array.isArray(root.steps) ? root.steps.slice(0, maxSteps) : [];
     const includes = (key: string) => steps.some((step) => step && Object.hasOwn(step, key));
+    const refs: TargetRefs = {};
+    function collect(key: TargetCatalog, value: unknown) {
+      if (typeof value === 'string' && value.trim() && value.length <= 256) {
+        const list = (refs[key] ??= []);
+        if (!list.includes(value.trim())) list.push(value.trim());
+      }
+    }
+    if (root.event && typeof root.event === 'object' && 'script' in root.event) collect('scripts', root.event.script);
+    for (const step of steps) {
+      if (!step || typeof step !== 'object') continue;
+      for (const spec of specs) {
+        if (spec.input === 'target') collect(spec.catalog, step[spec.yaml]);
+        if (spec.input === 'lifecycle') {
+          const action = step[spec.yaml];
+          collect(spec.catalog, action?.[spec.label.toLowerCase()]);
+          if (spec.yaml === 'containerAction') collect('platforms', action?.platform);
+        }
+      }
+    }
     targets = {
+      refs,
       stacks: root.stack !== undefined || root.backupPolicy !== undefined || includes(registry.Backup.yaml),
-      ...(includes(registry.StackAction.yaml) && { stackActions: true }),
-      scripts: root.event !== undefined || includes(registry.Script.yaml),
-      ...(includes(registry.GitSync.yaml) && { gitRepositories: true }),
-      ...(includes(registry.Build.yaml) && { builds: true }),
-      deployments: includes(registry.Deployment.yaml),
       rules: root.alerts !== undefined,
     };
     mark('name');

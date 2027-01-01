@@ -1,19 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
 import type { Monaco } from '@monaco-editor/react';
-import type { editor, IPosition } from 'monaco-editor';
+import type { editor, IPosition, CancellationToken, languages } from 'monaco-editor';
 import type { WorkflowDefinitionView } from '@/api/generated/api.types';
 import { ConfirmDialog } from '@/components/custom/confirm-delete-dialog';
 import { downloadText } from '@/components/custom/workload-file-editor';
 import { Button } from '@/components/ui/button';
 import { MonacoEditor } from '@/lib/monaco';
+import { useApiClientContext } from '@/api/api-client-context';
+import { useQueryClient } from '@tanstack/react-query';
+import { resourceReadOptions } from '@/api/read-options';
+import { lookupKinds, targetLabel, type TargetCatalog } from './targets';
 import { registry } from './nodes';
 import { workflowYamlSchema } from './yaml-schema';
 import {
   type Catalog,
   type YamlTargets,
   activeStack,
-  stackSuggestions,
+  lifecycleContext,
   dependencyCompletions,
   inputCompletions,
   policiesFor,
@@ -36,7 +40,13 @@ const references: Record<string, keyof Catalog> = {
 
 // Static keys, enum values and documentation come from the YAML language
 // service. Only add values that depend on this draft or this user's access.
-function suggestions(model: editor.ITextModel, line: number, prefix: string, catalog: Catalog) {
+async function suggestions(
+  model: editor.ITextModel,
+  line: number,
+  prefix: string,
+  catalog: Catalog,
+  lookup: (key: TargetCatalog, q: string, platform?: string) => Promise<{ value: string; label: string }[]>,
+) {
   const inputs = inputCompletions(model.getValue(), line, prefix, catalog);
   if (inputs) return inputs;
   const match = /^\s*(?:-\s+)?(\w+):[ \t]*(.*)$/.exec(prefix);
@@ -50,16 +60,24 @@ function suggestions(model: editor.ITextModel, line: number, prefix: string, cat
       ({ offset, ...item }) => ({ ...item, start: start + offset, detail: 'Dependencies' }),
     );
   }
-  if (!Object.hasOwn(references, key)) return [];
-  const kind = references[key];
+  const context = ['platform', 'stack', 'deployment', 'container'].includes(key)
+    ? lifecycleContext(model.getValue(), line)
+    : undefined;
+  if (!context && !Object.hasOwn(references, key)) return [];
+  const kind = context?.catalog ?? references[key];
+  const stack = activeStack(model.getValue(), catalog);
+  const platform = catalog.platforms.find((p) => p.value === context?.platform || p.name === context?.platform)?.value;
+  if (kind === 'containers' && !platform) return [];
   const options =
     kind === 'rules'
-      ? rulesFor(catalog.rules, key, activeStack(model.getValue(), catalog))
+      ? rulesFor(catalog.rules, key, stack)
       : kind === 'policies'
-        ? policiesFor(catalog.policies, activeStack(model.getValue(), catalog))
+        ? policiesFor(catalog.policies, stack)
         : kind === 'stacks'
-          ? stackSuggestions(model.getValue(), line, catalog)
-          : catalog[kind];
+          ? catalog.stacks
+          : (await lookup(kind, typed.replace(/^["']/, '').trim(), platform)).filter(
+              (o) => kind !== 'actionStacks' || o.value !== stack,
+            );
   return options.map(({ value, label }) => ({ start, label, insertText: JSON.stringify(value), detail: value }));
 }
 
@@ -80,22 +98,19 @@ export function WorkflowYaml({
   const [incoming, setIncoming] = useState<string>();
   const [fileError, setFileError] = useState<string>();
   const file = useRef<HTMLInputElement>(null);
+  const { apiClient } = useApiClientContext();
+  const client = useQueryClient();
   const monaco = useRef<Monaco>(null);
   const [model, setModel] = useState<editor.ITextModel>();
-  const { stacks, stackActions, scripts, gitRepositories, builds, deployments, rules } = targets ?? {};
+  const requested = dirty && targets ? JSON.stringify(targets) : undefined;
   useEffect(() => {
-    if (!dirty) onTargets?.(undefined);
-    else if (stacks !== undefined)
-      onTargets?.({
-        stacks,
-        stackActions,
-        scripts: !!scripts,
-        gitRepositories,
-        builds,
-        deployments: !!deployments,
-        rules: !!rules,
-      });
-  }, [dirty, stacks, stackActions, scripts, gitRepositories, builds, deployments, rules, onTargets]);
+    if (!requested) {
+      onTargets?.(undefined);
+      return;
+    }
+    const timer = setTimeout(() => onTargets?.(JSON.parse(requested)), 275);
+    return () => clearTimeout(timer);
+  }, [requested, onTargets]);
 
   // Restrict suggestions to this model. Other YAML editors (including Compose)
   // must never see workflow resource names.
@@ -104,7 +119,12 @@ export function WorkflowYaml({
     if (!api || !model) return;
     const completion = api.languages.registerCompletionItemProvider('yaml', {
       triggerCharacters: [' ', '[', ',', '.'],
-      provideCompletionItems(target: editor.ITextModel, position: IPosition) {
+      async provideCompletionItems(
+        target: editor.ITextModel,
+        position: IPosition,
+        _: languages.CompletionContext,
+        token: CancellationToken,
+      ) {
         if (target !== model) return { suggestions: [] };
         const line = position.lineNumber;
         const content = model.getLineContent(line);
@@ -112,7 +132,26 @@ export function WorkflowYaml({
         // Replace the rest of an ID or auto-closed quote, leaving list separators and comments intact.
         const tail = content.slice(position.column - 1).match(/^[-\w'".]*([ \t]*\}\}['"]?)?/)?.[0] ?? '';
         return {
-          suggestions: suggestions(model, line, prefix, catalog).map(({ start, ...item }) => ({
+          incomplete: true,
+          suggestions: (
+            await suggestions(model, line, prefix, catalog, async (key, q, platformId) => {
+              if (q) await new Promise((resolve) => setTimeout(resolve, 275));
+              if (token.isCancellationRequested) return [];
+              try {
+                const result = await client.fetchQuery({
+                  ...resourceReadOptions(apiClient, 'lookupTargets', {
+                    query: { kind: lookupKinds[key], q, platformId },
+                  }),
+                  staleTime: 15000,
+                });
+                return token.isCancellationRequested
+                  ? []
+                  : result.data.items.map((r) => ({ value: r.id, label: targetLabel(r) }));
+              } catch {
+                return [];
+              }
+            })
+          ).map(({ start, ...item }) => ({
             ...item,
             insertText: prefix.endsWith(':') ? ' ' + item.insertText : item.insertText,
             kind: api.languages.CompletionItemKind.Value,
@@ -127,7 +166,7 @@ export function WorkflowYaml({
       },
     });
     return () => completion.dispose();
-  }, [model, catalog]);
+  }, [model, catalog, client, apiClient]);
 
   function change(value: string) {
     onChange(value === initial ? undefined : value);

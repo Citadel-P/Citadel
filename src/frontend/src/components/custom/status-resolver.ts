@@ -47,6 +47,7 @@ export type StateIndicatorKind =
   | 'backupRestore'
   | 'buildAgentPoolValidation'
   | 'buildRun'
+  | 'gitSync'
   | 'container'
   | 'platform'
   | 'swarmNode'
@@ -84,6 +85,7 @@ const getBackupRunStatusStyle = (value: StateValue): StatusStyle | undefined => 
       return { tone: 'queued', tooltip: 'Queued' };
     case BackupRunStatus.Preparing:
     case BackupRunStatus.Running:
+    case BackupRunStatus.Processing:
     case BackupRunStatus.ApplyingRetention:
     case BackupRunItemStatus.Running:
       return { tone: 'info', tooltip: String(value) };
@@ -318,6 +320,21 @@ export const resolveStatus = (value: StateValue, enableLabel?: boolean, kind?: S
 
   if (kind === 'buildRun') {
     return getBuildRunStatusStyle(value) ?? { tone: 'unknown', tooltip: String(value) };
+  }
+
+  if (kind === 'gitSync') {
+    switch (value) {
+      case 'Healthy':
+        return { tone: 'success', tooltip: 'Last sync succeeded' };
+      case 'Degraded':
+        return { tone: 'danger', tooltip: 'Last sync failed' };
+      case 'Syncing':
+        return { tone: 'info', tooltip: 'Syncing' };
+      case 'Pending':
+        return { tone: 'queued', tooltip: 'Sync queued' };
+      default:
+        return { tone: 'unknown', tooltip: 'Sync status unknown' };
+    }
   }
 
   if (kind === 'buildAgentPoolValidation') {

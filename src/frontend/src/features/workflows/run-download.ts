@@ -26,6 +26,9 @@ export function useRunDownload(run: WorkflowRunView) {
         const step = run.steps?.[index];
         const id = operationId(run, node, index);
         const lines = [`=== ${index + 1}. ${nodeTitle(node)} · ${stepStatus(run, node, index)} ===`];
+        if (node.kind === 'ContainerAction')
+          lines.push('Platform ID ' + node.platformId, 'Container ID ' + node.containerId);
+        if (node.kind === 'DeploymentAction') lines.push('Deployment ID ' + node.deploymentId);
         if (node.kind === 'StackAction') lines.push('Stack ID ' + node.stackId);
         if (step?.startedAt) lines.push('Started ' + step.startedAt);
         if (step?.finishedAt) lines.push('Finished ' + step.finishedAt);

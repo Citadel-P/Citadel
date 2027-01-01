@@ -64,13 +64,14 @@ export function useWorkflowForm(editId?: string) {
   const nodes = layout.nodes;
   const needsStack = nodes.some((n) => n.kind === 'Backup');
   const readStacks = needsStack || !!yamlTargets?.stacks;
-  const targets = useWorkflowTargets(readStacks || !!yamlTargets?.stackActions, readStacks, nodes);
+  const targets = useWorkflowTargets(readStacks, readStacks, nodes);
   const { failed, pending } = targets;
   const [reviewed, setReviewed] = useState<WorkflowFields['reviewed']>();
   if (!reviewed && base?.stackId && !pending && !failed && needsStack) {
     setReviewed(targets.review(base.stackId, base.backupPolicyId ?? ''));
   }
   const activity = useWorkflowHistory(null, !!editId);
+  const nodeTargets = useNodeTargets(nodes, config.trigger === 'Event' ? config.scriptId : undefined, yamlTargets);
   const details = useSettings(
     {
       ...config.rules,
@@ -80,12 +81,11 @@ export function useWorkflowForm(editId?: string) {
     },
     targets,
     activity,
-    { editing: true, needsStack, reviewed: config.reviewed ?? reviewed },
+    { editing: true, actionNames: nodeTargets.names.actionStacks, needsStack, reviewed: config.reviewed ?? reviewed },
   );
   const { unavailable, input } = details;
   const { hasCapability } = useLicenseEntitlements();
   const licensed = hasCapability(LicenseCapability.AutomatedOperations);
-  const nodeTargets = useNodeTargets(nodes, targets, config.trigger === 'Event', yamlTargets);
   const editor = resolveDesignerInputs(layout, nodeTargets.options);
   const alerts = useWorkflowAlerts(input, true, yamlTargets?.rules);
   const stale =

@@ -1150,6 +1150,30 @@ fn independent_stack_actions_require_order_and_do_not_displace_protected_targets
     let mut repeated = d.clone();
     repeated.nodes = vec![crate::Node::Deployment { deployment_id: id }; 2];
     assert!(repeated.validate().is_err());
+    repeated.nodes[1] = crate::Node::DeploymentAction {
+        deployment_id: id,
+        action: Stop,
+    };
+    assert!(repeated.validate().is_err());
+    assert_eq!(repeated.action_targets().count(), 2);
+    let mut containers = d.clone();
+    containers.nodes = vec![
+        crate::Node::ContainerAction {
+            container_id: id,
+            platform_id: Uuid::now_v7(),
+            action: Stop
+        };
+        2
+    ];
+    assert!(containers.validate().is_err());
+    containers.graph[1].needs.push("first".into());
+    containers.validate().unwrap();
+    containers.nodes[1] = crate::Node::ContainerAction {
+        container_id: id,
+        platform_id: Uuid::now_v7(),
+        action: Start,
+    };
+    assert!(containers.validate().is_err());
     repeated.graph[1].needs.push("first".into());
     repeated.validate().unwrap();
     let mut plan = crate::Plan {

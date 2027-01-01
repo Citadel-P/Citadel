@@ -32,10 +32,16 @@ function actionSchema(spec: (typeof registry)[keyof typeof registry]): JSONSchem
       type: 'object',
       description,
       additionalProperties: false,
-      required: ['stack', 'action'],
+      required:
+        spec.yaml === 'containerAction' ? ['platform', 'container', 'action'] : [spec.label.toLowerCase(), 'action'],
       properties: {
-        stack: reference('Deployed Standalone Stack ID or unique name. Use a different Stack from the backup.'),
-        action: { type: 'string', enum: stackActions, description: 'Lifecycle action for this Stack.' },
+        ...(spec.yaml === 'containerAction'
+          ? {
+              platform: reference('Platform ID or unique name.'),
+              container: reference('Exact Container inventory ID on this Platform.'),
+            }
+          : { [spec.label.toLowerCase()]: reference(spec.label + ' ID or unique name.') }),
+        action: { type: 'string', enum: stackActions, description: 'Lifecycle action.' },
       },
     };
   if (spec.input === 'target') return reference(spec.label + ' ID or unique name. ' + description);

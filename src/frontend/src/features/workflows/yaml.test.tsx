@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { renderCitadel as render } from '@/test/render-citadel';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState, type ComponentProps } from 'react';
 import type { MonacoEditor } from '@/lib/monaco';
@@ -21,6 +22,9 @@ const catalog = {
   policies: [],
   rules: [],
   stacks: [],
+  platforms: [],
+  containers: [],
+  actionDeployments: [],
   actionStacks: [],
 };
 const definition = { id: 'workflow-id', version: 7, name: 'Initial', nodes: [] };

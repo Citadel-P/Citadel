@@ -84,14 +84,7 @@ impl ContainerOperationCoordinator {
         {
             return;
         }
-        let matches = match entry.action {
-            ContainerAction::Start | ContainerAction::Unpause | ContainerAction::Restart => {
-                state.is_some_and(|s| s.eq_ignore_ascii_case("running"))
-            }
-            ContainerAction::Stop => state.is_some_and(|s| s.eq_ignore_ascii_case("exited")),
-            ContainerAction::Pause => state.is_some_and(|s| s.eq_ignore_ascii_case("paused")),
-            ContainerAction::Delete(_) => state.is_none(),
-        };
+        let matches = entry.action.matches_observation(state);
         if *confirmed != matches {
             *confirmed = matches;
             entry
@@ -147,6 +140,19 @@ impl Drop for OperationRegistration {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&self.id);
+    }
+}
+
+impl ContainerAction {
+    pub fn matches_observation(self, state: Option<&str>) -> bool {
+        match self {
+            ContainerAction::Start | ContainerAction::Unpause | ContainerAction::Restart => {
+                state.is_some_and(|s| s.eq_ignore_ascii_case("running"))
+            }
+            ContainerAction::Stop => state.is_some_and(|s| s.eq_ignore_ascii_case("exited")),
+            ContainerAction::Pause => state.is_some_and(|s| s.eq_ignore_ascii_case("paused")),
+            ContainerAction::Delete(_) => state.is_none(),
+        }
     }
 }
 

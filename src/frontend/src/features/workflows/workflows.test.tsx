@@ -19,6 +19,7 @@ import { checkCron } from './config';
 import { stepIssues } from './nodes';
 import { WorkflowMembership } from './definitions';
 import { nodeState } from './graph';
+import { targetStatus } from './target-field';
 
 vi.mock('@/lib/monaco', () => ({
   MonacoDiff: ({ original, modified }: { original: unknown; modified: unknown }) => (
@@ -58,8 +59,37 @@ function backupWorkflow(version = 1, name = 'Maintenance', id = 'demo'): Workflo
   return { id, version, name, stackId: 'stack', backupPolicyId: 'policy', nodes: [{ kind: 'Backup' }] };
 }
 
+// Supply the same inventory fixtures through the permission-filtered lookup contract.
+function lookupFixture(kind: string, response: () => Response) {
+  return http.get('*/api/v1/lookup/targets', async ({ request }) => {
+    const params = new URL(request.url).searchParams;
+    if (params.get('kind') !== kind) return;
+    const result = response();
+    if (!result.ok) return result;
+    type Row = {
+      id: string;
+      name: string;
+      capabilities: { canApply?: boolean; canExecute?: boolean };
+      enabled?: boolean;
+      adopted?: boolean;
+      platformType?: string;
+      hasApplied?: boolean;
+    };
+    const rows = Object.values((await result.json()) as Record<string, Row[]>)[0];
+    const refs = JSON.parse(params.get('refs') ?? '[]') as string[];
+    const items = rows
+      .filter((r) => !refs.length || refs.includes(r.id) || refs.includes(r.name))
+      .filter((r) => {
+        if (kind === 'Deployment' || kind === 'Build')
+          return r.capabilities.canApply && !r.adopted && r.enabled !== false;
+        if (kind === 'StackAction') return r.capabilities.canExecute && r.platformType === 'Docker' && r.hasApplied;
+        return r.capabilities.canExecute && r.enabled !== false;
+      });
+    return HttpResponse.json({ items, hasMore: false });
+  });
+}
 function scriptCatalog(id: string, name: string) {
-  return http.get('*/api/v1/scripts', () =>
+  return lookupFixture('Script', () =>
     HttpResponse.json({ scripts: [{ id, name, enabled: true, capabilities: { canExecute: true } }] }),
   );
 }
@@ -182,6 +212,11 @@ beforeEach(() => {
     http.get('*/api/v1/license/entitlements', () => HttpResponse.json({ capabilities: [] })),
     http.get('*/api/v1/stacks/stack/backup-source-preview', () =>
       HttpResponse.json({ volumes: [{ name: 'counter_data' }], warnings: [] }),
+    ),
+    lookupFixture('StackAction', () =>
+      HttpResponse.json({
+        stacks: [{ id: 'stack', name: 'counter', platformType: 'Docker', hasApplied: true, capabilities }],
+      }),
     ),
     http.get('*/api/v1/stacks', () =>
       HttpResponse.json({
@@ -577,7 +612,7 @@ it('renders a saved run snapshot with distinct results for repeated steps and na
     http.get('*/api/v1/scripts/script/runs/child-script/logs', () =>
       HttpResponse.json({ runId: 'child-script', logs: 'Output from child-script' }),
     ),
-    http.get('*/api/v1/scripts', () => HttpResponse.json({ scripts: [] })),
+    lookupFixture('Script', () => HttpResponse.json({ scripts: [] })),
     http.get('*/api/v1/workflows/runs', () =>
       HttpResponse.json([
         {
@@ -685,7 +720,7 @@ it('links only participating Deployments and removes membership after realtime i
 
 it('limits the node pickers to enabled executable Scripts and applicable Deployments', async () => {
   server.use(
-    http.get('*/api/v1/scripts', () =>
+    lookupFixture('Script', () =>
       HttpResponse.json({
         scripts: [
           { id: 'check', name: 'Smoke test', enabled: true, capabilities: { canExecute: true } },
@@ -694,7 +729,7 @@ it('limits the node pickers to enabled executable Scripts and applicable Deploym
         ],
       }),
     ),
-    http.get('*/api/v1/deployments', () =>
+    lookupFixture('Deployment', () =>
       HttpResponse.json({
         deployments: [
           { id: 'api', name: 'API', platformName: 'local', capabilities: { canApply: true } },
@@ -736,7 +771,7 @@ it('blocks execution of a saved workflow when a Script is no longer executable',
       ...backupWorkflow(),
       nodes: [{ kind: 'Backup' }, { kind: 'Script', scriptId: 'test' }],
     })),
-    http.get('*/api/v1/scripts', () =>
+    lookupFixture('Script', () =>
       HttpResponse.json({
         scripts: [{ id: 'test', name: 'Smoke test', enabled: true, capabilities: { canExecute: false } }],
       }),
@@ -1078,7 +1113,7 @@ it('explains unconfigured Scripts and binds a saved input from the connected pro
     enabled: true,
     capabilities: { canExecute: true, canWrite: true },
   };
-  server.use(http.get('*/api/v1/scripts', () => HttpResponse.json({ scripts: [producer, consumer] })));
+  server.use(lookupFixture('Script', () => HttpResponse.json({ scripts: [producer, consumer] })));
   const { user } = show('/workflows/add');
   fireEvent.change(await screen.findByRole('textbox', { name: 'Name' }), { target: { value: 'image-verification' } });
   for (const name of ['Generate', 'Verify']) {
@@ -1091,6 +1126,9 @@ it('explains unconfigured Scripts and binds a saved input from the connected pro
     'href',
     '/scripts/edit/consumer/?section=script#config',
   );
+  Object.assign(consumer, {
+    contract: { inputs: { image: 'string' }, outputs: { verified: 'boolean' }, defaults: [] },
+  });
   act(() =>
     fake.emit(
       'ScriptSummaryUpdated',
@@ -1116,7 +1154,7 @@ it('automatically links typed Script results and saves only the references and m
   const shared = { enabled: true, capabilities: { canExecute: true } };
   server.use(
     ...definitionReads(() => saved),
-    http.get('*/api/v1/scripts', () =>
+    lookupFixture('Script', () =>
       HttpResponse.json({
         scripts: [
           { ...shared, id: 'producer', name: 'Generate', contract: { inputs: {}, outputs: types } },
@@ -1162,7 +1200,7 @@ it('asks which matching output to use, even when the input also has a default', 
   const consumer = { inputs: { image: 'string' }, outputs: {}, defaults: ['image'] };
   const names = ['First', 'Second', 'Verify'];
   server.use(
-    http.get('*/api/v1/scripts', () =>
+    lookupFixture('Script', () =>
       HttpResponse.json({
         scripts: names.map((name, i) => ({
           id: name,
@@ -1198,7 +1236,7 @@ it('binds a Script input to an earlier output and keeps it through duplication a
   let saved: WorkflowDefinitionView | undefined;
   server.use(
     ...definitionReads(() => saved),
-    http.get('*/api/v1/scripts', () =>
+    lookupFixture('Script', () =>
       HttpResponse.json({
         scripts: [
           {
@@ -1307,7 +1345,7 @@ it('allows the same Script before and after a delay and saves each occurrence', 
 
 it('explains a disabled Save on hover and jumps to a duplicate Deployment for repair', async () => {
   server.use(
-    http.get('*/api/v1/deployments', () =>
+    lookupFixture('Deployment', () =>
       HttpResponse.json({
         deployments: ['API', 'Worker'].map((name) => ({ id: name, name, capabilities: { canApply: true } })),
       }),
@@ -1528,11 +1566,11 @@ it('loads only the catalogs referenced by the YAML draft, including flow-style s
   const reads: string[] = [];
   server.use(
     ...definitionReads(() => backupWorkflow()),
-    http.get('*/api/v1/deployments', () => {
+    lookupFixture('Deployment', () => {
       reads.push('deployments');
       return HttpResponse.json({ deployments: [{ id: 'api', name: 'API', capabilities: { canApply: true } }] });
     }),
-    http.get('*/api/v1/scripts', () => {
+    lookupFixture('Script', () => {
       reads.push('scripts');
       return HttpResponse.json({ scripts: [] });
     }),
@@ -1629,7 +1667,7 @@ it('keeps unapplied YAML out of saves and applies the edited graph, metadata and
       HttpResponse.json({ capabilities: [{ capability: 'AutomatedOperations', enabled: true }] }),
     ),
     scriptCatalog('script', 'Smoke test'),
-    http.get('*/api/v1/deployments', () => HttpResponse.json({ deployments: [] })),
+    lookupFixture('Deployment', () => HttpResponse.json({ deployments: [] })),
     ...definitionReads(() => saved ?? workflow),
     saveWorkflow((d) => {
       saved = d;
@@ -1771,8 +1809,8 @@ it('clears inline output when expiry is reported while loading older logs', asyn
 
 it('requires explicit review of a changed backup policy when applying unrelated YAML edits', async () => {
   server.use(
-    http.get('*/api/v1/scripts', () => HttpResponse.json({ scripts: [] })),
-    http.get('*/api/v1/deployments', () => HttpResponse.json({ deployments: [] })),
+    lookupFixture('Script', () => HttpResponse.json({ scripts: [] })),
+    lookupFixture('Deployment', () => HttpResponse.json({ deployments: [] })),
     ...definitionReads(() => backupWorkflow(1, 'Nightly backup', 'demo')),
   );
   const { user } = show('/workflows?workflow=demo#designer');
@@ -2494,7 +2532,7 @@ it('finds Stack actions by verb and saves a sequence using Execute access withou
     saveWorkflow((d) => {
       saved = d;
     }),
-    http.get('*/api/v1/stacks', () =>
+    lookupFixture('StackAction', () =>
       HttpResponse.json({
         stacks: [
           stack,
@@ -2513,8 +2551,9 @@ it('finds Stack actions by verb and saves a sequence using Execute access withou
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Maintenance');
   await user.click(await screen.findByRole('button', { name: 'Add step' }));
   await user.type(await screen.findByRole('textbox', { name: 'Search steps' }), 'restart');
-  await user.click(screen.getByRole('button', { name: 'Restart Stack' }));
+  await user.click(screen.getByRole('button', { name: 'Restart' }));
   expect(await screen.findByRole('combobox', { name: 'Action' })).toHaveTextContent('Restart');
+  await user.click(screen.getByRole('radio', { name: 'Stack' }));
   await waitFor(() => expect(screen.getByRole('combobox', { name: 'Stack' })).toBeEnabled());
   await user.click(screen.getByRole('combobox', { name: 'Stack' }));
   const option = await screen.findByRole('option', { name: 'API · local' });
@@ -2646,7 +2685,7 @@ it('allows manual Platform builds and Script bindings in Community while protect
   let reads = 0;
   server.use(
     http.get('*/api/v1/license/entitlements', () => HttpResponse.json({ capabilities: [] })),
-    http.get('*/api/v1/scripts', () =>
+    lookupFixture('Script', () =>
       HttpResponse.json({
         scripts: [
           {
@@ -2662,7 +2701,7 @@ it('allows manual Platform builds and Script bindings in Community while protect
         ],
       }),
     ),
-    http.get('*/api/v1/buildProjects', () => {
+    lookupFixture('Build', () => {
       reads++;
       return HttpResponse.json({
         projects: [
@@ -2711,7 +2750,7 @@ it('allows manual Platform builds and Script bindings in Community while protect
 it('streams the exact build and reloads the persisted tail and artifacts on completion', async () => {
   let done = false;
   server.use(
-    http.get('*/api/v1/buildProjects', () => HttpResponse.json({ projects: [] })),
+    lookupFixture('Build', () => HttpResponse.json({ projects: [] })),
     http.get('*/api/v1/buildRuns/build-child/logs', () =>
       HttpResponse.json({
         runId: 'build-child',
@@ -2769,7 +2808,7 @@ it('streams the exact build and reloads the persisted tail and artifacts on comp
 it('loads Git repositories on demand and offers only executable sources with their default branch', async () => {
   let reads = 0;
   server.use(
-    http.get('*/api/v1/gitRepositories', () => {
+    lookupFixture('GitSync', () => {
       reads++;
       return HttpResponse.json({
         gitRepositories: [
@@ -2789,4 +2828,74 @@ it('loads Git repositories on demand and offers only executable sources with the
   await user.click(option);
   await waitFor(() => expect(saveButton()).toBeEnabled());
   expect(reads).toBeGreaterThan(0);
+});
+
+it.each([
+  ['builds', 'Failed', 'danger', 'Last build failed'],
+  ['scripts', 'Running', 'info', 'Script running'],
+  ['scripts', null, 'neutral', 'No previous runs'],
+  ['policies', 'SucceededWithWarnings', 'warning', 'Last backup succeeded with warnings'],
+  ['gitRepositories', 'Degraded', 'danger', 'Last sync failed'],
+  ['gitRepositories', 'Syncing', 'info', 'Syncing'],
+  ['gitRepositories', null, 'neutral', 'No previous sync'],
+  ['actionStacks', 'Paused', 'warning', 'Paused'],
+  ['deployments', 'Healthy', 'success', 'Healthy'],
+  ['actionDeployments', 'Stopped', 'neutral', 'Stopped'],
+  ['containers', 'Unknown', 'unknown', 'Unknown'],
+] as const)('explains %s status %s', (catalog, status, tone, tooltip) => {
+  expect(targetStatus(catalog, { status })).toEqual({ tone, tooltip });
+});
+
+it('browses lifecycle targets only on demand and scopes paged container search to a platform', async () => {
+  const requests: URLSearchParams[] = [];
+  const platformId = '11111111-2222-4333-8444-555555555555';
+  const container = '22222222-2222-4333-8444-555555555555';
+  server.use(
+    http.get('*/api/v1/lookup/targets', ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      requests.push(params);
+      if (params.get('kind') === 'Platform')
+        return HttpResponse.json({ items: [{ id: platformId, name: 'edge', status: 'Online' }], hasMore: false });
+      if (params.get('kind') !== 'ContainerAction') return HttpResponse.error();
+      const more = !params.get('refs') && !params.get('q') && params.get('offset') === '0';
+      return HttpResponse.json({
+        items: [
+          {
+            id: more ? 'a' : container,
+            name: more ? 'api' : 'worker',
+            platformId,
+            platformName: 'edge',
+            status: more ? 'running' : 'paused',
+          },
+        ],
+        hasMore: more,
+      });
+    }),
+  );
+  const { user } = show('/workflows/add');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'lifecycle');
+  await addStep(user, 'Restart');
+  expect(screen.getByRole('combobox', { name: 'Deployment' })).toBeEnabled();
+  await user.click(screen.getByRole('radio', { name: 'Container' }));
+  expect(screen.getByRole('combobox', { name: 'Container' })).toBeDisabled();
+  expect(requests).toHaveLength(0);
+  await user.click(screen.getByRole('combobox', { name: 'Platform' }));
+  await user.click(await screen.findByRole('option', { name: 'edge' }));
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Platform' })).toHaveAccessibleDescription('Online'));
+  await user.click(screen.getByRole('combobox', { name: 'Container' }));
+  expect((await screen.findByRole('option', { name: 'api · edge' })).querySelector('svg')).toHaveClass(
+    'text-status-success',
+  );
+  await user.click(await screen.findByRole('option', { name: 'Load more' }));
+  expect(await screen.findByRole('option', { name: 'worker · edge' })).toBeVisible();
+  await user.type(screen.getByPlaceholderText('Search Container…'), 'work');
+  await waitFor(() => expect(requests.some((r) => r.get('q') === 'work')).toBe(true));
+  await user.click(await screen.findByRole('option', { name: 'worker · edge' }));
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  const selected = screen.getByRole('combobox', { name: 'Container' });
+  expect(selected).toHaveAccessibleDescription('Paused');
+  expect(selected.querySelector('svg')).toHaveClass('text-status-warning');
+  const browse = requests.filter((r) => r.get('kind') === 'ContainerAction' && !r.has('refs'));
+  expect(browse.map((r) => r.get('offset'))).toEqual(['0', '1', '0']);
+  expect(browse.every((r) => r.get('platformId') === platformId)).toBe(true);
 });

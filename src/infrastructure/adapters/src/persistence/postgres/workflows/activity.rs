@@ -48,6 +48,9 @@ pub(super) async fn snapshot(
         keys.extend(d.tag_ids.iter().map(|id| ("Tag", *id)));
         for node in &d.nodes {
             match *node {
+                Node::ContainerAction { platform_id, .. } => {
+                    keys.insert(("Platform", platform_id));
+                }
                 Node::StackAction { stack_id, .. } => {
                     keys.insert(("Stack", stack_id));
                 }
@@ -60,7 +63,8 @@ pub(super) async fn snapshot(
                 Node::Build { build_project_id } => {
                     keys.insert(("Build", build_project_id));
                 }
-                Node::Deployment { deployment_id } => {
+                Node::DeploymentAction { deployment_id, .. }
+                | Node::Deployment { deployment_id } => {
                     keys.insert(("Deployment", deployment_id));
                 }
                 Node::Backup {} | Node::Health {} | Node::Deploy {} | Node::Delay { .. } => {}
@@ -70,7 +74,8 @@ pub(super) async fn snapshot(
     let (kinds, ids): (Vec<_>, Vec<_>) = keys.into_iter().unzip();
     let references = sqlx::query_as::<_, (String, Uuid, Option<String>)>(
         "SELECT kind,id,CASE kind
-            WHEN 'Stack' THEN (SELECT name FROM stacks WHERE id=r.id)
+            WHEN 'Platform' THEN (SELECT name FROM platforms WHERE id=r.id)
+ WHEN 'Stack' THEN (SELECT name FROM stacks WHERE id=r.id)
             WHEN 'BackupPolicy' THEN (SELECT name FROM backuppolicies WHERE id=r.id)
             WHEN 'GitRepository' THEN (SELECT name FROM gitrepositories WHERE id=r.id)
             WHEN 'Build' THEN (SELECT name FROM buildprojects WHERE id=r.id)

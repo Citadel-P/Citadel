@@ -17,6 +17,9 @@ import {
 
 const catalog: Catalog = {
   stacks: [{ label: 'Example', value: 'stack-id' }],
+  platforms: [],
+  containers: [],
+  actionDeployments: [],
   actionStacks: [
     { label: 'Worker · Local', name: 'Worker', value: 'worker-id' },
     { label: 'Example', value: 'stack-id' },
@@ -61,7 +64,7 @@ it('round trips the visual graph, layout and trigger without importing a workflo
   expect(yaml).not.toContain('version:');
   expect(readWorkflowYaml(yaml, { ...draft, id: 'other', version: 0 }, catalog)).toEqual({
     definition: { ...draft, id: 'other', version: 0 },
-    targets: { stacks: false, scripts: true, deployments: true, rules: true },
+    targets: { stacks: false, refs: { scripts: ['script-id'], deployments: ['deployment-id'] }, rules: true },
   });
 });
 
@@ -276,7 +279,7 @@ steps:
       stack: Worker
       action: Start`;
   const result = readWorkflowYaml(source, draft, catalog);
-  expect(result.targets).toMatchObject({ stacks: false, stackActions: true });
+  expect(result.targets).toMatchObject({ stacks: false, refs: { actionStacks: expect.any(Array) } });
   const definition = result.definition!;
   expect(definition.nodes).toEqual([
     { kind: 'StackAction', stackId: 'worker-id', action: 'Stop' },
@@ -440,7 +443,7 @@ it('round trips a Build Project and validates its typed outputs as Script inputs
   ].join('\n');
   const result = readWorkflowYaml(source, draft, options);
   expect(result.issue).toBeUndefined();
-  expect(result.targets?.builds).toBe(true);
+  expect(result.targets?.refs.builds).toEqual(['Application']);
   expect(result.definition?.nodes[0]).toEqual({ kind: 'Build', buildProjectId: 'project' });
   expect(readWorkflowYaml(workflowYaml(result.definition!, options), draft, options).definition).toEqual(
     result.definition,
@@ -478,7 +481,7 @@ it('round trips a Git sync and binds typed results to a downstream Script', () =
   ].join('\n');
   const result = readWorkflowYaml(source, draft, options);
   expect(result.issue).toBeUndefined();
-  expect(result.targets?.gitRepositories).toBe(true);
+  expect(result.targets?.refs.gitRepositories).toEqual(['Source']);
   expect(result.definition?.nodes[0]).toEqual({ kind: 'GitSync', gitRepositoryId: 'repo' });
   expect(readWorkflowYaml(workflowYaml(result.definition!, options), draft, options).definition).toEqual(
     result.definition,
@@ -487,4 +490,29 @@ it('round trips a Git sync and binds typed results to a downstream Script', () =
     readWorkflowYaml(source.replace('outputs.changed', 'outputs.branch'), draft, options).issue?.message,
   ).toContain('boolean');
   expect(readWorkflowYaml(source + '\n  - gitSync: Source', draft, options).issue?.message).toContain('only once');
+});
+
+it('round trips lifecycle targets and rejects a Container from another Platform', () => {
+  const catalogWithActions = {
+    ...catalog,
+    actionDeployments: [{ value: 'app', label: 'App' }],
+    platforms: [{ value: 'p1', label: 'Host' }],
+    containers: [{ value: 'c1', label: 'web', platformId: 'p1' }],
+  };
+  const source =
+    'name: cycle\nsteps:\n  - deploymentAction: {deployment: App, action: Stop}\n  - containerAction: {platform: Host, container: c1, action: Resume}';
+  const result = readWorkflowYaml(source, draft, catalogWithActions);
+  expect(result.definition?.nodes).toEqual([
+    { kind: 'DeploymentAction', deploymentId: 'app', action: 'Stop' },
+    { kind: 'ContainerAction', platformId: 'p1', containerId: 'c1', action: 'Resume' },
+  ]);
+  expect(
+    readWorkflowYaml(workflowYaml(result.definition!, catalogWithActions), draft, catalogWithActions).definition,
+  ).toEqual(result.definition);
+  expect(
+    readWorkflowYaml(source, draft, {
+      ...catalogWithActions,
+      containers: [{ value: 'c1', label: 'web', platformId: 'p2' }],
+    }).issue?.message,
+  ).toContain('available Container');
 });

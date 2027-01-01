@@ -1,7 +1,7 @@
 import { CalendarClock, GitFork, Settings2, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { WorkflowEventOutcome, type WorkflowDefinitionView } from '@/api/generated/api.types';
-import { SelectField } from '@/components/custom/common';
+import { TargetField } from './target-field';
 import {
   defineField,
   defineGroupField,
@@ -292,13 +292,12 @@ export function workflowSchema(
                       'Runs by other users, including tests, can start this workflow with your permissions. Scripts started by workflows are ignored.',
                     required: !locked,
                     render: (value, set) => (
-                      <SelectField
-                        aria-label="Source Script"
+                      <TargetField
+                        catalog="scripts"
+                        label="Source Script"
                         value={value}
+                        disabled={locked}
                         options={targets.options.scripts}
-                        placeholder="Choose a Script"
-                        allLabel="Executable Scripts"
-                        selectableLabel={false}
                         onChange={(scriptId) => set({ scriptId })}
                       />
                     ),

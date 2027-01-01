@@ -28622,6 +28622,57 @@
           },
           {
             "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "deploymentId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "DeploymentAction"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "deploymentId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "containerId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "ContainerAction"
+                ],
+                "type": "string"
+              },
+              "platformId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "containerId",
+              "platformId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "kind": {
                 "enum": [
                   "Backup"

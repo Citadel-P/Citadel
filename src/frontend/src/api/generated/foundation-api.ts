@@ -340,6 +340,7 @@ export const foundationOperations = {
   login: { method: 'POST', path: '/api/v1/authentication/login' },
   logout: { method: 'POST', path: '/api/v1/authentication/logout' },
   lookup: { method: 'GET', path: '/api/v1/lookup' },
+  lookupTargets: { method: 'GET', path: '/api/v1/lookup/targets' },
   patchActorEnabled: { method: 'PATCH', path: '/api/v1/actors/{id}/enabled' },
   patchInstallationSettings: { method: 'PATCH', path: '/api/v1/installation/settings' },
   patchProfilePreferences: { method: 'PATCH', path: '/api/v1/profile/preferences' },
@@ -521,6 +522,11 @@ export const workflowOutputFields = {
     "imageDigest": "string",
     "imageReferences": "string[]"
   },
+  "ContainerAction": {
+    "action": "string",
+    "containerId": "string",
+    "platformId": "string"
+  },
   "Delay": {
     "seconds": "number"
   },
@@ -529,6 +535,10 @@ export const workflowOutputFields = {
   },
   "Deployment": {
     "activityId": "string",
+    "deploymentId": "string"
+  },
+  "DeploymentAction": {
+    "action": "string",
     "deploymentId": "string"
   },
   "GitSync": {

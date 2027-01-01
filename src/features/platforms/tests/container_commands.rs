@@ -29,13 +29,16 @@ impl ContainerRepository for Store {
     ) -> BoxFuture<'a, Result<Vec<Uuid>, RuntimeCapabilityError>> {
         Box::pin(async move { Ok(ids.iter().map(|id| Uuid::parse_str(id).unwrap()).collect()) })
     }
-    fn claim_selection<'a>(
+    fn claim_scoped<'a>(
         &'a self,
         _: ActorId,
         _: bool,
         ids: &'a [Uuid],
         _: ContainerAction,
-        _: ContainerSelectionKind,
+        _: (
+            ContainerSelectionKind,
+            Option<citadel_platforms::containers::WorkflowSelection>,
+        ),
     ) -> BoxFuture<'a, Result<ContainerClaim, RuntimeCapabilityError>> {
         Box::pin(async move {
             self.claimed.fetch_add(1, Ordering::SeqCst);
@@ -215,6 +218,42 @@ async fn timeout_keeps_unknown_outcome_for_read_only_recovery() {
     assert!(matches!(task.await.unwrap(),Err(e) if e.kind==RuntimeErrorKind::Timeout));
     assert_eq!(store.claimed.load(Ordering::SeqCst), 1);
     assert_eq!(store.finished.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn workflow_releases_dispatcher_after_admission_while_native_task_finishes() {
+    let store = Arc::new(Store::default());
+    let runtime = Arc::new(Runtime::new());
+    let service = ContainerMutationService::new(store.clone(), runtime.clone(), Arc::new(Tasks));
+    let step = WorkflowSelection {
+        run: Uuid::now_v7(),
+        index: 0,
+        revision: 0,
+        platform_id: Some(Uuid::now_v7()),
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        service.execute_workflow(
+            ActorId::new(Uuid::now_v7()),
+            true,
+            Uuid::now_v7(),
+            ContainerAction::Start,
+            step,
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(store.claimed.load(Ordering::SeqCst), 1);
+    assert_eq!(store.finished.load(Ordering::SeqCst), 0);
+    runtime.release.add_permits(1);
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while store.finished.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
 }
 
 struct Tasks;

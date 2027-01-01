@@ -805,7 +805,9 @@ dependencies = [
 name = "citadel-discovery"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "citadel-primitives",
+ "citadel-scripts",
  "futures-util",
  "serde",
  "thiserror",

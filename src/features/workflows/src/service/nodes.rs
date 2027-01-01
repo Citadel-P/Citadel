@@ -38,6 +38,33 @@ impl WorkflowService {
         };
         let key = (run.id, run.cursor);
         match target {
+            NodeTarget::DeploymentAction(id, action)
+            | NodeTarget::ContainerAction(_, id, action) => {
+                use citadel_platforms::{RuntimeErrorKind, containers::WorkflowSelection};
+
+                let platform_id = match target {
+                    NodeTarget::ContainerAction(platform, ..) => Some(platform),
+                    _ => None,
+                };
+                let action = crate::container_command(action);
+                let step = WorkflowSelection {
+                    run: run.id,
+                    index: run.cursor,
+                    revision: version,
+                    platform_id,
+                };
+                match self.containers.execute_workflow(run.actor,admin,id,action,step).await {
+                    Ok(()) => return Ok(Transition::Committed),
+                    Err(e) if matches!(e.kind,RuntimeErrorKind::PermissionDenied) => return Ok(Transition::Revoked),
+                    Err(e) if matches!(e.kind,RuntimeErrorKind::ResourceExhausted) => return Ok(Transition::Local),
+                    Err(e) if matches!(e.kind,RuntimeErrorKind::Conflict) => run.block(
+                        "The target changed or is already in use. Review the current workload and any steps targeting its parent.",
+                    ),
+                    Err(_) => run.block(
+                        "Could not start the lifecycle action. Check the target, Platform connection and current state.",
+                    ),
+                }
+            }
             NodeTarget::StackAction(id, action) => {
                 match self
                     .stacks
@@ -124,15 +151,39 @@ impl WorkflowService {
                     .build_result(run.actor, run.id, id, child)
                     .await?
             }
-            NodeTarget::StackAction(stack_id, action) => self
-                .store
-                .stack_state_status(run.actor, run.id, run.cursor, stack_id, child)
-                .await?
-                .map(|outcome| crate::Completion {
-                    outcome,
-                    output: (outcome == Outcome::Succeeded)
-                        .then_some(crate::StepOutput::StackAction { stack_id, action }),
-                }),
+            NodeTarget::StackAction(..)
+            | NodeTarget::DeploymentAction(..)
+            | NodeTarget::ContainerAction(..) => {
+                use crate::StepOutput;
+                let (id, output) = match target {
+                    NodeTarget::StackAction(stack_id, action) => {
+                        (stack_id, StepOutput::StackAction { stack_id, action })
+                    }
+                    NodeTarget::DeploymentAction(deployment_id, action) => (
+                        deployment_id,
+                        StepOutput::DeploymentAction {
+                            deployment_id,
+                            action,
+                        },
+                    ),
+                    NodeTarget::ContainerAction(platform_id, container_id, action) => (
+                        container_id,
+                        StepOutput::ContainerAction {
+                            platform_id,
+                            container_id,
+                            action,
+                        },
+                    ),
+                    _ => unreachable!(),
+                };
+                self.store
+                    .state_status(run.actor, run.id, run.cursor, id, child)
+                    .await?
+                    .map(|outcome| crate::Completion {
+                        outcome,
+                        output: (outcome == Outcome::Succeeded).then_some(output),
+                    })
+            }
             NodeTarget::Deployment(deployment_id) => {
                 self.store
                     .deployment_result(run.actor, deployment_id, child)
@@ -157,7 +208,8 @@ impl WorkflowService {
                 run.outcome = Outcome::Unconfirmed;
             }
             _ => run.block(match target {
-                NodeTarget::StackAction(..) => {
+                NodeTarget::DeploymentAction(..)|NodeTarget::ContainerAction(..)=>"The lifecycle action failed. Check the current container state.",
+NodeTarget::StackAction(..) => {
                     "Stack state change failed. Check Stack History and the current container states."
                 }
                 NodeTarget::GitSync(_) => "Git sync failed. Check the branch and credentials in Git Repository activities.",
@@ -173,6 +225,22 @@ impl WorkflowService {
             return Ok(());
         };
         match target {
+            NodeTarget::DeploymentAction(id, _) => self
+                .identity
+                .require_resource::<citadel_deployments::permissions::WriteDeployment>(p, id)
+                .await
+                .map_err(access)?,
+            NodeTarget::ContainerAction(id, ..) => self
+                .identity
+                .authorize_resource(
+                    p,
+                    citadel_primitives::ResourceType::Platform,
+                    id,
+                    citadel_primitives::PermissionLevel::Write,
+                    None,
+                )
+                .await
+                .map_err(access)?,
             NodeTarget::StackAction(id, _) => self
                 .identity
                 .require_resource::<citadel_stacks::permissions::ChangeStackState>(p, id)
@@ -233,13 +301,19 @@ impl WorkflowService {
             };
             if let Some(first) = definition.nodes[..index]
                 .iter()
-                .position(|n| n.same_target(node))
+                .position(|n| n.step() == node.step() && n.same_target(node))
             {
                 contracts[index] = contracts[first];
                 revisions.insert(index as i32, revisions[&(first as i32)]);
                 continue;
             }
             let version = match target {
+                NodeTarget::ContainerAction(platform, id, _) => {
+                    self.store.lifecycle_revision(id, Some(platform)).await?
+                }
+                NodeTarget::DeploymentAction(id, _) => {
+                    self.store.lifecycle_revision(id, None).await?
+                }
                 NodeTarget::GitSync(id) => self.store.git_revision(id).await?,
                 NodeTarget::Build(id) => {
                     self.builds

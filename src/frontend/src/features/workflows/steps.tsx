@@ -1,3 +1,4 @@
+import { isLifecycle } from './nodes';
 import { Elapsed } from '@/components/custom/timestamp';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { BuildOutput } from '@/features/builds/build-output';
@@ -21,7 +22,7 @@ import { cn } from '@/lib/utils';
 import { defaultNodes, nodeTitle, progress, describe, type Labels, type Node } from './nodes';
 
 export function operationId(run: WorkflowRunView, node: Node, index: number) {
-  if (node.kind === 'StackAction' || node.kind === 'GitSync') return;
+  if (isLifecycle(node) || node.kind === 'GitSync') return;
   if (node.kind === 'Backup') return run.backupRunId;
   if (node.kind === 'Deploy') return run.operationId;
   return run.nodeOperations?.[String(index)];
@@ -298,7 +299,7 @@ function StepEvidence({
                 : 'This step was skipped.';
     return <p className="text-muted-foreground">{text}</p>;
   }
-  if (node.kind !== 'Health' && node.kind !== 'Delay' && node.kind !== 'StackAction' && node.kind !== 'GitSync')
+  if (node.kind !== 'Health' && node.kind !== 'Delay' && !isLifecycle(node) && node.kind !== 'GitSync')
     return hasIssue ? null : (
       <p className="text-muted-foreground">
         {state === 'Running' ? 'Waiting for output…' : 'No saved output for this step.'}
