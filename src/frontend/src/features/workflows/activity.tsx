@@ -15,6 +15,9 @@ export default function WorkflowActivity({ event, snapshot }: Props) {
     references.flatMap((r) => (r.kind === kind && r.name ? [{ value: r.id, label: r.name }] : []));
   const catalog = {
     stacks: options('Stack'),
+    platforms: options('Platform'),
+    containers: [],
+    actionDeployments: options('Deployment'),
     actionStacks: options('Stack'),
     policies: options('BackupPolicy'),
     scripts: options('Script'),

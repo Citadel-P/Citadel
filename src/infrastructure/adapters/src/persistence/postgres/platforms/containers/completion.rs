@@ -235,6 +235,17 @@ pub(super) async fn finish(
         docker_node_id: row.get("dockernodeid"),
     })
     .collect();
+    let observed = match (&completion.container_patches[..], evidence) {
+        (
+            [patch],
+            ContainerCompletionEvidence::Clean
+            | ContainerCompletionEvidence::AcknowledgedWithFindings,
+        ) => patch.state.as_deref(),
+        _ => None,
+    };
+    crate::persistence::postgres::workflows::settle_lifecycle(&mut tx, claim, observed, false)
+        .await
+        .map_err(storage)?;
     tx.commit().await.map_err(storage)?;
     Ok(completion)
 }

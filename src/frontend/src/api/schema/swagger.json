@@ -15915,6 +15915,72 @@
         ],
         "type": "string"
       },
+      "LookupTarget": {
+        "properties": {
+          "builderKind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "contract": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScriptContractSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "defaultBranch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "platformId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "platformName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "description": "Last observed resource state, latest run status, or default branch sync status.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "statusAt": {
+            "description": "Completion time of the latest run or time of the default branch check, when available.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "ManagedSwarmServiceView": {
         "properties": {
           "appliedImageDigest": {
@@ -34349,6 +34415,24 @@
         ],
         "type": "object"
       },
+      "TargetPage": {
+        "properties": {
+          "hasMore": {
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LookupTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "hasMore"
+        ],
+        "type": "object"
+      },
       "TaskHistory": {
         "properties": {
           "containerProjectionId": {
@@ -36784,6 +36868,57 @@
           },
           {
             "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "deploymentId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "DeploymentAction"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "deploymentId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "containerId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "ContainerAction"
+                ],
+                "type": "string"
+              },
+              "platformId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "containerId",
+              "platformId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "kind": {
                 "enum": [
                   "Backup"
@@ -37307,6 +37442,57 @@
             },
             "required": [
               "stackId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "deploymentId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "DeploymentAction"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "deploymentId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "containerId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "ContainerAction"
+                ],
+                "type": "string"
+              },
+              "platformId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "containerId",
+              "platformId",
               "action",
               "kind"
             ],
@@ -63078,6 +63264,161 @@
           }
         ],
         "summary": "Look up accessible resources",
+        "tags": [
+          "Lookup"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
+        "x-citadel-setup-exempt": false
+      }
+    },
+    "/api/v1/lookup/targets": {
+      "get": {
+        "operationId": "lookupTargets",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "platformId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "JSON array of exact IDs or names",
+            "in": "query",
+            "name": "refs",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetPage"
+                }
+              }
+            },
+            "description": "Authorized targets"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Search eligible targets or resolve exact references",
         "tags": [
           "Lookup"
         ],

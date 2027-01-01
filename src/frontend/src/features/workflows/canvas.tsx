@@ -52,7 +52,7 @@ import {
   remove,
   width,
 } from './designer';
-import { describe, type Labels, progress, registry, type Kind, nodeTitle, isStackAction } from './nodes';
+import { describe, type Labels, progress, registry, type Kind, nodeTitle, isLifecycle, isStackAction } from './nodes';
 import '@xyflow/react/dist/style.css';
 import './canvas.css';
 import { StepActions } from './inspector';
@@ -353,7 +353,7 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
     const { x, y } = flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY });
     const { initial } = registry[type];
     const action = event.dataTransfer.getData(actionMime);
-    const node = initial.kind === 'StackAction' && isStackAction(action) ? { ...initial, action } : initial;
+    const node = isLifecycle(initial) && isStackAction(action) ? { ...initial, action } : initial;
     editor.add(node, after, { x: x - width / 2, y: y - height / 2 }, before);
   }
   function shortcut(e: KeyboardEvent) {

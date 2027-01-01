@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 26,
+  "schemaVersion": 27,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "d65fa674fbae2a9020da07aa2f999e9ff98ba517d95372363882fea637bb8760"
+    "sha256": "7452d86c398224c9d2966e42c4cf3c369588da6658703b2019675494c9244d16"
   },
   "migrations": [
     {
@@ -210,6 +210,14 @@
       "name": "workflow_git_sync",
       "file": "0026_workflow_git_sync.sql",
       "sha256": "637614da027a561265b18281f427488ccd60fba81dff8ba181876a519800dd7f",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0027",
+      "name": "workflow_lifecycle",
+      "file": "0027_workflow_lifecycle.sql",
+      "sha256": "835f6dcd30f779444560a504a2ddf2462901f3db60c53fee65d6ac8e916af534",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

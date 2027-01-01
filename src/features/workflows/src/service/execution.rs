@@ -28,6 +28,7 @@ pub(super) enum Transition {
 }
 
 pub struct WorkflowService {
+    pub containers: Arc<citadel_platforms::containers::ContainerMutationService>,
     pub git: Arc<citadel_git::GitRepositoryExecutionService>,
     pub builds: Arc<citadel_builds::BuildService>,
     pub scripts: Arc<citadel_scripts::ScriptService>,
@@ -395,6 +396,8 @@ impl WorkflowService {
                         }
                         Step::Script
                         | Step::StackAction
+                        | Step::DeploymentAction
+                        | Step::ContainerAction
                         | Step::GitSync
                         | Step::Build
                         | Step::Deployment => self.observe_node(run).await?,
@@ -457,6 +460,8 @@ impl WorkflowService {
             Step::Deploy | Step::Health => self.observe_release(run, admin).await,
             Step::Script
             | Step::StackAction
+            | Step::DeploymentAction
+            | Step::ContainerAction
             | Step::GitSync
             | Step::Build
             | Step::Deployment

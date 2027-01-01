@@ -37,7 +37,7 @@ export function isStackAction(value: unknown): value is WorkflowStackAction {
   return stackActions.some((action) => action === value);
 }
 
-export const stepGroups = ['Workloads', 'Data protection', 'Automation', 'Verification'] as const;
+export const stepGroups = ['Workloads', 'Lifecycle', 'Data protection', 'Automation', 'Verification'] as const;
 
 type NodeSpec<K extends Kind> = {
   group: (typeof stepGroups)[number];
@@ -52,7 +52,7 @@ type NodeSpec<K extends Kind> = {
   | {
       input: 'lifecycle';
       conflict: string;
-      catalog: 'actionStacks';
+      catalog: 'actionStacks' | 'actionDeployments' | 'containers';
       label: string;
       allLabel: string;
       unavailable: string;
@@ -90,8 +90,38 @@ export const registry = {
     yaml: 'deploy',
     help: 'Apply the saved Stack configuration after a verified backup.',
   },
+  DeploymentAction: {
+    group: 'Lifecycle',
+    color: resourceColor('deployments'),
+    title: 'Deployment action',
+    Icon: CitadelIcons.Deployment,
+    initial: { kind: 'DeploymentAction', deploymentId: '', action: WorkflowStackAction.Start },
+    input: 'lifecycle',
+    yaml: 'deploymentAction',
+    catalog: 'actionDeployments',
+    label: 'Deployment',
+    conflict: 'changes this Deployment',
+    allLabel: 'Standalone Deployments',
+    help: 'Control the current container of a Standalone Deployment.',
+    unavailable: 'Choose a Standalone Deployment you can control.',
+  },
+  ContainerAction: {
+    group: 'Lifecycle',
+    color: resourceColor('containers'),
+    title: 'Container action',
+    Icon: CitadelIcons.Container,
+    initial: { kind: 'ContainerAction', platformId: '', containerId: '', action: WorkflowStackAction.Start },
+    input: 'lifecycle',
+    yaml: 'containerAction',
+    catalog: 'containers',
+    label: 'Container',
+    conflict: 'controls this Container',
+    allLabel: 'Containers on this Platform',
+    help: 'Targets this exact container. If it is replaced, select its replacement before the next run.',
+    unavailable: 'Choose an available Container on this Platform.',
+  },
   StackAction: {
-    group: 'Workloads',
+    group: 'Lifecycle',
     color: resourceColor('stacks'),
     title: 'Stack action',
     Icon: CitadelIcons.Stack,
@@ -195,11 +225,28 @@ export const registry = {
 export const defaultNodes = [registry.Backup.initial, registry.Deploy.initial, registry.Health.initial];
 export const singleton = (kind: Kind) => registry[kind].input === 'backup' || registry[kind].input === 'stack';
 
+export const lifecycleKinds = ['DeploymentAction', 'StackAction', 'ContainerAction'] as const;
+export type LifecycleNode = Extract<Node, { kind: (typeof lifecycleKinds)[number] }>;
+export function isLifecycle(node: Node): node is LifecycleNode {
+  return registry[node.kind].input === 'lifecycle';
+}
 export function nodeTitle(node: Node) {
-  return node.kind === 'StackAction' ? node.action + ' Stack' : registry[node.kind].title;
+  return isLifecycle(node) ? node.action + ' ' + registry[node.kind].label : registry[node.kind].title;
 }
 
 export function nodeTarget(node: Node) {
+  if (node.kind === 'DeploymentAction')
+    return {
+      spec: registry.DeploymentAction,
+      id: node.deploymentId,
+      select: (deploymentId: string) => ({ ...node, deploymentId }),
+    };
+  if (node.kind === 'ContainerAction')
+    return {
+      spec: registry.ContainerAction,
+      id: node.containerId,
+      select: (containerId: string) => ({ ...node, containerId }),
+    };
   if (node.kind === 'StackAction')
     return {
       spec: registry.StackAction,
@@ -327,11 +374,12 @@ export function stepIssues(
         id,
         spec: { label: resource, conflict },
       } = target;
+      if (node.kind === 'ContainerAction' && !node.platformId) return 'Choose a Platform.';
       if (!id) return 'Choose a ' + resource + '.';
-      if (node.kind === 'StackAction' && !isStackAction(node.action)) return 'Choose a Stack action.';
+      if (isLifecycle(node) && !isStackAction(node.action)) return 'Choose a lifecycle action.';
       if (node.kind === 'StackAction' && id === protectedStackId)
         return 'Back up already protects this Stack. Choose a different Stack for this action.';
-      const key = node.kind + ':' + id;
+      const key = (node.kind === 'DeploymentAction' ? 'Deployment' : node.kind) + ':' + id;
       const previous = repeated.get(key) ?? [];
       if (node.kind === 'GitSync' && previous.length) return 'Sync each Git Repository only once per workflow.';
       if (node.kind === 'Build' && previous.length) return 'Choose a different Build Project for each Build step.';

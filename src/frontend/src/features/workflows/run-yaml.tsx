@@ -9,6 +9,9 @@ export default function RunYaml({ definition, expanded }: { definition: Workflow
     () =>
       workflowYaml(definition, {
         stacks: [],
+        platforms: [],
+        containers: [],
+        actionDeployments: [],
         actionStacks: [],
         scripts: [],
         gitRepositories: [],

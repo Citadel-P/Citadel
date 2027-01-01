@@ -1,3 +1,4 @@
+pub mod targets;
 use crate::LookupResourceType as Kind;
 use citadel_primitives::ActorId;
 use futures_util::future::BoxFuture;
@@ -124,6 +125,11 @@ pub enum LookupResult {
 }
 
 pub trait LookupReader: Send + Sync {
+    fn targets<'a>(
+        &'a self,
+        caller: &'a LookupCaller,
+        request: &'a targets::TargetQuery,
+    ) -> BoxFuture<'a, Result<Vec<targets::Target>, LookupError>>;
     fn lookup<'a>(
         &'a self,
         caller: &'a LookupCaller,

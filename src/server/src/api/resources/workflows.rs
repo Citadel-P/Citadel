@@ -165,6 +165,18 @@ pub enum WorkflowNodeSchema {
         stack_id: Uuid,
         action: WorkflowStackAction,
     },
+    DeploymentAction {
+        #[serde(rename = "deploymentId")]
+        deployment_id: Uuid,
+        action: WorkflowStackAction,
+    },
+    ContainerAction {
+        #[serde(rename = "containerId")]
+        container_id: Uuid,
+        #[serde(rename = "platformId")]
+        platform_id: Uuid,
+        action: WorkflowStackAction,
+    },
     Backup {},
     Deploy {},
     Health {},
@@ -561,6 +573,18 @@ pub enum WorkflowStepOutput {
     StackAction {
         #[serde(rename = "stackId")]
         stack_id: Uuid,
+        action: WorkflowStackAction,
+    },
+    DeploymentAction {
+        #[serde(rename = "deploymentId")]
+        deployment_id: Uuid,
+        action: WorkflowStackAction,
+    },
+    ContainerAction {
+        #[serde(rename = "containerId")]
+        container_id: Uuid,
+        #[serde(rename = "platformId")]
+        platform_id: Uuid,
         action: WorkflowStackAction,
     },
     Backup {

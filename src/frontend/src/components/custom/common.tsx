@@ -65,13 +65,26 @@ import {
   FileBraces,
   X,
 } from 'lucide-react';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { Link } from 'react-router';
 import { isPlatformPaused } from '@/lib/resource-capabilities';
 import { Badge } from '../ui/badge';
 import { MultiSelect, MultiSelectOption } from '../ui/multi-select';
 import { useFormFieldAccessibility } from './form-field-accessibility';
 import { getStateIconAppearance, StateIndicator } from './state-indicator';
+import { statusIconClass, type StatusTone } from './status-tone';
+import type { StatusStyle } from './status-resolver';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { useCommandState } from 'cmdk';
 
 export const OverflowCountBadge = ({
   count,
@@ -183,8 +196,43 @@ const getLookupResourceName = (type: LookupResourceType | undefined) => {
 
 type SelectorIcon = React.ComponentType<{ className?: string }>;
 
-function ResourceSelectorIcon({ icon: Icon, className }: { icon?: SelectorIcon; className?: string }) {
-  return Icon ? <Icon aria-hidden className={cn('size-4 shrink-0', className)} /> : null;
+function ResourceSelectorIcon({
+  icon: Icon,
+  tone,
+  className,
+}: {
+  icon?: SelectorIcon;
+  tone?: StatusTone;
+  className?: string;
+}) {
+  return Icon ? <Icon aria-hidden className={cn('size-4 shrink-0', tone && statusIconClass[tone], className)} /> : null;
+}
+
+// cmdk keeps DOM focus on the search input while arrow keys move the active option.
+function OptionStatusIcon({
+  id,
+  icon,
+  status,
+  onEscape,
+}: {
+  id: string;
+  icon?: SelectorIcon;
+  status: StatusStyle;
+  onEscape: () => void;
+}) {
+  const active = useCommandState((state) => state.value === id);
+  const element = <ResourceSelectorIcon icon={icon} tone={status.tone} className="mt-0.5" />;
+  if (!active) return element;
+  return (
+    <Tooltip defaultOpen disableHoverableContent>
+      <TooltipTrigger asChild>
+        <span className="inline-flex">{element}</span>
+      </TooltipTrigger>
+      <TooltipContent side="left" hideWhenDetached className="pointer-events-none" onEscapeKeyDown={onEscape}>
+        {status.tooltip}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 export function ResourceSelectorField<T extends { id: string; name: string }>({
@@ -197,6 +245,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   items: providedItems,
   renderItem,
   getIcon,
+  getStatus,
   disabled,
   align = 'start',
   placeholder,
@@ -215,6 +264,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   matchTriggerWidth,
   createAction,
   isItemDisabled,
+  remote,
 }: {
   id?: string;
   'aria-label'?: string;
@@ -223,6 +273,7 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   onSelect?: (item: T | undefined) => void;
   renderItem?: (item: T) => ReactNode;
   getIcon?: (item: T) => SelectorIcon | undefined;
+  getStatus?: (item: T) => StatusStyle | undefined;
   disabled?: boolean;
   align?: 'start' | 'center' | 'end';
   placeholder?: string;
@@ -242,6 +293,8 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   matchTriggerWidth?: boolean;
   createAction?: { label: string; onSelect: () => void };
   isItemDisabled?: (item: T) => boolean;
+  /** A remote search owns filtering and ordering across pages. */
+  remote?: { more?: () => void; busy: boolean };
 } & ({ targetType: LookupResourceType; items?: T[] } | { targetType?: never; items: T[] })) {
   const accessibility = useFormFieldAccessibility();
   const [open, setOpen] = useState(false);
@@ -283,7 +336,9 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
       ? items.find((i) => i.id === selected || (i as unknown as { dockerImageId?: string }).dockerImageId === selected)
       : selected;
 
-  const filtered = filterBySplit(items, search, (i) => i.name).sort((a, b) => a.name.localeCompare(b.name));
+  const filtered = remote
+    ? items
+    : filterBySplit(items, search, (i) => i.name).sort((a, b) => a.name.localeCompare(b.name));
   const grouped = useMemo(() => {
     const entries = new Map<string, T[]>();
     for (const item of filtered) {
@@ -297,6 +352,10 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
 
   const changeOpen = (next: boolean) => {
     setOpen(next);
+    if (remote && !next) {
+      setSearch('');
+      onSearchChange?.('');
+    }
     onOpenChange?.(next);
   };
   const handleSelect = (item: T | undefined) => {
@@ -309,37 +368,65 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
   }, [open, selectedItem, measure]);
 
   const defaultDisplay = (item: T | undefined) => (item?.name == '' ? `<id=${item?.id}>` : item?.name);
+  const selectedStatus = selectedItem && !loadingMessage ? getStatus?.(selectedItem) : undefined;
+  const statusId = useId();
+  const describedBy = [accessibility?.describedBy, selectedStatus && statusId].filter(Boolean).join(' ') || undefined;
+  const trigger = (
+    <PopoverTrigger asChild>
+      <Button
+        id={id}
+        ref={triggerRef as any}
+        disabled={disabled || !!loadingMessage}
+        variant="outline"
+        role="combobox"
+        aria-busy={!!loadingMessage}
+        aria-expanded={open}
+        aria-label={ariaLabel ?? accessibility?.label}
+        aria-describedby={describedBy}
+        aria-invalid={accessibility?.invalid || undefined}
+        data-placeholder={selectedItem || clearSelected ? undefined : ''}
+        className={cn(
+          'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground disabled:bg-muted shadow-xs',
+          loadingMessage && 'disabled:opacity-100',
+          className,
+        )}>
+        {!loadingMessage && selectedItem && getIcon && (
+          <ResourceSelectorIcon icon={getIcon(selectedItem)} tone={selectedStatus?.tone} />
+        )}
+        <span
+          className="min-w-0 flex-1 truncate text-left"
+          title={selectedStatus ? undefined : (loadingMessage ?? defaultDisplay(selectedItem))}>
+          {loadingMessage ?? defaultDisplay(selectedItem) ?? placeholder}
+        </span>
+        {loadingMessage ? (
+          <LoaderCircle aria-hidden className="size-4 shrink-0 text-primary motion-safe:animate-spin" />
+        ) : (
+          <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+        )}
+      </Button>
+    </PopoverTrigger>
+  );
   return (
     <Popover open={open} onOpenChange={changeOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          id={id}
-          ref={triggerRef as any}
-          disabled={disabled || !!loadingMessage}
-          variant="outline"
-          role="combobox"
-          aria-busy={!!loadingMessage}
-          aria-expanded={open}
-          aria-label={ariaLabel ?? accessibility?.label}
-          aria-describedby={accessibility?.describedBy}
-          aria-invalid={accessibility?.invalid || undefined}
-          data-placeholder={selectedItem || clearSelected ? undefined : ''}
-          className={cn(
-            'flex justify-between gap-2 w-full max-w-lg font-normal data-placeholder:text-muted-foreground disabled:bg-muted shadow-xs',
-            loadingMessage && 'disabled:opacity-100',
-            className,
-          )}>
-          {!loadingMessage && selectedItem && getIcon && <ResourceSelectorIcon icon={getIcon(selectedItem)} />}
-          <span className="min-w-0 flex-1 truncate text-left" title={loadingMessage ?? defaultDisplay(selectedItem)}>
-            {loadingMessage ?? defaultDisplay(selectedItem) ?? placeholder}
-          </span>
-          {loadingMessage ? (
-            <LoaderCircle aria-hidden className="size-4 shrink-0 text-primary motion-safe:animate-spin" />
-          ) : (
-            <ChevronDown className="h-4 w-4 shrink-0 opacity-60" />
+      {selectedStatus && (
+        <span hidden id={statusId}>
+          {selectedStatus.tooltip}
+        </span>
+      )}
+      {getStatus ? (
+        <Tooltip delayDuration={300}>
+          <TooltipTrigger asChild aria-describedby={describedBy}>
+            {trigger}
+          </TooltipTrigger>
+          {!open && selectedStatus && (
+            <TooltipContent>
+              {defaultDisplay(selectedItem)} · {selectedStatus.tooltip}
+            </TooltipContent>
           )}
-        </Button>
-      </PopoverTrigger>
+        </Tooltip>
+      ) : (
+        trigger
+      )}
 
       <PopoverContent
         align={align}
@@ -378,14 +465,26 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
               <CommandGroup key={group || '__ungrouped__'} heading={group || undefined}>
                 {groupItems.map((item) => {
                   const isSelected = selectedItem?.id === item.id;
+                  const status = getStatus?.(item);
                   return (
                     <CommandItem
                       key={item.id}
+                      aria-description={status?.tooltip}
                       disabled={isItemDisabled?.(item)}
                       value={item.id}
                       onSelect={() => handleSelect(item)}
                       className="flex items-start justify-between cursor-pointer my-0.5 px-2 py-2 rounded-sm">
-                      {getIcon && <ResourceSelectorIcon icon={getIcon(item)} className="mt-0.5" />}
+                      {getIcon &&
+                        (status ? (
+                          <OptionStatusIcon
+                            id={item.id}
+                            icon={getIcon(item)}
+                            status={status}
+                            onEscape={() => changeOpen(false)}
+                          />
+                        ) : (
+                          <ResourceSelectorIcon icon={getIcon(item)} className="mt-0.5" />
+                        ))}
                       <div className="min-w-0 flex-1">{renderItem?.(item) ?? <span>{defaultDisplay(item)}</span>}</div>
                       <Check className={cn('h-4 w-4 transition-opacity', isSelected ? 'opacity-100' : 'opacity-0')} />
                     </CommandItem>
@@ -393,6 +492,13 @@ export function ResourceSelectorField<T extends { id: string; name: string }>({
                 })}
               </CommandGroup>
             ))}
+            {remote?.more && (
+              <CommandGroup className="border-t">
+                <CommandItem value="__more__" disabled={remote.busy} onSelect={remote.more}>
+                  {remote.busy ? 'Loading…' : 'Load more'}
+                </CommandItem>
+              </CommandGroup>
+            )}
             {createAction && (
               <CommandGroup className="border-t">
                 <CommandItem

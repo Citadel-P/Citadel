@@ -98,7 +98,7 @@ fn read(r: PgRow) -> Result<Run, Error> {
     })
 }
 impl WorkflowRepository for PostgresWorkflows {
-    fn stack_state_status<'a>(
+    fn state_status<'a>(
         &'a self,
         actor: ActorId,
         run: Uuid,
@@ -109,12 +109,17 @@ impl WorkflowRepository for PostgresWorkflows {
         Box::pin(async move {
             let row = sqlx::query_scalar::<_, Option<String>>(
                 "SELECT CASE WHEN c.outcome IS NULL AND NOT EXISTS (
-                    SELECT FROM stacks s WHERE s.id=c.targetid AND s.controlstate='Processing'
+                    SELECT FROM stacks s WHERE c.kind='StackAction' AND s.id=c.targetid AND s.controlstate='Processing'
                         AND s.stateoperationid::text=c.operationid AND s.controltriggeredby=w.actorid
+                    UNION ALL SELECT FROM containers t
+                    WHERE c.kind IN ('DeploymentAction','ContainerAction')
+                      AND t.containeroperationid=c.operationid::uuid AND t.controltriggeredby=w.actorid
+                      AND ((c.kind='ContainerAction' AND t.id=c.targetid)
+                        OR (c.kind='DeploymentAction' AND t.deploymentid=c.targetid))
                 ) THEN 'Unconfirmed' ELSE c.outcome END
                 FROM workflowstepclaims c JOIN workflowruns w ON w.id=c.runid
                  WHERE c.runid=$1 AND c.nodeindex=$2 AND c.operationid=$3 AND c.targetid=$4
-                   AND c.kind='StackAction' AND w.actorid=$5",
+                   AND c.kind IN ('StackAction','DeploymentAction','ContainerAction') AND c.kind=w.plan->'definition'->'nodes'->c.nodeindex->>'kind' AND w.actorid=$5",
             )
             .bind(run)
             .bind(index)
@@ -133,6 +138,18 @@ impl WorkflowRepository for PostgresWorkflows {
         })
     }
 
+    fn lifecycle_revision(&self, id: Uuid, platform: Option<Uuid>) -> ResultOf<'_, i64> {
+        Box::pin(async move {
+            // Container UUIDs identify immutable inventory entries. Their row versions
+            // advance on unrelated observations, so only Deployment definitions are pinned.
+            let query = if let Some(platform) = platform {
+                sqlx::query_scalar("SELECT 0::bigint FROM containers WHERE id=$1 AND platformid=$2 AND NOT issystem AND NOT isswarmtask").bind(id).bind(platform)
+            } else {
+                sqlx::query_scalar("SELECT d.rowversion FROM deployments d JOIN platforms p ON p.id=d.platformid WHERE d.id=$1 AND p.platformdescriptor->>'$type'='Docker'").bind(id)
+            };
+            query.fetch_optional(&self.0).await.map_err(storage)?.ok_or(Error::Invalid("Choose an available Standalone Deployment or a non-system Container outside Swarm tasks."))
+        })
+    }
     fn git_revision(&self, repository: Uuid) -> ResultOf<'_, i64> {
         Box::pin(async move {
             sqlx::query_scalar("SELECT rowversion FROM gitrepositories WHERE id=$1")

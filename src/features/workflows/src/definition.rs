@@ -28,6 +28,15 @@ pub enum Node {
         stack_id: Uuid,
         action: citadel_stacks::StackAction,
     },
+    DeploymentAction {
+        deployment_id: Uuid,
+        action: citadel_stacks::StackAction,
+    },
+    ContainerAction {
+        container_id: Uuid,
+        platform_id: Uuid,
+        action: citadel_stacks::StackAction,
+    },
     Delay {
         seconds: u32,
     },
@@ -39,6 +48,8 @@ pub(crate) enum NodeTarget {
     GitSync(Uuid),
     Build(Uuid),
     Deployment(Uuid),
+    DeploymentAction(Uuid, citadel_stacks::StackAction),
+    ContainerAction(Uuid, Uuid, citadel_stacks::StackAction),
     StackAction(Uuid, citadel_stacks::StackAction),
 }
 
@@ -55,6 +66,19 @@ impl Node {
             }
             Self::GitSync { git_repository_id } => Some(NodeTarget::GitSync(git_repository_id)),
             Self::Build { build_project_id } => Some(NodeTarget::Build(build_project_id)),
+            Self::ContainerAction {
+                platform_id,
+                container_id,
+                action,
+            } => Some(NodeTarget::ContainerAction(
+                platform_id,
+                container_id,
+                action,
+            )),
+            Self::DeploymentAction {
+                deployment_id,
+                action,
+            } => Some(NodeTarget::DeploymentAction(deployment_id, action)),
             Self::Deployment { deployment_id } => Some(NodeTarget::Deployment(deployment_id)),
             Self::Backup {} | Self::Deploy {} | Self::Health {} | Self::Delay { .. } => None,
         }
@@ -65,6 +89,24 @@ impl Node {
             (Self::StackAction { stack_id: a, .. }, Self::StackAction { stack_id: b, .. }) => {
                 a == b
             }
+            (
+                Self::Deployment { deployment_id: a }
+                | Self::DeploymentAction {
+                    deployment_id: a, ..
+                },
+                Self::Deployment { deployment_id: b }
+                | Self::DeploymentAction {
+                    deployment_id: b, ..
+                },
+            ) => a == b,
+            (
+                Self::ContainerAction {
+                    container_id: a, ..
+                },
+                Self::ContainerAction {
+                    container_id: b, ..
+                },
+            ) => a == b,
             _ => self == other,
         }
     }
@@ -99,7 +141,16 @@ impl Node {
                     return Err(Invalid("Select a Build Project."));
                 }
             }
-            Node::Deployment { deployment_id } => {
+            Node::ContainerAction {
+                platform_id,
+                container_id,
+                ..
+            } => {
+                if platform_id.is_nil() || container_id.is_nil() {
+                    return Err(Invalid("Select a Platform and a Container."));
+                }
+            }
+            Node::DeploymentAction { deployment_id, .. } | Node::Deployment { deployment_id } => {
                 if deployment_id.is_nil() {
                     return Err(Invalid("Select a Deployment."));
                 }
@@ -118,6 +169,8 @@ impl Node {
             Self::Build { .. } => Step::Build,
             Self::Deployment { .. } => Step::Deployment,
             Self::StackAction { .. } => Step::StackAction,
+            Self::DeploymentAction { .. } => Step::DeploymentAction,
+            Self::ContainerAction { .. } => Step::ContainerAction,
             Self::Delay { .. } => Step::Delay,
         }
     }
@@ -206,7 +259,10 @@ impl Definition {
             .enumerate()
             .filter_map(|(i, node)| {
                 node.target()?;
-                (!self.nodes[..i].iter().any(|n| n.same_target(node))).then_some(node)
+                (!self.nodes[..i]
+                    .iter()
+                    .any(|n| n.step() == node.step() && n.same_target(node)))
+                .then_some(node)
             })
     }
 
@@ -273,7 +329,21 @@ impl Definition {
         }
         let mut stack_steps = vec![];
 
+        let mut inventory = std::collections::BTreeMap::new();
         for node in &self.nodes {
+            if let Node::ContainerAction {
+                platform_id,
+                container_id,
+                ..
+            } = node
+                && inventory
+                    .insert(container_id, platform_id)
+                    .is_some_and(|previous| previous != platform_id)
+            {
+                return Err(Invalid(
+                    "Select the same Platform for each use of a Container.",
+                ));
+            }
             if matches!(node, Node::StackAction { stack_id, .. } if Some(*stack_id) == self.targets.stack)
             {
                 return Err(Invalid(
@@ -415,5 +485,19 @@ impl Run {
             self.step = previous;
             self.outcome = Outcome::Succeeded;
         }
+    }
+}
+
+pub fn container_command(
+    action: citadel_stacks::StackAction,
+) -> citadel_platforms::containers::ContainerAction {
+    use citadel_platforms::containers::ContainerAction as C;
+    use citadel_stacks::StackAction as A;
+    match action {
+        A::Start => C::Start,
+        A::Stop => C::Stop,
+        A::Restart => C::Restart,
+        A::Pause => C::Pause,
+        A::Resume => C::Unpause,
     }
 }

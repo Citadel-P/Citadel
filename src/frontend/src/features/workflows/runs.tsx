@@ -33,7 +33,7 @@ export function useRunLabels(run: WorkflowRunView) {
   const nodes = run.definition?.nodes ?? [];
   const resources = useWorkflowTargets(!!run.stackId, !!run.backupPolicyId, nodes);
   const { stackList, policyList } = resources;
-  const targets = useNodeTargets(nodes, resources);
+  const targets = useNodeTargets(nodes);
   return {
     targets,
     stack: stackList.find((s) => s.id === run.stackId)?.name ?? 'Stack unavailable',

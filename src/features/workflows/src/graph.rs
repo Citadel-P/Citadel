@@ -156,7 +156,11 @@ impl Definition {
                         ));
                     }
                 }
-                Node::Script { .. } | Node::StackAction { .. } | Node::Deployment { .. } => {
+                Node::DeploymentAction { .. }
+                | Node::ContainerAction { .. }
+                | Node::Script { .. }
+                | Node::StackAction { .. }
+                | Node::Deployment { .. } => {
                     if self.nodes[..i]
                         .iter()
                         .enumerate()
@@ -165,7 +169,12 @@ impl Definition {
                         return Err(Invalid(
                             if matches!(self.nodes[i], Node::StackAction { .. }) {
                                 "Connect changes to the same Stack in sequence."
-                            } else if matches!(self.nodes[i], Node::Deployment { .. }) {
+                            } else if matches!(self.nodes[i], Node::ContainerAction { .. }) {
+                                "Connect changes to the same Container in sequence."
+                            } else if matches!(
+                                self.nodes[i],
+                                Node::DeploymentAction { .. } | Node::Deployment { .. }
+                            ) {
                                 "Connect repeated changes to the same Deployment in sequence."
                             } else {
                                 "Connect repeated uses of the same Script in sequence."

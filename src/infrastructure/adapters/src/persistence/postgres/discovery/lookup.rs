@@ -112,7 +112,15 @@ impl PostgresLookupStore {
     }
 }
 
+use super::targets;
 impl LookupReader for PostgresLookupStore {
+    fn targets<'a>(
+        &'a self,
+        caller: &'a LookupCaller,
+        request: &'a citadel_discovery::lookup::targets::TargetQuery,
+    ) -> BoxFuture<'a, Result<Vec<citadel_discovery::lookup::targets::Target>, LookupError>> {
+        Box::pin(targets::read(&self.pool, caller, request))
+    }
     fn lookup<'a>(
         &'a self,
         caller: &'a LookupCaller,
@@ -347,6 +355,6 @@ fn metadata(
         active,
     ))
 }
-fn storage(error: sqlx::Error) -> LookupError {
+pub(super) fn storage(error: sqlx::Error) -> LookupError {
     LookupError::Storage(error.to_string())
 }

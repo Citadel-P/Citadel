@@ -20,7 +20,10 @@ impl Run {
                 NodeTarget::Script(id) => ("Script", id),
                 NodeTarget::GitSync(id) => ("GitRepository", id),
                 NodeTarget::Build(id) => ("Build", id),
-                NodeTarget::Deployment(id) => ("Deployment", id),
+                NodeTarget::ContainerAction(..) => ("Workflow", definition.id),
+                NodeTarget::DeploymentAction(id, _) | NodeTarget::Deployment(id) => {
+                    ("Deployment", id)
+                }
             });
         let first = targets.next()?;
         Some(if targets.any(|target| target != first) {

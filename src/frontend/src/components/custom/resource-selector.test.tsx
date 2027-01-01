@@ -4,6 +4,37 @@ import { LookupResourceType } from '@/api/generated/api.types';
 import { renderCitadel } from '@/test/render-citadel';
 import { server } from '@/test/server';
 import { ResourceSelectorField } from './common';
+import { Box } from 'lucide-react';
+import { resolveStatus } from './status-resolver';
+
+it('reveals the highlighted target status with the keyboard without disabling stopped resources', async () => {
+  const onSelect = vi.fn();
+  const items = [
+    { id: 'a', name: 'api', status: 'running' },
+    { id: 'b', name: 'worker', status: 'exited' },
+  ];
+  const { user } = renderCitadel(
+    <ResourceSelectorField
+      items={items}
+      selected={items[0]}
+      allowClear={false}
+      getIcon={() => Box}
+      getStatus={(row) => resolveStatus(row.status, false, 'container')}
+      onSelect={onSelect}
+    />,
+  );
+  await user.click(screen.getByRole('combobox'));
+  await user.keyboard('{ArrowDown}');
+  expect(screen.getByRole('option', { name: 'worker' })).toHaveAccessibleDescription('Exited');
+  // jsdom has no layout, so Radix marks the floating layer as detached.
+  expect(await screen.findByRole('tooltip', { hidden: true })).toHaveTextContent('Exited');
+  await user.keyboard('{Enter}');
+  expect(onSelect).toHaveBeenCalledWith(items[1]);
+  await user.click(screen.getByRole('combobox'));
+  await user.keyboard('{ArrowDown}{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(onSelect).toHaveBeenCalledTimes(1);
+});
 
 it.each([
   [LookupResourceType.GitRepository, 'Search Git Repositories'],

@@ -187,7 +187,27 @@ transaction as the native claim and parent link. Recovery observes that
 child. Missing evidence of completion leaves the outcome unconfirmed.
 Cancellation prevents new work and waits for accepted work to settle.
 
-A Stack state change or Deployment Apply advances later pins on the same
+The [target lookup](../../src/infrastructure/adapters/src/persistence/postgres/discovery/targets.rs)
+filters permissions and action eligibility in SQL before paging. Browsing
+Containers requires a Platform. Loading saved graphs can resolve exact
+inventory UUIDs across authorized Platforms. Script reference resolution
+includes public contracts and default names. Search excludes Script code
+and argument values. Both search and exact reference reads include a status
+hint from the stored projection. Stack targets use the current release for
+Platform and state. Stale Container observations and workloads on unavailable
+Platforms show unknown. Script and Build lookups select the latest run by
+queue time and ID. Git uses the default branch check. These hints never
+change action eligibility or the saved workflow.
+
+Deployment and Container actions use the [native container claim](../../src/infrastructure/adapters/src/persistence/postgres/platforms/containers/repository.rs).
+Direct targets pin an inventory UUID on a Platform. Unrelated inventory
+refreshes do not invalidate that identity. The claim rejects changes to a
+container whose parent is another target in the run. Recovery without
+acknowledgment is unconfirmed even when the observed state matches.
+[Database regressions](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs)
+exercise scoped browsing and atomic operation linkage.
+
+A Stack state change, Deployment state change or Deployment Apply advances later pins on the same
 target only when the exact claim settles with a known outcome and its two
 version increments account for the entire change. An intervening write
 leaves the later pin stale. A changed parent version forces a dispatcher
@@ -282,7 +302,7 @@ the verification path take priority over unrelated waiting work.
 a pending request atomically with the run insert. Optional coordinates include Start and one entry per action.
 Core validates the path and position bounds separately. Positions have
 no execution semantics. A definition needs 1–32 actions including at
-least one backup, Stack action, Script or Deployment. Only a definition with a backup
+least one backup, lifecycle action, Git sync, Build, Script or Deployment. Only a definition with a backup
 has a shared Stack and policy. Stack Apply still requires one preceding backup
 and one subsequent health verification. Scripts, Deployments and delays
 can be interleaved. Admission locks the saved definition and checks for

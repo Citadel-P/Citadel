@@ -36,7 +36,7 @@ export function RunAgain({
     saved;
   const needsStack = !!stackId;
   const targets = useWorkflowTargets(needsStack, needsStack, saved.nodes);
-  const nodes = useNodeTargets(saved.nodes, targets);
+  const nodes = useNodeTargets(saved.nodes);
   const [reviewed, setReviewed] = useState<ReviewedTargets>();
   if (needsStack && !reviewed && !targets.pending && !targets.failed)
     setReviewed(targets.review(stackId, backupPolicyId ?? ''));
@@ -53,7 +53,7 @@ export function RunAgain({
     },
     targets,
     history,
-    { needsStack, reviewed, editing: true },
+    { needsStack, reviewed, editing: true, actionNames: nodes.names.actionStacks },
   );
   const alerts = useWorkflowAlerts(settings.input, true);
   const labels = {

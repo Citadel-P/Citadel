@@ -111,13 +111,13 @@ impl ContainerRepository for PostgresContainerRepository {
             Ok(resolved)
         })
     }
-    fn claim_selection<'a>(
+    fn claim_scoped<'a>(
         &'a self,
         actor: ActorId,
         administrator: bool,
         ids: &'a [Uuid],
         action: ContainerAction,
-        selection: ContainerSelectionKind,
+        (selection, workflow): (ContainerSelectionKind, Option<WorkflowSelection>),
     ) -> BoxFuture<'a, Result<ContainerClaim, RuntimeCapabilityError>> {
         Box::pin(async move {
             // Fence ACL mutations before opening a SQL transaction. Cold cache
@@ -316,6 +316,33 @@ impl ContainerRepository for PostgresContainerRepository {
                 }
             }
             let operation_id = Uuid::now_v7();
+            if let Some(step) = workflow {
+                if ids.len() != 1
+                    || step.platform_id.is_some()
+                        != (selection == ContainerSelectionKind::Containers)
+                {
+                    return Err(conflict());
+                }
+                let target = if step.platform_id.is_some() {
+                    ids[0]
+                } else {
+                    selected_deployments[0]
+                };
+                if !crate::persistence::postgres::workflows::link_lifecycle(
+                    &mut tx,
+                    actor,
+                    administrator,
+                    step,
+                    target,
+                    operation_id,
+                    action,
+                )
+                .await
+                .map_err(storage)?
+                {
+                    return Err(conflict());
+                }
+            }
             let deployment_ids = deployments.iter().copied().collect();
             let stack_ids = stacks.iter().copied().collect();
             for (table, targets) in [
@@ -437,6 +464,14 @@ impl ContainerRepository for PostgresContainerRepository {
                     .bind(claim.operation_id).bind(ids).bind(times).execute(&mut *tx).await.map_err(storage)?;
             }
             clear_control(&mut tx, claim.operation_id).await?;
+            crate::persistence::postgres::workflows::settle_lifecycle(
+                &mut tx,
+                claim.operation_id,
+                None,
+                true,
+            )
+            .await
+            .map_err(storage)?;
             tx.commit().await.map_err(storage)
         })
     }
@@ -453,6 +488,9 @@ impl ContainerRepository for PostgresContainerRepository {
             sqlx::query("UPDATE stackreleases r SET status='Unknown' FROM stacks s WHERE s.containeroperationid=$1 AND r.id=s.currentstackreleaseid").bind(claim).execute(&mut *tx).await.map_err(storage)?;
             sqlx::query("UPDATE containers SET projectionstalesince=COALESCE(projectionstalesince,$2),projectionstalereason='Container operation could not be verified on its owning node.' WHERE containeroperationid=$1").bind(claim).bind(chrono::Utc::now().timestamp()).execute(&mut *tx).await.map_err(storage)?;
             clear_control(&mut tx, claim).await?;
+            crate::persistence::postgres::workflows::settle_lifecycle(&mut tx, claim, None, false)
+                .await
+                .map_err(storage)?;
             tx.commit().await.map_err(storage)?;
             Ok(())
         })

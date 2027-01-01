@@ -153,6 +153,8 @@ impl Run {
                     | Step::Deployment
                     | Step::Script
                     | Step::StackAction
+                    | Step::DeploymentAction
+                    | Step::ContainerAction
             )
             && !self.awaiting_child()
     }
@@ -181,9 +183,13 @@ impl Run {
         let claimed = match step {
             Step::Backup => self.backup.is_some(),
             Step::Deploy => self.operation.is_some(),
-            Step::GitSync | Step::Build | Step::Deployment | Step::StackAction | Step::Script => {
-                self.children.contains_key(&(index as i32))
-            }
+            Step::GitSync
+            | Step::Build
+            | Step::Deployment
+            | Step::StackAction
+            | Step::DeploymentAction
+            | Step::ContainerAction
+            | Step::Script => self.children.contains_key(&(index as i32)),
             Step::Delay => state.resume_at.is_some_and(|at| at <= Utc::now()),
             Step::Health => true,
             Step::Notify | Step::Delivering => false,

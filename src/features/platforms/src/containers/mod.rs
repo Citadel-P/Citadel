@@ -200,6 +200,14 @@ pub enum ContainerCompletionEvidence {
     Reconciled,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct WorkflowSelection {
+    pub run: Uuid,
+    pub index: i32,
+    pub revision: i64,
+    /// Present only for direct inventory selection.
+    pub platform_id: Option<Uuid>,
+}
 pub trait ContainerRepository: Send + Sync {
     fn finish_claim<'a>(
         &'a self,
@@ -249,6 +257,16 @@ pub trait ContainerRepository: Send + Sync {
         ids: &'a [Uuid],
         action: ContainerAction,
         selection: ContainerSelectionKind,
+    ) -> BoxFuture<'a, Result<ContainerClaim, RuntimeCapabilityError>> {
+        self.claim_scoped(actor, administrator, ids, action, (selection, None))
+    }
+    fn claim_scoped<'a>(
+        &'a self,
+        actor: ActorId,
+        administrator: bool,
+        ids: &'a [Uuid],
+        action: ContainerAction,
+        selection: (ContainerSelectionKind, Option<WorkflowSelection>),
     ) -> BoxFuture<'a, Result<ContainerClaim, RuntimeCapabilityError>>;
 
     /// Updates only the indicated lease. None means the container no longer exists.
@@ -410,7 +428,7 @@ impl ContainerMutationService {
             administrator,
             ids,
             action,
-            ContainerSelectionKind::Containers,
+            (ContainerSelectionKind::Containers, None),
             self.tasks.shutdown_token(),
         )
         .await
@@ -434,7 +452,7 @@ impl ContainerMutationService {
             administrator,
             ids.into_iter().map(|id| id.to_string()).collect(),
             action,
-            ContainerSelectionKind::Deployments,
+            (ContainerSelectionKind::Deployments, None),
             self.tasks.shutdown_token(),
         )
         .await
@@ -453,20 +471,50 @@ impl ContainerMutationService {
             true,
             ids,
             action,
-            ContainerSelectionKind::Containers,
+            (ContainerSelectionKind::Containers, None),
             cancellation,
         )
         .await
         .map(|_| ())
     }
 
+    pub async fn execute_workflow(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        target: Uuid,
+        action: ContainerAction,
+        step: WorkflowSelection,
+    ) -> Result<(), RuntimeCapabilityError> {
+        if matches!(action, ContainerAction::Delete(_)) {
+            return Err(error(
+                RuntimeErrorKind::InvalidRequest,
+                "Unsupported workflow action.",
+            ));
+        }
+        let kind = if step.platform_id.is_some() {
+            ContainerSelectionKind::Containers
+        } else {
+            ContainerSelectionKind::Deployments
+        };
+        self.execute_selection(
+            actor,
+            administrator,
+            vec![target.to_string()],
+            action,
+            (kind, Some(step)),
+            self.tasks.shutdown_token(),
+        )
+        .await
+        .map(|_| ())
+    }
     async fn execute_selection(
         &self,
         actor: ActorId,
         administrator: bool,
         ids: Vec<String>,
         action: ContainerAction,
-        selection: ContainerSelectionKind,
+        (selection, workflow): (ContainerSelectionKind, Option<WorkflowSelection>),
         cancellation: CancellationToken,
     ) -> Result<ContainerActionOutcome, RuntimeCapabilityError> {
         if ids.is_empty()
@@ -488,7 +536,8 @@ impl ContainerMutationService {
         // A disconnected HTTP caller must not abandon a committed processing claim.
         let (completed, result) = tokio::sync::oneshot::channel();
         if !self.tasks.spawn(Box::pin(async move {
-            let result = async move {
+            let mut completed = Some(completed);
+            let result = async {
                 let _permit = permit;
                 let mut ids = if selection == ContainerSelectionKind::Deployments {
                     ids.iter()
@@ -514,7 +563,7 @@ impl ContainerMutationService {
                     Duration::from_secs(10),
                     service
                         .store
-                        .claim_selection(actor, administrator, &ids, action, selection),
+                        .claim_scoped(actor, administrator, &ids, action, (selection, workflow)),
                 )
                 .await
                 .map_err(|_| {
@@ -525,6 +574,14 @@ impl ContainerMutationService {
                 })??;
                 let mut registration = service.coordinator.register(&claim, action);
                 (service.changed)(&claim, ContainerMutationNotice::Claimed, &[]);
+                // The workflow observes the durable claim. Free its dispatcher
+                // for independent branches while the native owner runs the command.
+                if workflow.is_some() && let Some(sender) = completed.take() {
+                    let _ = sender.send(Ok(ContainerActionOutcome {
+                        operation_id: claim.operation_id,
+                        findings: vec![],
+                    }));
+                }
                 let _cancel_on_drop = cancellation.clone().drop_guard();
                 let work = async {
                     // Even a failed/partial mutation can have successful siblings. Verify
@@ -593,7 +650,11 @@ impl ContainerMutationService {
             .await;
             // If the caller disconnected, the process owner still observes errors
             // and drains claim cleanup before closing persistence.
-            if let Err(result) = completed.send(result) {
+            if let Some(sender) = completed {
+                if let Err(result) = sender.send(result) {
+                    result?;
+                }
+            } else {
                 result?;
             }
             Ok(())

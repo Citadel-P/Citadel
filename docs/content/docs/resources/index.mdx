@@ -162,7 +162,7 @@ default arguments and run-as identity. You need Execute access.
   restarting Core does not restart the countdown.
 
 Workflows are personal. Add up to 32 actions with at least one backup,
-Stack action, Build, Script or Deployment. Choose **Create Workflow**. On a saved workflow, edit
+lifecycle action, Build, Script or Deployment. Choose **Create Workflow**. On a saved workflow, edit
 the name, description and tags in the header. Use **Config** to change the
 graph, triggers and alerts, then choose **Save Changes**. Save or discard
 pending configuration changes before editing the header. You can rename
@@ -257,9 +257,15 @@ on its builder. A required missing output blocks the consuming step.
 Open the Build step in **Runs** to follow logs. Cancelling the workflow
 stops pending steps. A build already queued continues under **Build Projects → Runs**.
 
-### Control a Stack
+### Start, stop, restart, pause or resume a workload
 
-In the workflow designer, select **Add step** → **Stack action**. Choose **Start**, **Stop**, **Pause**, **Resume** or **Restart**, then select a Stack. Searching for an action such as “restart” in the step picker preselects it.
+Choose **Add step** and pick **Start**, **Stop**, **Restart**, **Pause** or **Resume** under **Lifecycle**. Select the target type in the inspector and search by name. Citadel lists eligible targets already in the workflow first. Select **Load more** for the next page. You can change the action without reselecting the resource.
+
+Hover over a target or highlight it with the arrow keys to see what its icon color means. For workloads and Platforms, the icon reflects the last observed state. For Scripts, Builds and backup policies, it shows the latest run result. Git repositories show the default branch sync status. You can still select a stopped container for a **Stop** step if an earlier step will start it.
+
+- **Deployment** controls the current container of a Standalone Deployment using the same permissions as its state controls. Connect Apply and lifecycle steps for the same Deployment in sequence.
+- **Container** requires a Platform first. Select a current inventory entry. System containers and Swarm tasks are excluded. Citadel uses the exact Container ID. If a redeploy replaces the container, select the replacement before running again. Avoid targeting both a container and its parent Stack or Deployment in one workflow. Citadel rejects that container action at dispatch.
+- **Stack** controls the existing containers of a deployed Standalone Stack.
 
 Choose a Docker Standalone Stack that has been deployed and that you have Execute access to. The picker includes Stacks in different states because an earlier step may change the state before this step runs. A Stack action uses the existing containers and needs no backup policy.
 
@@ -279,7 +285,9 @@ steps:
       action: Start
 ```
 
-Open the run and select a Stack action to review the target, timing and result. These steps show recorded state changes. They have no separate deployment log.
+In YAML, use `deploymentAction: {deployment: api, action: Restart}` for a Deployment. A `containerAction` takes `platform`, `container` and `action`. Choose the Platform and use autocomplete for the exact Citadel inventory ID.
+
+Open a lifecycle step in **Runs** to review its target, timing and result. A successful step provides `action` and the target ID to later steps. Container actions also provide `platformId`. If Citadel cannot confirm the result, check the current state before retrying.
 
 ### Find linked workflows
 

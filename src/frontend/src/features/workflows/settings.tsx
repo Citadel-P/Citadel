@@ -1,5 +1,6 @@
 import type { StartWorkflowInput } from '@/api/generated/api.types';
-import { SelectField } from '@/components/custom/common';
+import { ResourceSelectorField } from '@/components/custom/common';
+import { targetStatus } from './target-field';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import Loader from '@/components/ui/loader';
 import { CitadelIcons } from '@/lib/icons';
@@ -22,10 +23,12 @@ export function useSettings(
     reviewed,
     needsStack,
     editing = false,
+    actionNames,
   }: {
     reviewed?: ReviewedTargets;
     needsStack: boolean;
     editing?: boolean;
+    actionNames?: ReadonlyMap<string, string>;
   },
 ) {
   const { history, runs, accepted } = activity;
@@ -85,7 +88,15 @@ export function useSettings(
   );
   const eligible = policyList.flatMap((p) =>
     p.capabilities?.canExecute && p.enabled && !p.archivedAt && p.source.$type === 'Stack'
-      ? [{ ...option(p), stackId: p.source.stackId, controlState: p.controlState }]
+      ? [
+          {
+            ...option(p),
+            stackId: p.source.stackId,
+            controlState: p.controlState,
+            status: p.latestRun?.status,
+            statusAt: p.latestRun?.completedAt,
+          },
+        ]
       : [],
   );
   const matching = eligible.filter((p) => p.stackId === stack?.id);
@@ -112,7 +123,7 @@ export function useSettings(
         if (run.status !== 'Running') continue;
         for (const target of runStacks(run)) {
           if (!requested.has(target)) continue;
-          const name = stackList.find((s) => s.id === target)?.name;
+          const name = actionNames?.get(target) ?? stackList.find((s) => s.id === target)?.name;
           return name
             ? `A workflow is already running on Stack “${name}”.`
             : 'A workflow is already running on this Stack.';
@@ -202,31 +213,40 @@ export function StackFields({
     <>
       <div className="space-y-1.5">
         Stack
-        <SelectField
+        <ResourceSelectorField
           aria-label="Stack"
-          value={input.stackId ?? ''}
+          selected={input.stackId ?? ''}
           placeholder="Choose a Stack"
-          selectableLabel={false}
-          allLabel="Standalone · Web Editor"
-          options={candidates.map((s) => ({
-            ...option(s),
-            label: [s.name, s.platformName].filter(Boolean).join(' · '),
-            icon: CitadelIcons.Stack,
+          searchPlaceholder="Search Stack…"
+          allowClear={false}
+          items={candidates.map((s) => ({
+            id: s.id,
+            name: [s.name, s.platformName].filter(Boolean).join(' · '),
+            status: s.platformStatus && s.platformStatus !== 'Online' ? 'Unknown' : s.status,
+            group: 'Standalone · Web Editor',
           }))}
-          onChange={(stackId) => chooseBackup(stackId)}
+          getIcon={() => CitadelIcons.Stack}
+          getStatus={(s) => targetStatus('actionStacks', s)}
+          onSelect={(s) => {
+            if (s) chooseBackup(s.id);
+          }}
         />
       </div>
       <div className="space-y-1.5">
         Backup policy
-        <SelectField
+        <ResourceSelectorField
           aria-label="Backup policy"
-          value={input.backupPolicyId ?? ''}
+          selected={input.backupPolicyId ?? ''}
           placeholder="Choose a policy"
+          searchPlaceholder="Search backup policy…"
           disabled={!matching.length}
-          selectableLabel={false}
-          allLabel="Enabled policies for this Stack"
-          options={matching.map(({ value, label }) => ({ value, label, icon: CitadelIcons.BackupPolicy }))}
-          onChange={(backupPolicyId) => chooseBackup(input.stackId ?? '', backupPolicyId)}
+          allowClear={false}
+          items={matching.map((p) => ({ ...p, id: p.value, name: p.label, group: 'Enabled policies for this Stack' }))}
+          getIcon={() => CitadelIcons.BackupPolicy}
+          getStatus={(p) => targetStatus('policies', p)}
+          onSelect={(p) => {
+            if (p) chooseBackup(input.stackId ?? '', p.id);
+          }}
         />
         {matching.some((p) => p.value === input.backupPolicyId && p.controlState !== 'Idle') && (
           <p role="status">Wait for this policy to finish its current run.</p>

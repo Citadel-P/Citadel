@@ -35,7 +35,9 @@ pub fn router(state: LookupHttpState) -> Router {
 }
 
 pub(crate) fn documented_routes() -> utoipa_axum::router::OpenApiRouter<LookupHttpState> {
-    utoipa_axum::router::OpenApiRouter::new().normalized_routes(utoipa_axum::routes!(lookup))
+    utoipa_axum::router::OpenApiRouter::new()
+        .normalized_routes(utoipa_axum::routes!(lookup))
+        .normalized_routes(utoipa_axum::routes!(lookup_targets))
 }
 
 #[utoipa::path(
@@ -118,4 +120,71 @@ fn lookup_error(error: LookupError) -> ApiError {
         LookupError::NotFound => ApiError::NotFound,
         source @ LookupError::Storage(_) => ApiError::internal(source),
     }
+}
+
+#[utoipa::path(
+    get,path="/api/v1/lookup/targets",operation_id="lookupTargets",tag="Lookup",
+    summary="Search eligible targets or resolve exact references",
+    responses((status=200,description="Authorized targets",body=crate::api::resources::lookup::views::TargetPage,content_type="application/json"),crate::openapi::errors::ResourceMutationErrors),
+    params(("kind"=String,Query),("platformId"=Option<uuid::Uuid>,Query),("q"=Option<String>,Query),("offset"=Option<u32>,Query),("refs"=Option<String>,Query,description="JSON array of exact IDs or names")),
+    security(("Bearer"=[])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn lookup_targets(
+    State(state): State<LookupHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    headers: HeaderMap,
+    query: Result<
+        Query<crate::api::resources::lookup::requests::TargetLookupQuery>,
+        QueryRejection,
+    >,
+) -> HttpResult {
+    use crate::api::resources::lookup::views::TargetPage;
+    use citadel_discovery::lookup::targets::TargetQuery;
+    let Extension(p) = api_result(principal.ok_or(ApiError::Unauthenticated), &headers)?;
+    let Query(q) = api_result(
+        query.map_err(|_| ApiError::Validation("Invalid target search.".into())),
+        &headers,
+    )?;
+    let references = api_result(
+        q.refs
+            .as_deref()
+            .map(serde_json::from_str::<Vec<String>>)
+            .transpose()
+            .map_err(|_| ApiError::Validation("Invalid target references.".into())),
+        &headers,
+    )?
+    .unwrap_or_default();
+    let request = TargetQuery {
+        kind: q.kind,
+        platform_id: q.platform_id,
+        search: q.q.unwrap_or_default(),
+        offset: q.offset.unwrap_or_default(),
+        references,
+    };
+    let caller = LookupCaller {
+        actor_id: p.actor_id,
+        user_id: p.subject_id,
+        administrator: p.is_administrator(),
+        service_accounts_enabled: false,
+    };
+    let mut rows = api_result(
+        state
+            .store
+            .targets(&caller, &request)
+            .await
+            .map_err(lookup_error),
+        &headers,
+    )?;
+    let has_more = request.references.is_empty() && rows.len() > TargetQuery::PAGE as usize;
+    if has_more {
+        rows.truncate(TargetQuery::PAGE as usize);
+    }
+    Ok(no_store(
+        Json(TargetPage {
+            items: rows.into_iter().map(Into::into).collect(),
+            has_more,
+        })
+        .into_response(),
+    ))
 }

@@ -226,6 +226,23 @@ async fn workflow_upgrade_backfills_each_revision_and_reserves_only_unfinished_s
         .execute(&mut conn)
         .await
         .unwrap();
+    sqlx::raw_sql(include_str!("../../generated/0027_workflow_lifecycle.sql"))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    let platform = Uuid::now_v7();
+    let deployment = Uuid::now_v7();
+    let actions = serde_json::json!({"nodes":[{"kind":"DeploymentAction","deploymentId":deployment},{"kind":"ContainerAction","containerId":Uuid::now_v7(),"platformId":platform}]});
+    assert_eq!(
+        sqlx::query_as::<_, (i32, Uuid)>(
+            "SELECT * FROM workflow_resource_references($1,NULL,NULL) ORDER BY resourcetype"
+        )
+        .bind(actions)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap(),
+        [(0, platform), (1, deployment)]
+    );
     // Changing the reference extractor must preserve earlier claims and grants.
     assert_eq!(
         sqlx::query_scalar::<_, Uuid>("SELECT targetid FROM workflowstepclaims WHERE runid=$1")
