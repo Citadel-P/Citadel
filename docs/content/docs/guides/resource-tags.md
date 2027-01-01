@@ -44,6 +44,7 @@ Supported resources:
 - build projects
 - build pools
 - managed Swarm Services
+- personal workflows
 
 Select one or more tags from the tag selector and save the resource.
 

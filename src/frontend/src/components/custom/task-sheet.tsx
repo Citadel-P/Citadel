@@ -668,6 +668,9 @@ function renderRename(resource: string, { oldName, newName }: { oldName: string;
 }
 
 const activityInfoRenderers: ActivityInfoRendererMap = {
+  WorkflowCreated: (info) => <p>Revision · {info.revision}</p>,
+  WorkflowUpdated: (info) => <p>Revision · {info.revision}</p>,
+  WorkflowDeleted: (info) => <p>Revision · {info.revision}</p>,
   DashboardCreated: (info) => (
     <div className="flex flex-col gap-4">
       <p>Visibility · {info.visibility}</p>

@@ -99,13 +99,19 @@ pub(crate) async fn replace_resource_tags_tx(
     resource_id: Uuid,
     ids: &[Uuid],
 ) -> Result<(), TagError> {
-    sqlx::query("DELETE FROM resourcetags WHERE resourcetype=$1 AND resourceid=$2")
-        .bind(resource_type.as_database_str())
-        .bind(resource_id)
-        .execute(&mut **tx)
-        .await
-        .map_err(storage)?;
-    insert_resource_tags(tx, actor, resource_type, resource_id, ids).await
+    super::links::replace(
+        tx,
+        resource_type.as_database_str(),
+        resource_id,
+        ids,
+        actor.value(),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|error| match error {
+        super::links::ResourceTagError::Missing => TagError::NotFound,
+        super::links::ResourceTagError::Database(error) => database_error(error),
+    })
 }
 
 pub(crate) fn unique_ids(ids: &[Uuid]) -> Vec<Uuid> {
@@ -150,7 +156,7 @@ pub(super) async fn linked_types(
     id: Uuid,
 ) -> Result<Vec<TaggableResourceType>, TagError> {
     let kinds = sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT resourcetype FROM resourcetags WHERE tagid=$1",
+        "SELECT DISTINCT resourcetype FROM resourcetags WHERE tagid=$1 AND resourcetype <> 'Workflow'",
     )
     .bind(id)
     .fetch_all(&mut **tx)

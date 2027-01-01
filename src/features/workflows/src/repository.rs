@@ -5,17 +5,41 @@ use uuid::Uuid;
 
 pub type ResultOf<'a, T> = BoxFuture<'a, Result<T, WorkflowError>>;
 
+pub trait WorkflowChangeNotifier: Send + Sync {
+    fn definition_changed(&self, actor: ActorId, id: Uuid);
+    fn run_changed(&self, actor: ActorId, id: Uuid);
+}
+
+pub trait WorkflowEntitlements: Send + Sync {
+    fn automated_operations(&self) -> ResultOf<'_, bool>;
+}
+
 pub trait WorkflowDefinitions: Send + Sync {
     fn definitions(
         &self,
         actor: ActorId,
         admin: bool,
         id: Option<Uuid>,
-    ) -> ResultOf<'_, Vec<crate::Definition>>;
+    ) -> ResultOf<'_, Vec<crate::Definition>> {
+        self.filtered_definitions(actor, admin, id, &[])
+    }
+    fn filtered_definitions<'a>(
+        &'a self,
+        actor: ActorId,
+        admin: bool,
+        id: Option<Uuid>,
+        tags: &'a [String],
+    ) -> ResultOf<'a, Vec<crate::Definition>>;
     fn put(&self, actor: ActorId, d: crate::Definition) -> ResultOf<'_, crate::Definition>;
     fn remove(&self, actor: ActorId, id: Uuid, version: i64) -> ResultOf<'_, ()>;
 }
-pub trait WorkflowRepository: WorkflowDefinitions {
+pub trait WorkflowRepository: WorkflowDefinitions + crate::WorkflowTriggers {
+    fn script_status(
+        &self,
+        actor: ActorId,
+        script: Uuid,
+        run: Uuid,
+    ) -> ResultOf<'_, Option<crate::Outcome>>;
     fn deployment_status<'a>(
         &'a self,
         actor: ActorId,
@@ -49,9 +73,16 @@ pub trait WorkflowRepository: WorkflowDefinitions {
         run_id: Option<Uuid>,
         active_stack_id: Option<Uuid>,
     ) -> ResultOf<'_, Vec<Run>>;
+    fn definition_runs(&self, actor: ActorId, admin: bool, id: Uuid) -> ResultOf<'_, Vec<Run>>;
     fn cancel(&self, actor: ActorId, id: Uuid) -> ResultOf<'_, Run>;
-    fn next_check(&self) -> ResultOf<'_, Option<chrono::DateTime<chrono::Utc>>>;
-    fn due(&self) -> ResultOf<'_, Option<Run>>;
+    fn next_trigger(&self) -> ResultOf<'_, Option<chrono::DateTime<chrono::Utc>>>;
+    fn next_check<'a>(
+        &'a self,
+        busy: &'a [Uuid],
+    ) -> ResultOf<'a, Option<chrono::DateTime<chrono::Utc>>>;
+    /// The Core lease holder excludes its active controllers even after a
+    /// child completion or cancellation makes a run due again.
+    fn due<'a>(&'a self, busy: &'a [Uuid]) -> ResultOf<'a, Option<Run>>;
     fn save<'a>(&'a self, run: &'a Run) -> ResultOf<'a, bool>;
     fn settlement<'a>(&'a self, run: &'a Run) -> ResultOf<'a, Option<Settlement>>;
 }

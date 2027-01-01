@@ -1,4 +1,4 @@
-use crate::{Node, Outcome, Run, Step};
+use crate::{NodeTarget, Outcome, Run, Step};
 use chrono::{DateTime, Utc};
 use citadel_alerts::{AlertObservation, AlertType};
 use uuid::Uuid;
@@ -14,10 +14,10 @@ impl Run {
             .definition
             .nodes
             .iter()
-            .find_map(|node| match node {
-                Node::Script { script_id } => Some(("Script", *script_id)),
-                Node::Deployment { deployment_id } => Some(("Deployment", *deployment_id)),
-                _ => None,
+            .find_map(|node| node.target())
+            .map(|target| match target {
+                NodeTarget::Script(id) => ("Script", id),
+                NodeTarget::Deployment(id) => ("Deployment", id),
             })
     }
 
@@ -59,7 +59,21 @@ impl Run {
 
     fn outcome_detail(&self) -> String {
         match self.outcome {
-            Outcome::Succeeded if self.plan.is_some() => "All workflow steps completed.".into(),
+            Outcome::Succeeded if self.plan.is_some() => {
+                let steps = &self.plan.as_ref().unwrap().steps;
+                let skipped = steps
+                    .iter()
+                    .filter(|s| s.status == crate::StepStatus::Skipped)
+                    .count();
+                if skipped == 0 {
+                    "All workflow steps completed.".into()
+                } else {
+                    format!(
+                        "Workflow completed. {} succeeded, {skipped} skipped.",
+                        steps.len() - skipped
+                    )
+                }
+            }
             Outcome::Cancelled if self.plan.is_some() => "Remaining steps were cancelled.".into(),
             Outcome::Succeeded => "Backup completed and Stack health verified.".into(),
             Outcome::Cancelled => match self.step {

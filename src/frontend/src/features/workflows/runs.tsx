@@ -1,65 +1,171 @@
-import { useCallback } from 'react';
+import { useCallback, useState, useEffect } from 'react';
+import { ProfileTimestamp } from '@/components/custom/timestamp';
+import { formatRunDuration } from '@/lib/date-time';
+import { StateBadge } from '@/components/custom/state-badge';
+import { ResourceReadError } from '@/components/custom/resource-read-error';
+import { WorkflowAlertResult } from './alerts';
 import { WorkflowMembership } from './definitions';
 import { Link } from 'react-router';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import type { RealtimeConnection } from '@/lib/realtime-connection';
 import { resourceQueryKey } from '@/api/dispatch';
 import type { WorkflowRunView } from '@/api/generated/api.types';
 import type { ResourceResponse } from '@/api/types';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { reconcileEventPages } from '@/lib/collection-scope';
+import { canShowCachedResource } from '@/lib/request-error';
 import { useRead } from '@/lib/hooks';
 import { CitadelIcons } from '@/lib/icons';
 import { Button } from '@/components/ui/button';
-export function useRuns(activeStackId?: string) {
+
+type RunChange = 'snapshot' | 'start' | 'cancel';
+
+function olderProgress(existing: WorkflowRunView, next: WorkflowRunView) {
+  // Native operation IDs and settled steps cannot disappear. Parallel runs
+  // rotate their dispatch cursor, so compare each step instead of the cursor.
+  if ((existing.backupRunId && !next.backupRunId) || (existing.operationId && !next.operationId)) return true;
+  if (Object.keys(existing.nodeOperations ?? {}).some((key) => !next.nodeOperations?.[key])) return true;
+  if (existing.steps?.length)
+    return existing.steps.some((step, index) => {
+      const after = next.steps?.[index];
+      if (!after || after.id !== step.id) return true;
+      if (step.status === 'Waiting') return false;
+      if (step.status === 'Running')
+        return after.status === 'Waiting' || (!!step.resumeAt && after.status === 'Running' && !after.resumeAt);
+      return step.status !== after.status;
+    });
+  if (existing.definition) return (existing.cursor ?? 0) > (next.cursor ?? 0);
+  const stackSteps = ['Backup', 'Deploy', 'Health'];
+  return stackSteps.indexOf(existing.step) > stackSteps.indexOf(next.step);
+}
+
+function mergeRun(existing: WorkflowRunView | undefined, run: WorkflowRunView, source: RunChange) {
+  if (!existing) return source === 'cancel' ? undefined : run;
+  // A mutation response or a snapshot crossing an HTTP read may already
+  // have been overtaken by settlement or committed alert evaluation.
+  if (existing.status !== 'Running') {
+    if (source !== 'snapshot' || run.status === 'Running') return;
+    if (existing.alertStatus && existing.alertStatus !== 'Pending' && run.alertStatus !== existing.alertStatus) return;
+  }
+  if (source !== 'snapshot' && run.status === 'Running')
+    return run.cancelRequested && !existing.cancelRequested ? { ...existing, cancelRequested: true } : undefined;
+  if (existing.cancelRequested && !run.cancelRequested) return;
+  if (run.status === 'Running' && olderProgress(existing, run)) return;
+  return run;
+}
+
+// Match the authorized recent window in WorkflowRepository.list. A step
+// notification must not move an old run ahead of a more recent one.
+function compareRuns(a: WorkflowRunView, b: WorkflowRunView) {
+  return (
+    Number(b.status === 'Running') - Number(a.status === 'Running') ||
+    Date.parse(b.startedAt) - Date.parse(a.startedAt) ||
+    b.id.localeCompare(a.id)
+  );
+}
+
+async function applyRun(client: QueryClient, run: WorkflowRunView, source: RunChange) {
+  const update = async (key: ReturnType<typeof resourceQueryKey>, scope: 'recent' | 'exact' | 'stack') => {
+    const cache = client.getQueryCache();
+    const page = cache.find({ queryKey: key, exact: true });
+    if (!page) return;
+    // Keep unrelated rows from the initial or reconnect read. A scoped
+    // snapshot can't replace a whole page, so merge after that read settles.
+    if (page.state.fetchStatus === 'fetching') {
+      try {
+        await page.promise;
+      } catch {
+        return;
+      }
+    }
+    if (cache.find({ queryKey: key, exact: true }) !== page || page.state.status !== 'success') return;
+    client.setQueryData<ResourceResponse<'listWorkflowRuns'>>(key, (previous) => {
+      if (!previous) return;
+      const existing = previous.data.find((r) => r.id === run.id);
+      if (scope === 'stack' && run.status !== 'Running') return existing ? { ...previous, data: [] } : undefined;
+      const next = mergeRun(existing, run, source);
+      if (!next) return;
+      const data = previous.data.filter((r) => r.id !== run.id);
+      data.push(next);
+      return { ...previous, data: data.sort(compareRuns).slice(0, scope === 'recent' ? 100 : 1) };
+    });
+  };
+  await Promise.all([
+    update(resourceQueryKey('listWorkflowRuns'), 'recent'),
+    run.definition &&
+      update(resourceQueryKey('listWorkflowRuns', { query: { definitionId: run.definition.id } }), 'recent'),
+    update(resourceQueryKey('listWorkflowRuns', { query: { runId: run.id } }), 'exact'),
+    run.stackId && update(resourceQueryKey('listWorkflowRuns', { query: { activeStackId: run.stackId } }), 'stack'),
+  ]);
+}
+
+export function useRuns(activeStackId?: string, enabled = true) {
   const client = useQueryClient();
   const reconcile = useQueryReconciliation();
   const invalidate = useCallback(
     (scope?: unknown) => {
       if (scope === 'WorkflowDefinition') return;
+      if (scope === 'WorkflowRun') {
+        // The authorized lookup could no longer return a changed row. Drop
+        // stale output and in-flight reads before rechecking membership.
+        void client.resetQueries({ queryKey: ['listWorkflowRuns'] });
+        return;
+      }
       void reconcileEventPages(client, 'listWorkflowRuns', () => true);
+    },
+    [client],
+  );
+  const receive = useCallback(
+    (run: WorkflowRunView) => {
+      void applyRun(client, run, 'snapshot');
     },
     [client],
   );
   useRealtimeGroup({
     groupName: 'workflow-runs',
-    setupEventListeners: useCallback((hub) => hub.on('WorkflowRunsChanged', invalidate), [invalidate]),
-    removeEventListeners: useCallback((hub) => hub.off('WorkflowRunsChanged', invalidate), [invalidate]),
+    enabled,
+    setupEventListeners: useCallback(
+      (hub: RealtimeConnection) => {
+        hub.on('WorkflowRunsChanged', invalidate);
+        hub.on('WorkflowRunUpdated', receive);
+      },
+      [invalidate, receive],
+    ),
+    removeEventListeners: useCallback(
+      (hub: RealtimeConnection) => {
+        hub.off('WorkflowRunsChanged', invalidate);
+        hub.off('WorkflowRunUpdated', receive);
+      },
+      [invalidate, receive],
+    ),
   });
   const history = useRead('listWorkflowRuns', activeStackId ? { query: { activeStackId } } : undefined, {
+    enabled,
     refetchOnWindowFocus: !activeStackId,
   });
-  const accepted = (run: WorkflowRunView) => {
-    // The realtime update may already have advanced the run past the response.
-    // Only insert a missing run or merge a monotonic cancellation request.
-    const update = (key: ReturnType<typeof resourceQueryKey>, insert: boolean) =>
-      client.setQueryData<ResourceResponse<'listWorkflowRuns'>>(key, (previous) => {
-        if (!previous) return previous;
-        const existing = previous.data.find((r) => r.id === run.id);
-        if (!existing) return insert ? { ...previous, data: [run, ...previous.data].slice(0, 100) } : previous;
-        if (!run.cancelRequested || existing.status !== 'Running' || existing.cancelRequested) return previous;
-        return { ...previous, data: previous.data.map((r) => (r.id === run.id ? { ...r, cancelRequested: true } : r)) };
-      });
-    update(resourceQueryKey('listWorkflowRuns'), !run.cancelRequested);
-    update(resourceQueryKey('listWorkflowRuns', { query: { runId: run.id } }), false);
+  const accepted = async (run: WorkflowRunView, insert: boolean) => {
+    await applyRun(client, run, insert ? 'start' : 'cancel');
     return reconcile('workflow-runs', 'listWorkflowRuns');
   };
   return { history, accepted };
 }
 
-export function useWorkflowHistory(selected: string | null) {
-  const { history, accepted } = useRuns();
+export function useWorkflowHistory(selected: string | null, enabled = true) {
+  const { history, accepted } = useRuns(undefined, enabled);
   const runs = history.isError ? [] : (history.data?.data ?? []);
   const recent = runs.find((r) => r.id === selected);
+  const lookup = !!selected && !recent && !history.isPending && canShowCachedResource(history.error);
   const exact = useRead(
     'listWorkflowRuns',
     { query: { runId: selected ?? undefined } },
     {
-      enabled: !!selected && !recent && !history.isPending,
+      enabled: lookup,
+      gcTime: 0,
       refetchOnWindowFocus: true,
     },
   );
-  const run = recent ?? (selected && !exact.isError ? exact.data?.data.find((r) => r.id === selected) : undefined);
+  const run = recent ?? (lookup && !exact.isError ? exact.data?.data.find((r) => r.id === selected) : undefined);
   return { history, accepted, runs, exact, run };
 }
 
@@ -76,5 +182,158 @@ export function ActiveStackWorkflow({ stackId }: { stackId: string }) {
         <CitadelIcons.Workflow className="size-4" />
       </Link>
     </Button>
+  );
+}
+
+export function RunStatus({ value }: { value: string }) {
+  return <StateBadge kind="run" value={value} />;
+}
+
+export function Elapsed({ start, end }: { start: string; end?: string | null }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (end) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [end]);
+  const ms = (end ? Date.parse(end) : now) - Date.parse(start);
+  return <span className="tabular-nums">{Number.isFinite(ms) ? formatRunDuration(Math.max(0, ms)) : '—'}</span>;
+}
+
+export function RecentRuns({
+  runs,
+  history,
+  stacks,
+  selected,
+  quickLink,
+}: {
+  runs: WorkflowRunView[];
+  history: ReturnType<typeof useRuns>['history'];
+  stacks: { id: string; name: string }[];
+  selected?: string | null;
+  quickLink?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const recent = expanded ? runs : runs.slice(0, 10);
+  return (
+    <section className="rounded-lg border">
+      <header className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <h2 className="font-medium">Your recent runs</h2>
+        {quickLink && (
+          <Button variant="link" size="sm" className="h-6 px-1 text-xs" asChild>
+            <Link to="?quick=stack">Back up and deploy once</Link>
+          </Button>
+        )}
+      </header>
+      {history.isError ? (
+        <ResourceReadError error={history.error} refetch={history.refetch} isFetching={history.isFetching} />
+      ) : (
+        !runs.length && (
+          <p className="border-t p-4 text-sm text-muted-foreground">
+            {history.isPending ? 'Loading runs…' : 'No recent runs.'}
+          </p>
+        )
+      )}
+      {recent.map((r) => (
+        <Link
+          key={r.id}
+          to={'/workflows?run=' + r.id}
+          aria-current={selected === r.id ? 'page' : undefined}
+          className="flex flex-wrap items-center gap-3 border-t px-4 py-3 text-left text-sm hover:bg-muted aria-current:bg-muted">
+          {r.definition ? <CitadelIcons.Workflow className="size-4" /> : <CitadelIcons.Stack className="size-4" />}
+          <span className="mr-auto">
+            {[r.definition?.name, stacks.find((s) => s.id === r.stackId)?.name ?? r.stackId]
+              .filter(Boolean)
+              .join(' · ') || 'Back up and deploy'}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {r.trigger === 'Event' ? 'Script event' : (r.trigger ?? 'Manual')}
+          </span>
+          <RunStatus value={r.status} />
+          <ProfileTimestamp value={r.startedAt} />
+        </Link>
+      ))}
+      {runs.length > 10 && (
+        <div className="border-t px-3 py-1">
+          <Button size="sm" variant="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? 'Show fewer runs' : 'Show all ' + runs.length + ' recent runs'}
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function RunDetails({ run, cancel, pending }: { run: WorkflowRunView; cancel: () => void; pending: boolean }) {
+  return (
+    <div className="space-y-2 px-4 py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h3 className="font-medium">Run details</h3>
+        <RunStatus value={run.status} />
+        <p className="mr-auto text-muted-foreground">
+          {run.trigger === 'Event' ? 'Script event' : (run.trigger ?? 'Manual')} · Started{' '}
+          <ProfileTimestamp value={run.startedAt} />
+          {(run.status === 'Running' || run.finishedAt) && (
+            <>
+              {' '}
+              · <Elapsed start={run.startedAt} end={run.finishedAt} />
+            </>
+          )}
+        </p>
+        {run.status === 'Running' && (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-describedby="workflow-cancel-note"
+            disabled={pending || run.cancelRequested}
+            onClick={cancel}>
+            {run.cancelRequested ? 'Cancellation requested' : 'Cancel run'}
+          </Button>
+        )}
+      </div>
+      {run.status === 'Running' && (
+        <p id="workflow-cancel-note" className="text-xs text-muted-foreground">
+          Cancellation skips remaining steps. Running actions may finish.
+        </p>
+      )}
+      {run.status === 'Running' && run.step === 'Delay' && run.resumeAt && (
+        <p>
+          Resumes <ProfileTimestamp value={run.resumeAt} />
+        </p>
+      )}
+      {run.reason && <p role="status">{run.reason}</p>}
+      <WorkflowAlertResult run={run} />
+      <details>
+        <summary className="cursor-pointer text-muted-foreground">Run ID and results</summary>
+        <dl className="mt-2 space-y-2 break-all">
+          <div>
+            <dt className="text-muted-foreground">Run ID</dt>
+            <dd>{run.id}</dd>
+          </div>
+          {run.snapshotIds.length > 0 && (
+            <div>
+              <dt className="text-muted-foreground">Snapshots</dt>
+              {run.snapshotIds.map((id, i) => (
+                <dd key={i}>{id}</dd>
+              ))}
+            </div>
+          )}
+          {run.releaseId && (
+            <div>
+              <dt className="text-muted-foreground">Release</dt>
+              <dd>{run.releaseId}</dd>
+            </div>
+          )}
+          {run.healthyAt && (
+            <div>
+              <dt className="text-muted-foreground">Health verified</dt>
+              <dd>
+                <ProfileTimestamp value={run.healthyAt} />
+              </dd>
+            </div>
+          )}
+        </dl>
+      </details>
+    </div>
   );
 }

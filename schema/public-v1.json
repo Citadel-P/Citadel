@@ -217,6 +217,9 @@
           "SwarmServiceOperationFailed",
           "SwarmServiceDuplicated",
           "SwarmServiceWebhookReceived",
+          "WorkflowCreated",
+          "WorkflowUpdated",
+          "WorkflowDeleted",
           "DashboardCreated",
           "DashboardUpdated",
           "DashboardSharingChanged",
@@ -256,6 +259,7 @@
           "Volume",
           "BackupPolicy",
           "SwarmService",
+          "Workflow",
           "Dashboard",
           "ServiceAccount"
         ],
@@ -15973,6 +15977,63 @@
             },
             "required": [
               "role",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "WorkflowCreated"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "WorkflowUpdated"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "WorkflowDeleted"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "revision",
               "$type"
             ],
             "type": "object"

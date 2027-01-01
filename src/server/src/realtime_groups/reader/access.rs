@@ -178,7 +178,7 @@ impl ApplicationGroupReader {
                 ResourceType::GitRepository
             }
             Scripts => ResourceType::Script,
-            Script(id) | ScriptRuns(id) => {
+            Script(id) | ScriptRuns(id) | ScriptOutput(id, _) => {
                 self.scripts.get(*id).await.map_err(failure)?;
                 ResourceType::Script
             }
@@ -194,7 +194,7 @@ impl ApplicationGroupReader {
                     .then_some(SpecificPermission::Restore);
                 ResourceType::BackupPolicy
             }
-            BackupRun(id) => {
+            BackupRun(id) | BackupOutput(id) => {
                 permission_id = Some(self.backups.run_policy_id(*id).await.map_err(failure)?);
                 ResourceType::BackupPolicy
             }
@@ -266,6 +266,10 @@ impl ApplicationGroupReader {
             serde_json::from_value(json!(g.reference()))
                 .map_err(|_| RealtimeReadError::Authorization)?;
         use citadel_activities::ActivityResourceType as A;
+        if kind == A::Workflow {
+            // The activity reader checks the enabled owner, including after deletion.
+            return Ok(kind);
+        }
         if kind == A::Dashboard {
             // Dashboard history applies owner, current audience, and deletion rules in the activity query.
             return p

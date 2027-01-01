@@ -263,6 +263,9 @@ export const RealtimeProvider: React.FC<RealtimeProviderProps> = ({
       });
 
       conn.on('TagCatalogChanged', () => {
+        // Deleting a tag also removes private workflow links without a definition edit.
+        void reconcileEventPages(queryClient, 'listWorkflowDefinitions', () => true);
+        void reconcileEventPages(queryClient, 'getWorkflowDefinition', () => true);
         void queryClient.invalidateQueries({ queryKey: ['listTags'] });
         void reconcileEventPages(queryClient, 'listAlertEvents');
         void reconcileEventPages(queryClient, 'listRecentActivities');

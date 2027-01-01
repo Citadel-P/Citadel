@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { randomUuid } from '@/lib/utils';
-import { type Node, type Kind, registry } from './nodes';
+import { WorkflowCondition } from '@/api/generated/api.types';
+import { type Node, type Kind, type WorkflowLink, registry, linearGraph } from './nodes';
 
 export const startId = 'start';
 export const width = 196;
@@ -9,78 +9,138 @@ export const spacing = width + 76;
 export const coordinateLimit = 100_000;
 export type Point = { x: number; y: number };
 type BackupSelection = { stackId: string; backupPolicyId: string };
-export type Step = { id: string; node?: Node; next?: string; position: Point; backup?: BackupSelection };
+export type Step = {
+  id: string;
+  node?: Node;
+  inputs: string[];
+  condition: WorkflowLink['condition'];
+  position: Point;
+  backup?: BackupSelection;
+};
 export const singleton = (kind: Kind) => ['Backup', 'Deploy', 'Health'].includes(kind);
 
-function chain(steps: Step[]): Step[] {
-  return steps.map((step, i) => ({ ...step, next: steps[i + 1]?.id }));
+export function initialGraph(
+  nodes: Node[],
+  positions?: (number[] | undefined)[],
+  backup?: BackupSelection,
+  graph?: WorkflowLink[],
+): Step[] {
+  const links = graph?.length ? graph : linearGraph(nodes);
+  const steps = [undefined, ...nodes].map((node, i): Step => {
+    const [x, y] = positions?.[i] ?? [i * spacing, 0];
+    const link = links[i - 1];
+    return {
+      id: link?.id ?? startId,
+      node,
+      inputs: !link ? [] : link.needs.length ? link.needs : [startId],
+      condition: link?.condition ?? WorkflowCondition.Success,
+      position: { x, y },
+      backup: node?.kind === 'Backup' ? backup : undefined,
+    };
+  });
+  if (!positions?.length) return arrange(steps);
+  // A new YAML step may have no coordinates alongside hand-placed steps.
+  // Reserve every explicit slot first, including those later in the file.
+  const positioned = steps.filter((_, i) => positions[i]);
+  if (positioned.length === steps.length) return steps;
+  return arrange(steps).map((step, i) => {
+    if (positions[i]) return steps[i];
+    const placed = { ...step, position: freePosition(positioned, step.position) };
+    positioned.push(placed);
+    return placed;
+  });
 }
 
-export function initialGraph(nodes: Node[], positions?: number[][], backup?: BackupSelection): Step[] {
-  return chain(
-    [undefined, ...nodes].map((node, i) => {
-      const [x, y] = positions?.[i] ?? [i * spacing, 0];
-      return {
-        id: i ? String(i) : startId,
-        node,
-        position: { x, y },
-        backup: node?.kind === 'Backup' ? backup : undefined,
-      };
-    }),
-  );
-}
-
-// A draft can contain detached paths. Only the single path reachable from
-// Start can be compiled into an execution plan. Positions are presentation only.
-export function path(steps: Step[], first = startId): Step[] {
-  const result: Step[] = [];
-  let step = steps.find((s) => s.id === first);
-  while (step && !result.includes(step)) {
-    result.push(step);
-    const next = step.next;
-    step = steps.find((s) => s.id === next);
+// Start is explicit on the canvas. A draft action with no inputs is detached.
+// Only schedule nodes after every predecessor is reachable. Keep the saved
+// ordering of otherwise independent actions, regardless of their positions.
+export function path(steps: Step[]): Step[] {
+  const ready = new Set([startId]);
+  const result = steps.filter((s) => s.id === startId);
+  while (result.length < steps.length) {
+    const next = steps.find((s) => !ready.has(s.id) && s.inputs.length && s.inputs.every((id) => ready.has(id)));
+    if (!next) break;
+    ready.add(next.id);
+    result.push(next);
   }
   return result;
 }
 
-export function canConnect(steps: Step[], source: string, target: string) {
-  return (
-    target !== startId &&
-    steps.some((s) => s.id === source && !s.next) &&
-    steps.some((s) => s.id === target) &&
-    !steps.some((s) => s.next === target) &&
-    !path(steps, target).some((s) => s.id === source)
-  );
+export function linksFor(actions: Step[]): WorkflowLink[] {
+  return actions.map(({ id, inputs, condition }) => ({ id, needs: inputs.filter((i) => i !== startId), condition }));
 }
 
-export function connect(steps: Step[], source: string, target?: string) {
-  if (target && !canConnect(steps, source, target)) return steps;
-  return steps.map((s) => (s.id === source ? { ...s, next: target } : s));
+export function canConnect(steps: Step[], source: string, target: string) {
+  const to = steps.find((s) => s.id === target);
+  if (!to?.node || !steps.some((s) => s.id === source) || to.inputs.includes(source)) return false;
+  // Start is implicit once a real dependency exists.
+  if (source === startId) return !to.inputs.length;
+  const ancestors = new Set([source]);
+  for (const id of ancestors) {
+    if (id === target) return false;
+    steps.find((s) => s.id === id)?.inputs.forEach((input) => ancestors.add(input));
+  }
+  return true;
+}
+
+export function connect(steps: Step[], source: string, target: string) {
+  if (!canConnect(steps, source, target)) return steps;
+  return steps.map((s) => (s.id === target ? { ...s, inputs: [...s.inputs.filter((i) => i !== startId), source] } : s));
+}
+
+export function disconnect(steps: Step[], source: string, target: string) {
+  return steps.map((s) => (s.id === target ? { ...s, inputs: s.inputs.filter((i) => i !== source) } : s));
 }
 
 export function remove(steps: Step[], id: string) {
   const removed = steps.find((s) => s.id === id);
   if (!removed?.node) return steps;
-  return steps.filter((s) => s !== removed).map((s) => (s.next === id ? { ...s, next: removed.next } : s));
+  return steps
+    .filter((s) => s !== removed)
+    .map((s) => {
+      if (!s.inputs.includes(id)) return s;
+      const inputs = new Set(s.inputs.flatMap((input) => (input === id ? removed.inputs : [input])));
+      if (inputs.size > 1) inputs.delete(startId);
+      // Bypassing a conditional step must not turn its recovery path into
+      // the normal success path. A join still owns its own condition.
+      const condition =
+        s.inputs.length === 1 && s.condition === WorkflowCondition.Success ? removed.condition : s.condition;
+      return { ...s, inputs: [...inputs], condition };
+    });
 }
 
 export function arrange(steps: Step[]) {
-  return steps
-    .filter((s) => !steps.some((other) => other.next === s.id))
-    .flatMap((head, row) =>
-      path(steps, head.id).map((s, i) => ({ ...s, position: { x: i * spacing, y: row * (height + 60) } })),
-    );
+  // Longest dependency depth puts each join to the right of all its inputs.
+  const columns = new Map<string, number>();
+  const rows = new Map<number, number>();
+  function depth(s: Step): number {
+    const known = columns.get(s.id);
+    if (known !== undefined) return known;
+    const level = Math.max(0, ...s.inputs.map((id) => 1 + depth(steps.find((other) => other.id === id)!)));
+    columns.set(s.id, level);
+    return level;
+  }
+  return steps.map((s) => {
+    const level = depth(s);
+    const row = rows.get(level) ?? 0;
+    rows.set(level, row + 1);
+    return { ...s, position: { x: level * spacing, y: row * (height + 60) } };
+  });
+}
+
+export function isLinear(ordered: Step[]) {
+  return ordered.every((s, i) => !i || (s.inputs.length === 1 && s.inputs[0] === ordered[i - 1].id));
 }
 
 export function reorder(steps: Step[], id: string, delta: number) {
   const ordered = path(steps);
   const i = ordered.findIndex((s) => s.id === id);
   const j = i + delta;
-  if (ordered.length !== steps.length || i < 1 || j < 1 || j >= steps.length) return steps;
+  if (ordered.length !== steps.length || !isLinear(ordered) || i < 1 || j < 1 || j >= steps.length) return steps;
   const slots = ordered.map((s) => s.position);
   const [step] = ordered.splice(i, 1);
   ordered.splice(j, 0, step);
-  return chain(ordered.map((s, k) => ({ ...s, position: slots[k] })));
+  return ordered.map((s, k) => ({ ...s, inputs: k ? [ordered[k - 1].id] : [], position: slots[k] }));
 }
 
 const bound = (n: number) => Math.max(-coordinateLimit, Math.min(coordinateLimit, Math.round(n)));
@@ -99,10 +159,13 @@ function freePosition(steps: Step[], preferred: Point) {
   return { x, y: row };
 }
 
-export function insert(steps: Step[], item: Step, after?: string) {
+// An explicit destination splices only that edge. A null destination starts
+// another branch. Duplication (undefined) keeps the action before its children.
+export function insert(steps: Step[], item: Step, after?: string, before?: string | null) {
   if (
     !item.node ||
     steps.length >= 33 ||
+    steps.some((s) => s.id === item.id) ||
     (singleton(item.node.kind) && steps.some((s) => s.node?.kind === item.node?.kind))
   )
     return steps;
@@ -110,55 +173,82 @@ export function insert(steps: Step[], item: Step, after?: string) {
   const parent = steps.find((s) => s.id === after);
   if (!parent) return steps;
   const preferred = { x: parent.position.x + spacing, y: parent.position.y };
-  // Make room in a straight row without moving detached or hand-placed cards.
+  const replaced = steps.filter((s) => s.inputs.includes(after) && (before === undefined || s.id === before));
+  if (before && !replaced.length) return steps;
+  // Splicing A → On failure B should give A → On failure X → On success B.
+  // A multi-input condition evaluates the whole join and must stay there.
+  const inherit = before && replaced[0].inputs.length === 1 && replaced[0].condition !== WorkflowCondition.Success;
+  if (inherit && singleton(item.node.kind)) return steps;
   const row: Step[] = [];
-  for (const step of path(steps, after).slice(1)) {
+  let children = replaced;
+  while (children.length === 1) {
+    const step = children[0];
     if (step.position.y !== preferred.y || step.position.x !== preferred.x + row.length * spacing) break;
     row.push(step);
+    children = steps.filter((s) => s.inputs.includes(step.id));
   }
   const end = { x: preferred.x + row.length * spacing, y: preferred.y };
   const shift = row.length && end.x <= coordinateLimit && freePosition(steps, end).y === end.y;
   const linked = steps.map((s) => {
-    if (s === parent) return { ...s, next: item.id };
-    return shift && row.includes(s) ? { ...s, position: { ...s.position, x: s.position.x + spacing } } : s;
+    const step = replaced.includes(s)
+      ? {
+          ...s,
+          inputs: s.inputs.map((i) => (i === after ? item.id : i)),
+          condition: inherit ? WorkflowCondition.Success : s.condition,
+        }
+      : s;
+    return shift && row.includes(s) ? { ...step, position: { ...s.position, x: s.position.x + spacing } } : step;
   });
-  return [...linked, { ...item, position: freePosition(linked, preferred), next: parent.next }];
+  const condition = inherit ? replaced[0].condition : item.condition;
+  return [...linked, { ...item, condition, position: freePosition(linked, preferred), inputs: [after] }];
 }
 
-export function useDesigner(nodes: Node[], positions?: number[][], initialBackup?: BackupSelection) {
-  const [initial] = useState(() => initialGraph(nodes, positions, initialBackup));
-  const [history, setHistory] = useState({ past: [] as Step[][], current: initial, future: [] as Step[][] });
-  const [selection, select] = useState(initial.find((s) => s.node?.kind === 'Backup')?.id ?? startId);
-  const { past, current: steps, future } = history;
-  const selected = steps.find((s) => s.id === selection) ?? steps[0];
+export function graphState(steps: Step[]) {
   const ordered = path(steps);
   const detached = steps.filter((s) => !ordered.includes(s));
   const all = [...ordered, ...detached];
+  const actions = all.slice(1);
+  return {
+    steps,
+    actions,
+    ordered,
+    detached,
+    graph: linksFor(actions),
+    backup: steps.find((s) => s.node?.kind === 'Backup')?.backup,
+    nodes: all.flatMap((s) => (s.node ? [s.node] : [])),
+    positions: all.map((s) => [s.position.x, s.position.y]),
+  };
+}
+
+export function useDesigner(steps: Step[], onChange: (steps: Step[]) => void) {
+  const [history, setHistory] = useState({ past: [] as Step[][], future: [] as Step[][] });
+  const [selection, select] = useState(steps.find((s) => s.node?.kind === 'Backup')?.id ?? startId);
+  const selected = steps.find((s) => s.id === selection) ?? steps[0];
+  const { past, future } = history;
   const update = (next: Step[]) => {
     if (next === steps || JSON.stringify(next) === JSON.stringify(steps)) return;
-    setHistory({ past: [...past.slice(-49), steps], current: next, future: [] });
+    setHistory({ past: [...past.slice(-49), steps], future: [] });
+    onChange(next);
   };
-  function add(node: Node, after?: string, position: Point = { x: 0, y: 0 }) {
-    const id = randomUuid();
-    const next = insert(steps, { id, node, position }, after);
+  function add(node: Node, after?: string, position: Point = { x: 0, y: 0 }, before?: string | null) {
+    const prefix = node.kind.toLowerCase() + '-';
+    let index = 1;
+    while (steps.some((s) => s.id === prefix + index)) index++;
+    const id = prefix + index;
+    const next = insert(steps, { id, node, position, inputs: [], condition: WorkflowCondition.Success }, after, before);
     if (next === steps) return;
     update(next);
     select(id);
     return id;
   }
   return {
-    steps,
-    actions: all.slice(1),
-    backup: steps.find((s) => s.node?.kind === 'Backup')?.backup,
-    setBackup: (backup: BackupSelection) =>
-      update(steps.map((s) => (s.node?.kind === 'Backup' ? { ...s, backup } : s))),
+    ...graphState(steps),
+    clearHistory: () => {
+      setHistory({ past: [], future: [] });
+      select(startId);
+    },
     selected,
     select,
-    ordered,
-    detached,
-    nodes: all.flatMap((s) => (s.node ? [s.node] : [])),
-    positions: all.map((s) => [s.position.x, s.position.y]),
-    modified: JSON.stringify(initial) !== JSON.stringify(steps),
     update,
     add,
     configure: (node: Node) => update(steps.map((s) => (s === selected && s.node ? { ...s, node } : s))),
@@ -166,10 +256,16 @@ export function useDesigner(nodes: Node[], positions?: number[][], initialBackup
       selected.node &&
       add(selected.node.kind === 'Deployment' ? registry.Deployment.initial : selected.node, selected.id),
     undo: past.length
-      ? () => setHistory({ past: past.slice(0, -1), current: past[past.length - 1], future: [steps, ...future] })
+      ? () => {
+          setHistory({ past: past.slice(0, -1), future: [steps, ...future] });
+          onChange(past[past.length - 1]);
+        }
       : undefined,
     redo: future.length
-      ? () => setHistory({ past: [...past, steps], current: future[0], future: future.slice(1) })
+      ? () => {
+          setHistory({ past: [...past, steps], future: future.slice(1) });
+          onChange(future[0]);
+        }
       : undefined,
   };
 }

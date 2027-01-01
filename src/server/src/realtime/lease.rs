@@ -248,6 +248,13 @@ mod tests {
         );
         let mut receiver = hub.subscribe();
         let group = crate::realtime_groups::Group::parse("workflow-runs").unwrap();
+        let run = Uuid::now_v7();
+        hub.publish_workflow_run(ActorId::new(Uuid::now_v7()), run);
+        assert!(!group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+        hub.publish_workflow_run(ActorId::new(actor), run);
+        let change = receiver.try_recv().unwrap();
+        assert_eq!(change.payload, serde_json::json!({"runId":run}));
+        assert!(group.affected_with_lease(&change, &lease));
         for resource in ["WorkflowRun", "WorkflowDefinition"] {
             let callback = crate::realtime::owner_change_callback(Some(hub.clone()), resource);
             callback(Some(Uuid::now_v7()));

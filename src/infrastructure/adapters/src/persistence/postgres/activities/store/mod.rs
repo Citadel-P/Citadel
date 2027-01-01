@@ -61,7 +61,9 @@ const AUTHORIZED_ACTIVITY_CTES: &str = concat!(
             ('DeploymentSecurityOverridesChanged','StackSecurityOverridesChanged','SwarmServiceSecurityOverridesChanged')))
       AND ($4::text IS NULL OR activity.eventtype = $4)
       AND ($6::text IS NULL OR activity.status = $6)
-      AND CASE WHEN activity.resourcetype='Dashboard' THEN
+      AND CASE WHEN activity.resourcetype='Workflow' THEN
+          activity.createdbyactorid IN (SELECT id FROM enabled_actor)
+      WHEN activity.resourcetype='Dashboard' THEN
           EXISTS(SELECT FROM actors WHERE id=$1 AND type='User' AND isenabled) AND (
               activity.resourceid IN (SELECT id FROM dashboard_access WHERE can_read)
               OR EXISTS (SELECT FROM activityevents deletion

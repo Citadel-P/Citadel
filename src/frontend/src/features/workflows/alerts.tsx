@@ -32,27 +32,32 @@ const clearRules = {
   unconfirmedRuleId: undefined,
 };
 
-export function useWorkflowAlerts(input: StartWorkflowInput, configuring: boolean) {
+export function useWorkflowAlerts(input: StartWorkflowInput, configuring: boolean, yaml = false) {
   const [open, setOpen] = useState(false);
   const count = outcomes.filter(([key]) => input[key]).length;
   const read = useRead('listAlertRules', undefined, {
-    enabled: configuring && (open || count > 0),
+    enabled: configuring && (yaml || open || count > 0),
     refetchOnWindowFocus: true,
     staleTime: 0,
   });
   const { hasCapability } = useLicenseEntitlements();
   const advanced = hasCapability(LicenseCapability.AdvancedAlerting);
-  const rules = (read.data?.data.alertRules ?? []).filter(
-    (rule) =>
-      rule.resourceType === AlertResourceType.Workflow &&
-      (rule.isSystem || advanced) &&
-      rule.capabilities?.canExecute &&
-      rule.status === AlertRuleStatus.Enabled &&
-      (!rule.limitedTo.length ||
-        rule.limitedTo.some(
-          (scope) => scope.resourceId === input.stackId && scope.resourceType === AlertResourceType.Stack,
-        )),
-  );
+  const catalog = (read.isError ? [] : (read.data?.data.alertRules ?? []))
+    .filter(
+      (rule) =>
+        rule.resourceType === AlertResourceType.Workflow &&
+        (rule.isSystem || advanced) &&
+        rule.capabilities?.canExecute &&
+        rule.status === AlertRuleStatus.Enabled &&
+        (!rule.limitedTo.length || rule.limitedTo.some((scope) => scope.resourceType === AlertResourceType.Stack)),
+    )
+    .map((rule) => ({
+      ...rule,
+      stackIds: rule.limitedTo
+        .filter((scope) => scope.resourceType === AlertResourceType.Stack)
+        .map((scope) => scope.resourceId),
+    }));
+  const rules = catalog.filter((rule) => !rule.stackIds.length || rule.stackIds.some((id) => id === input.stackId));
   const invalid = outcomes.some(
     ([key, , type]) => input[key] && !rules.some((rule) => rule.id === input[key] && rule.type === type),
   );
@@ -63,7 +68,7 @@ export function useWorkflowAlerts(input: StartWorkflowInput, configuring: boolea
     // would otherwise reuse the old options after another user edited a rule.
     if (next && count > 0) void read.refetch({ cancelRefetch: false });
   };
-  return { input, open, onOpenChange, count, read, rules, ready };
+  return { input, open, onOpenChange, count, read, rules, catalog, ready };
 }
 
 export function WorkflowAlerts({

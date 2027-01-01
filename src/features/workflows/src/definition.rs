@@ -5,8 +5,7 @@ use uuid::Uuid;
 
 pub(crate) const HEALTH_WINDOW: Duration = Duration::minutes(5);
 
-/// Ordered nodes have exactly one successor. Manual start is implicit and
-/// cannot be moved or repeated. The index is stable within a run snapshot.
+/// Action indices are stable within the topologically ordered run snapshot.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum Node {
@@ -18,7 +17,46 @@ pub enum Node {
     Delay { seconds: u32 },
 }
 
+pub(crate) enum NodeTarget {
+    Script(Uuid),
+    Deployment(Uuid),
+}
+
 impl Node {
+    pub(crate) fn target(self) -> Option<NodeTarget> {
+        match self {
+            Self::Script { script_id } => Some(NodeTarget::Script(script_id)),
+            Self::Deployment { deployment_id } => Some(NodeTarget::Deployment(deployment_id)),
+            Self::Backup {} | Self::Deploy {} | Self::Health {} | Self::Delay { .. } => None,
+        }
+    }
+
+    /// Validate local settings and identify actions using the shared Stack target.
+    fn validate(&self, previous: &[Node]) -> Result<Option<Step>, WorkflowError> {
+        use WorkflowError::Invalid;
+        match self {
+            Node::Backup {} | Node::Deploy {} | Node::Health {} => return Ok(Some(self.step())),
+            Node::Delay { seconds } => {
+                if !(1..=86400).contains(seconds) {
+                    return Err(Invalid("Delay must be between 1 second and 24 hours."));
+                }
+            }
+            Node::Script { script_id } => {
+                if script_id.is_nil() {
+                    return Err(Invalid("Select a Script."));
+                }
+            }
+            Node::Deployment { deployment_id } => {
+                if deployment_id.is_nil() || previous.contains(self) {
+                    return Err(Invalid(
+                        "Select a different Deployment for each Apply step.",
+                    ));
+                }
+            }
+        }
+
+        Ok(None)
+    }
     pub fn step(self) -> Step {
         match self {
             Self::Backup {} => Step::Backup,
@@ -39,13 +77,70 @@ pub struct Definition {
     pub name: String,
     pub targets: Targets,
     pub nodes: Vec<Node>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graph: Vec<crate::WorkflowLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallelism: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// Catalog metadata comes from resource tags and is never part of a run plan.
+    #[serde(default, skip_serializing)]
+    pub tag_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<crate::Schedule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<crate::ScriptEvent>,
+
     /// Canvas coordinates in path order, including Manual start. Never used for dispatch.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub positions: Vec<[i32; 2]>,
 }
 
+pub struct UpdateWorkflowMetadata {
+    pub version: i64,
+    pub name: Option<String>,
+    pub description: citadel_primitives::PatchField<String>,
+    pub tag_ids: Option<Vec<Uuid>>,
+}
+
+impl UpdateWorkflowMetadata {
+    pub(crate) fn apply_to(
+        self,
+        current: &Definition,
+    ) -> Result<Option<Definition>, WorkflowError> {
+        let mut next = current.clone();
+        if let Some(name) = self.name {
+            next.name = name.trim().to_owned();
+        }
+        next.description = self
+            .description
+            .merge_optional(current.description.as_ref());
+        if let Some(mut tags) = self.tag_ids {
+            tags.sort_unstable();
+            tags.dedup();
+            next.tag_ids = tags;
+        }
+        next.validate_metadata()?;
+        if self.version <= 0 {
+            return Err(WorkflowError::Changed);
+        }
+        if &next == current
+            && (self.version == current.version
+                || self.version.checked_add(1) == Some(current.version))
+        {
+            return Ok(None);
+        }
+        if self.version != current.version {
+            return Err(WorkflowError::Changed);
+        }
+        Ok(Some(next))
+    }
+}
+
 impl Definition {
-    pub fn validate(&self) -> Result<(), WorkflowError> {
+    fn validate_metadata(&self) -> Result<(), WorkflowError> {
         use WorkflowError::Invalid;
         if self.id.is_nil()
             || self.version < 0
@@ -57,6 +152,19 @@ impl Definition {
                 "Provide a workflow name of 1–80 characters and a valid ID.",
             ));
         }
+        if self
+            .description
+            .as_ref()
+            .is_some_and(|s| s.chars().count() > 1024 || s.contains('\0'))
+        {
+            return Err(Invalid("Use up to 1024 characters for the description."));
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self) -> Result<(), WorkflowError> {
+        use WorkflowError::Invalid;
+        self.validate_metadata()?;
         if !(1..=32).contains(&self.nodes.len()) {
             return Err(Invalid("A workflow needs 1–32 actions."));
         }
@@ -73,37 +181,10 @@ impl Definition {
             ));
         }
         let mut stack_steps = vec![];
-        let mut health_wait = 0;
+
         for (index, node) in self.nodes.iter().enumerate() {
-            match node {
-                Node::Backup {} | Node::Deploy {} | Node::Health {} => {
-                    stack_steps.push(node.step())
-                }
-                Node::Delay { seconds } => {
-                    if !(1..=86400).contains(seconds) {
-                        return Err(Invalid("Delay must be between 1 second and 24 hours."));
-                    }
-                    if stack_steps.last() == Some(&Step::Deploy) {
-                        health_wait += i64::from(*seconds);
-                        if health_wait >= HEALTH_WINDOW.num_seconds() {
-                            return Err(Invalid(
-                                "Delays between Deploy Stack and Check health must total less than five minutes.",
-                            ));
-                        }
-                    }
-                }
-                Node::Script { script_id } => {
-                    if script_id.is_nil() {
-                        return Err(Invalid("Select a Script."));
-                    }
-                }
-                Node::Deployment { deployment_id } => {
-                    if deployment_id.is_nil() || self.nodes[..index].contains(node) {
-                        return Err(Invalid(
-                            "Select a different Deployment for each Apply step.",
-                        ));
-                    }
-                }
+            if let Some(step) = node.validate(&self.nodes[..index])? {
+                stack_steps.push(step);
             }
         }
         if self.targets.stack_pair()?.is_none() {
@@ -121,12 +202,18 @@ impl Definition {
                 "Include one backup. Stack deployment requires a preceding backup and a subsequent health check.",
             ));
         }
+        self.validate_triggers()?;
+        self.validate_graph()?;
         Ok(())
     }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::StepState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<String>,
     pub definition: Definition,
     /// Expected resource revisions for additional native claims, by node.
     pub revisions: std::collections::BTreeMap<i32, i64>,
@@ -155,6 +242,10 @@ impl Plan {
 }
 
 impl Run {
+    pub fn current_state(&self) -> Option<&crate::StepState> {
+        self.plan.as_ref()?.steps.get(self.cursor as usize)
+    }
+
     pub fn current_node(&self) -> Option<Node> {
         self.plan
             .as_ref()?
@@ -167,7 +258,13 @@ impl Run {
     /// Even a valid graph can run out of time after waiting on another child
     /// or recovering from downtime. Do not start another action in that case.
     pub(crate) fn check_health_window(&mut self, now: DateTime<Utc>) -> bool {
-        if self.healthy_at.is_some() || self.awaiting_child() || self.step == Step::Health {
+        if self
+            .current_state()
+            .is_some_and(|s| !s.within_health_window)
+            || self.healthy_at.is_some()
+            || self.awaiting_child()
+            || self.step == Step::Health
+        {
             return true;
         }
         let Some(after) = self.health_after else {

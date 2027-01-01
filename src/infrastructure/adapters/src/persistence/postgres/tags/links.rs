@@ -29,6 +29,49 @@ pub(crate) async fn insert(
         .map_err(ResourceTagError::Database)
 }
 
+/// Keep attribution for unchanged links. Callers hold the resource row lock.
+pub(crate) async fn replace(
+    tx: &mut Transaction<'_, Postgres>,
+    kind: &str,
+    id: Uuid,
+    tags: &[Uuid],
+    actor: Uuid,
+) -> Result<bool, ResourceTagError> {
+    let removed = sqlx::query(
+        "DELETE FROM resourcetags WHERE resourcetype=$1 AND resourceid=$2 AND NOT(tagid=ANY($3))",
+    )
+    .bind(kind)
+    .bind(id)
+    .bind(tags)
+    .execute(&mut **tx)
+    .await
+    .map_err(ResourceTagError::Database)?;
+    if tags.is_empty() {
+        return Ok(removed.rows_affected() != 0);
+    }
+    let inserted = sqlx::query(
+        "INSERT INTO resourcetags(resourcetype, resourceid, tagid, createdbyactorid)
+        SELECT $1,$2,tag,$4 FROM unnest($3::uuid[]) tag
+        ON CONFLICT (resourcetype,resourceid,tagid) DO NOTHING",
+    )
+    .bind(kind)
+    .bind(id)
+    .bind(super::unique_ids(tags))
+    .bind(actor)
+    .execute(&mut **tx)
+    .await
+    .map_err(|error| {
+        if error.as_database_error().and_then(|db| db.constraint())
+            == Some("fk_resourcetags_tags_tagid")
+        {
+            ResourceTagError::Missing
+        } else {
+            ResourceTagError::Database(error)
+        }
+    })?;
+    Ok(removed.rows_affected() != 0 || inserted.rows_affected() != 0)
+}
+
 pub(super) async fn validate(
     transaction: &mut Transaction<'_, Postgres>,
     tag_ids: &[Uuid],

@@ -164,6 +164,7 @@ pub struct RealtimeHub {
 }
 
 struct RealtimeHubInner {
+    output: std::sync::Mutex<super::output::RunOutput>,
     budget: super::retention::Budget,
     revision: AtomicU64,
     sender: broadcast::Sender<Arc<PublishedRuntimeEvent>>,
@@ -203,6 +204,7 @@ impl RealtimeHub {
         drop(receiver);
         Self {
             inner: Arc::new(RealtimeHubInner {
+                output: Default::default(),
                 budget: Default::default(),
                 revision: AtomicU64::new(0),
                 sender,
@@ -553,6 +555,28 @@ impl RealtimeHub {
         )
     }
 
+    pub fn publish_workflow_definition(&self, actor: citadel_primitives::ActorId, id: Uuid) {
+        self.publish(
+            None,
+            "WorkflowDefinition",
+            actor.value(),
+            "ownerChanged",
+            json!({"definitionId":id}),
+        );
+    }
+
+    pub fn publish_workflow_run(&self, actor: citadel_primitives::ActorId, run: Uuid) {
+        if self.inner.sender.receiver_count() > 0 {
+            self.publish(
+                None,
+                "WorkflowRun",
+                actor.value(),
+                "ownerChanged",
+                json!({"runId":run}),
+            );
+        }
+    }
+
     pub(crate) fn publish_backup_change(&self, change: citadel_backups::BackupChange) {
         use citadel_backups::BackupChange;
         if self.inner.sender.receiver_count() == 0 {
@@ -588,6 +612,42 @@ impl RealtimeHub {
             return self.current_revision();
         }
         self.publish(None, resource_type, resource_id, event_kind, json!({}))
+    }
+
+    pub fn append_run_output(&self, kind: &'static str, id: Uuid, chunk: &str) {
+        self.inner.output.lock().unwrap().append((kind, id), chunk);
+    }
+    pub fn run_output_lagged(&self, kind: &'static str) {
+        self.inner.output.lock().unwrap().lagged(kind);
+    }
+
+    pub fn flush_run_output(&self) {
+        let changed = self.inner.output.lock().unwrap().flush();
+        if self.inner.sender.receiver_count() > 0 {
+            for ((kind, id), stream, after) in changed {
+                self.publish(
+                    None,
+                    "RunOutput",
+                    id,
+                    kind,
+                    json!({"stream":stream,"after":after}),
+                );
+            }
+        }
+    }
+    pub(crate) fn run_output(
+        &self,
+        kind: &'static str,
+        id: Uuid,
+        event: Option<&PublishedRuntimeEvent>,
+    ) -> Value {
+        let cursor = event.and_then(|event| {
+            Some((
+                event.payload["stream"].as_str()?.parse().ok()?,
+                event.payload["after"].as_u64()?,
+            ))
+        });
+        self.inner.output.lock().unwrap().frame((kind, id), cursor)
     }
 
     pub fn publish_operation_logs(&self, id: &str) {

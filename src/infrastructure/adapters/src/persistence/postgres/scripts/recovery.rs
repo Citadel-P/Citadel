@@ -19,7 +19,7 @@ async fn recover_actions(
     stale_before: DateTime<Utc>,
     startup: bool,
 ) -> Result<Vec<Uuid>, ScriptError> {
-    let rows = sqlx::query("UPDATE scriptruns SET status='Failed',finishedat=CURRENT_TIMESTAMP,errormessage='Script run was interrupted by a Core restart.' WHERE status='Running' AND ($2 OR startedat<$1) AND ($2 OR startedat+make_interval(secs=>timeoutseconds+300)<CURRENT_TIMESTAMP) RETURNING scriptid,id").bind(stale_before).bind(startup).fetch_all(&mut **tx).await.map_err(storage)?;
+    let rows = sqlx::query("UPDATE scriptruns SET status='Failed',outcomeuncertain=true,finishedat=CURRENT_TIMESTAMP,errormessage='Script run was interrupted by a Core restart.' WHERE status='Running' AND ($2 OR startedat<$1) AND ($2 OR startedat+make_interval(secs=>timeoutseconds+300)<CURRENT_TIMESTAMP) RETURNING scriptid,id").bind(stale_before).bind(startup).fetch_all(&mut **tx).await.map_err(storage)?;
     let mut changed = Vec::with_capacity(rows.len());
     for row in rows {
         let script: Uuid = row.try_get("scriptid").map_err(storage)?;

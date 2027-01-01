@@ -452,7 +452,9 @@ export const isFailedRunStatus = (value?: string) =>
 const getRunStyle = (value: string): StatusTone => {
   if (value === 'succeeded') return 'success';
   if (value === 'succeededwithwarnings') return 'warning';
-  if (value === 'queued' || value === 'pending') return 'queued';
+  if (value === 'unconfirmed') return 'warning';
+  if (value === 'skipped') return 'neutral';
+  if (value === 'queued' || value === 'pending' || value === 'waiting') return 'queued';
   if (isFailedRunStatus(value)) return 'danger';
   if (value === 'cancelled' || value === 'canceled') return 'neutral';
   if (['preparing', 'running', 'applyingretention', 'restoring', 'cancelling', 'cleaning'].includes(value))

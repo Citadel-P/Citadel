@@ -298,6 +298,18 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Role")]
         role: RoleActivitySnapshot,
     },
+    WorkflowCreated {
+        #[serde(rename = "Revision")]
+        revision: i64,
+    },
+    WorkflowUpdated {
+        #[serde(rename = "Revision")]
+        revision: i64,
+    },
+    WorkflowDeleted {
+        #[serde(rename = "Revision")]
+        revision: i64,
+    },
     DashboardCreated {
         #[serde(rename = "Visibility")]
         visibility: String,
@@ -1567,6 +1579,9 @@ impl ActivityEventInfo {
             Self::RoleUpdated { .. } => ActivityEventType::RoleUpdated,
             Self::RoleRenamed { .. } => ActivityEventType::RoleRenamed,
             Self::RoleDeleted { .. } => ActivityEventType::RoleDeleted,
+            Self::WorkflowCreated { .. } => ActivityEventType::WorkflowCreated,
+            Self::WorkflowUpdated { .. } => ActivityEventType::WorkflowUpdated,
+            Self::WorkflowDeleted { .. } => ActivityEventType::WorkflowDeleted,
             Self::DashboardCreated { .. } => ActivityEventType::DashboardCreated,
             Self::DashboardUpdated { .. } => ActivityEventType::DashboardUpdated,
             Self::DashboardSharingChanged { .. } => ActivityEventType::DashboardSharingChanged,

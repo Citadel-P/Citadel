@@ -34,6 +34,7 @@ export async function reconcileEventPages(
     | 'listOperations'
     | 'listWorkflowRuns'
     | 'listWorkflowDefinitions'
+    | 'getWorkflowDefinition'
     | 'listRecentActivities'
     | 'listDashboardSources'
     | 'getDashboardFleet'

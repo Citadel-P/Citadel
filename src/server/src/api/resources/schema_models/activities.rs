@@ -397,6 +397,18 @@ pub enum ActivityEventInfoSchema {
         role: citadel_activities::RoleActivitySnapshot,
     },
 
+    WorkflowCreated {
+        #[serde(rename = "Revision")]
+        revision: i64,
+    },
+    WorkflowUpdated {
+        #[serde(rename = "Revision")]
+        revision: i64,
+    },
+    WorkflowDeleted {
+        #[serde(rename = "Revision")]
+        revision: i64,
+    },
     DashboardCreated {
         #[serde(rename = "Visibility")]
         visibility: String,
@@ -1582,6 +1594,15 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::RoleDeleted { role } => {
                 Self::RoleDeleted { role }
             }
+            citadel_activities::ActivityEventInfo::WorkflowCreated { revision } => {
+                Self::WorkflowCreated { revision }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowUpdated { revision } => {
+                Self::WorkflowUpdated { revision }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowDeleted { revision } => {
+                Self::WorkflowDeleted { revision }
+            }
             citadel_activities::ActivityEventInfo::DashboardCreated {
                 visibility,
                 configuration,
@@ -2340,6 +2361,7 @@ enum_schema!(
         Volume,
         BackupPolicy,
         SwarmService,
+        Workflow,
         Dashboard,
         ServiceAccount
     ]
@@ -2520,6 +2542,9 @@ enum_schema!(
         SwarmServiceOperationFailed,
         SwarmServiceDuplicated,
         SwarmServiceWebhookReceived,
+        WorkflowCreated,
+        WorkflowUpdated,
+        WorkflowDeleted,
         DashboardCreated,
         DashboardUpdated,
         DashboardSharingChanged,

@@ -257,7 +257,8 @@ impl PostgresScriptRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let finished = Utc::now();
-            let affected = sqlx::query("UPDATE scriptruns SET status=$2,finishedat=$3,durationms=GREATEST(0,(EXTRACT(EPOCH FROM ($3-startedat))*1000)::bigint),exitcode=$4,logs=$5,errormessage=$6 WHERE id=$1 AND status='Running' AND attemptid=$7")
+            let affected = sqlx::query("UPDATE scriptruns SET status=$2,finishedat=$3,
+                outcomeuncertain=EXISTS(SELECT FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$7 AND NOT cleanupconfirmed),durationms=GREATEST(0,(EXTRACT(EPOCH FROM ($3-startedat))*1000)::bigint),exitcode=$4,logs=$5,errormessage=$6 WHERE id=$1 AND status='Running' AND attemptid=$7")
                 .bind(claim.run.id).bind(result.status.as_str()).bind(finished).bind(result.exit_code).bind(&result.logs).bind(result.error.as_deref()).bind(claim.run.attempt_id).execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if affected == 1 {
                 sqlx::query("DELETE FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$2 AND cleanupconfirmed")

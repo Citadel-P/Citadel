@@ -14,7 +14,10 @@ const list = (load: () => Promise<RequiredComponents>) =>
       default: (props: Omit<ResourceViewProps, 'Components'>) => <ResourceView {...props} Components={Components} />,
     };
   });
-const form = (load: () => Promise<RequiredFormComponents>, access?: PermissionResource | 'administrator') => {
+const form = (
+  load: () => Promise<RequiredFormComponents>,
+  access?: PermissionResource | 'administrator' | 'personal',
+) => {
   const Page = lazy(async () => {
     const [Components, { ResourceFormView }] = await Promise.all([load(), import('@/pages/resource-form-view')]);
     return {
@@ -97,6 +100,8 @@ export const ResourceFormPages: Partial<Record<ResourceType, ReturnType<typeof f
   Platform: form(() => import('./platforms/forms').then((m) => m.PlatformFormComponents)),
   Credential: form(() => import('./credentials/form').then((m) => m.CredentialFormComponents)),
   Registry: form(() => import('./registries/form').then((m) => m.RegistryFormComponents)),
+  // Personal definitions check target permissions on save and execution.
+  Workflow: form(() => import('./workflows/form').then((m) => m.WorkflowFormComponents), 'personal'),
   Deployment: form(() => import('./deployments/form').then((m) => m.DeploymentFormComponents)),
   SwarmService: form(() => import('./swarm-services/form').then((m) => m.SwarmServiceFormComponents)),
   AlertRule: form(

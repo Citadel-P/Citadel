@@ -42,3 +42,14 @@ impl AdmissionChecks {
             .clone()
     }
 }
+
+impl citadel_workflows::WorkflowEntitlements for PostgresLicenseEntitlementService {
+    fn automated_operations(&self) -> citadel_workflows::ResultOf<'_, bool> {
+        Box::pin(async move {
+            self.automation
+                .check(self)
+                .await
+                .map_err(citadel_workflows::WorkflowError::Storage)
+        })
+    }
+}

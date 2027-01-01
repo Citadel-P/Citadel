@@ -1,5 +1,5 @@
 import { Activity, Timer } from 'lucide-react';
-import type { WorkflowDefinitionView, WorkflowRunView } from '@/api/generated/api.types';
+import { WorkflowCondition, type WorkflowDefinitionView, type WorkflowRunView } from '@/api/generated/api.types';
 import { CitadelIcons } from '@/lib/icons';
 
 export type Node = WorkflowDefinitionView['nodes'][number];
@@ -26,7 +26,23 @@ export const registry: NodeRegistry = {
 };
 export const defaultNodes: Node[] = [registry.Backup.initial, registry.Deploy.initial, registry.Health.initial];
 
-export function stepIssues(nodes: Node[], targetIssue?: (node: Node) => string | undefined) {
+export type WorkflowLink = NonNullable<WorkflowDefinitionView['graph']>[number];
+
+export function linearGraph(nodes: Node[]): WorkflowLink[] {
+  return nodes.map((_, i) => ({
+    id: 'step-' + (i + 1),
+    needs: i ? ['step-' + i] : [],
+    condition: WorkflowCondition.Success,
+  }));
+}
+
+export function stepIssues(
+  nodes: Node[],
+  targetIssue?: (node: Node) => string | undefined,
+  graph?: WorkflowLink[],
+  parallelism?: number | null,
+) {
+  const links = graph?.length ? graph : linearGraph(nodes);
   const stack = nodes
     .map((n) => n.kind)
     .filter((k) => ['Backup', 'Deploy', 'Health'].includes(k))
@@ -34,34 +50,99 @@ export function stepIssues(nodes: Node[], targetIssue?: (node: Node) => string |
   const invalidStack = stack !== 'Backup' && stack !== 'Backup,Deploy,Health';
   const onlyDelays = nodes.every((n) => n.kind === 'Delay');
   const deployments = new Map<string, number>();
-  let beforeHealth = false;
-  let delay = 0;
-  return nodes.map((node, index) => {
-    if (node.kind === 'Deploy') beforeHealth = true;
-    if (node.kind === 'Health') beforeHealth = false;
+  const scripts = new Map<string, number[]>();
+  const indexes = new Map<string, number>();
+  const ancestors: Set<number>[] = [];
+  const successful: Set<number>[] = [];
+  const skippedOnSuccess = new Set<string>();
+  const delays = nodes.map(() => 0);
+  const backup = nodes.findIndex((n) => n.kind === 'Backup');
+  const deploy = nodes.findIndex((n) => n.kind === 'Deploy');
+  const health = nodes.findIndex((n) => n.kind === 'Health');
+
+  const issues = nodes.map((node, index) => {
+    const link = links[index];
+    const parents = new Set<number>();
+    ancestors.push(parents);
+    const success = new Set<number>();
+    successful.push(success);
+    if (!link || links.length !== nodes.length) return 'Provide one connection record per step.';
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(link.id) || link.id === 'start' || indexes.has(link.id))
+      return 'Use a unique step ID of 1–64 letters, numbers, underscores or dashes. “start” is reserved.';
+    for (const id of link.needs) {
+      const parent = indexes.get(id);
+      if (parent === undefined) return 'Dependencies must reference an earlier step.';
+      parents.add(parent);
+      ancestors[parent].forEach((i) => parents.add(i));
+      if (link.condition === 'Success' && links[parent].condition === 'Success') {
+        success.add(parent);
+        successful[parent].forEach((i) => success.add(i));
+      }
+      if (parent === deploy || ancestors[parent].has(deploy)) {
+        delays[index] = Math.max(delays[index], delays[parent] + (node.kind === 'Delay' ? node.seconds : 0));
+      }
+    }
+    if (
+      link.condition === 'Failure' ||
+      (link.condition === 'Success' && link.needs.some((id) => skippedOnSuccess.has(id)))
+    )
+      skippedOnSuccess.add(link.id);
+    indexes.set(link.id, index);
+    if (new Set(link.needs).size !== link.needs.length) return 'List each dependency once.';
+    if (!parents.size && link.condition === 'Failure') return 'Connect a previous step before using On failure.';
     if (node.kind === 'Delay') {
       if (!Number.isInteger(node.seconds) || node.seconds < 1 || node.seconds > 86400)
         return 'Enter a whole number between 1 and 86,400 seconds.';
       if (onlyDelays) return 'Add a backup, Script or Deployment.';
-      if (beforeHealth) {
-        delay += node.seconds;
-        if (delay >= 300) return 'Delays between Deploy Stack and Check health must total less than five minutes.';
-      }
     }
-    if (node.kind === 'Script' && !node.scriptId) return 'Choose a Script.';
+    if (node.kind === 'Script') {
+      if (!node.scriptId) return 'Choose a Script.';
+      const previous = scripts.get(node.scriptId) ?? [];
+      const concurrent = previous.find((i) => !parents.has(i));
+      scripts.set(node.scriptId, [...previous, index]);
+      if (concurrent !== undefined)
+        return (
+          'Step ' + (concurrent + 1) + ' runs this Script. Connect the steps in sequence or choose another Script.'
+        );
+    }
     if (node.kind === 'Deployment') {
       if (!node.deploymentId) return 'Choose a Deployment.';
       const first = deployments.get(node.deploymentId);
       if (first) return 'Step ' + first + ' already applies this Deployment. Choose a different Deployment.';
       deployments.set(node.deploymentId, index + 1);
     }
-    if (invalidStack && ['Backup', 'Deploy', 'Health'].includes(node.kind))
-      return 'Stack deployment needs Back up → Deploy Stack → Check health, in that order.';
+    if (['Backup', 'Deploy', 'Health'].includes(node.kind)) {
+      if (invalidStack || (index === deploy && !parents.has(backup)) || (index === health && !parents.has(deploy)))
+        return 'Stack deployment needs Back up → Deploy Stack → Check health, in that order.';
+      if (
+        link.condition !== 'Success' ||
+        (index === deploy && !success.has(backup)) ||
+        (index === health && !success.has(deploy))
+      )
+        return 'Connect the Stack actions with an unbroken path of On success steps.';
+      if (index === health && skippedOnSuccess.has(link.id) && !skippedOnSuccess.has(links[deploy].id))
+        return 'Check health would be skipped after a successful deployment. Remove the failure-only dependency.';
+    }
     return targetIssue?.(node);
   });
+  // A critical path can be short while all mandatory waits together still
+  // exhaust every execution slot before health verification can begin.
+  const slots = parallelism ?? 4;
+  let mandatoryWait = 0;
+  nodes.forEach((node, i) => {
+    if (node.kind !== 'Delay' || !ancestors[i].has(deploy) || !ancestors[health]?.has(i) || issues[i]) return;
+    if (successful[health].has(i)) mandatoryWait += node.seconds;
+    if (delays[i] >= 300) issues[i] = 'Delays between Deploy Stack and Check health must total less than five minutes.';
+    else if (successful[health].has(i) && mandatoryWait >= 300 * slots)
+      issues[i] =
+        'These delays cannot fit the five-minute health window. Shorten them or increase Parallel steps in Config.';
+  });
+  return issues;
 }
 
 export function progress(index: number, run: WorkflowRunView) {
+  const state = run.steps?.[index]?.status;
+  if (state) return run.cancelRequested && state === 'Running' ? 'Cancelling' : state;
   const current = run.cursor ?? 0;
   if (index < current) return 'Succeeded';
   if (index > current) return run.status === 'Running' ? 'Waiting' : 'Skipped';

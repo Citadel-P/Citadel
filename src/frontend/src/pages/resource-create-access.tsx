@@ -12,7 +12,11 @@ import { requestErrorStatus } from '@/lib/request-error';
 import NotFound from './not-found';
 import { ResourceSkeleton } from './resource-skeleton';
 
-type CreateAccessProps = { type: ResourceType; access?: PermissionResource | 'administrator'; children: ReactNode };
+type CreateAccessProps = {
+  type: ResourceType;
+  access?: PermissionResource | 'administrator' | 'personal';
+  children: ReactNode;
+};
 
 export function ResourceCreateAccess({ platformScoped, ...props }: CreateAccessProps & { platformScoped: boolean }) {
   const { platformId } = useParams();
@@ -36,7 +40,11 @@ function ProfileAccess({ type, access, children }: CreateAccessProps) {
   const permissionType = access === 'administrator' ? type : (access ?? type);
   const hasWrite = auth?.writableResourceTypes?.some((resource) => resource === permissionType);
   const allowed =
-    access === 'administrator' ? auth?.isAdministrator && (!(type in PermissionResource) || hasWrite) : hasWrite;
+    access === 'personal'
+      ? !!query.data
+      : access === 'administrator'
+        ? auth?.isAdministrator && (!(type in PermissionResource) || hasWrite)
+        : hasWrite;
   return (
     <AccessResult query={query} allowed={allowed} type={type}>
       {children}

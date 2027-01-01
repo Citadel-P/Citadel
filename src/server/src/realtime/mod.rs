@@ -14,6 +14,7 @@ mod authorization;
 mod connection;
 mod groups;
 mod hub;
+mod output;
 pub(crate) use hub::HostStackWatch;
 mod invocation;
 mod lease;

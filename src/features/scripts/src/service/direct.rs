@@ -1,6 +1,10 @@
 use super::*;
 
 impl ScriptService {
+    pub fn subscribe_progress(&self) -> tokio::sync::broadcast::Receiver<ScriptProgress> {
+        self.progress.subscribe()
+    }
+
     pub async fn queue_workflow(
         &self,
         actor: ActorId,

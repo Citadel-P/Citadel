@@ -8,6 +8,7 @@ use uuid::Uuid;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SchedulePurpose {
     Script,
+    Workflow,
     Backup,
     Install,
     Release,
@@ -32,8 +33,9 @@ pub enum ScheduleMode {
 }
 
 impl SchedulePurpose {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Script,
+        Self::Workflow,
         Self::Backup,
         Self::Install,
         Self::Release,
@@ -49,6 +51,7 @@ impl SchedulePurpose {
     pub fn name(self) -> &'static str {
         match self {
             Self::Script => "Script",
+            Self::Workflow => "Workflow",
             Self::Backup => "Backup",
             Self::Install => "Install",
             Self::Release => "Release",
@@ -65,6 +68,7 @@ impl SchedulePurpose {
     pub fn resource(self) -> &'static str {
         match self {
             Self::Script => "script",
+            Self::Workflow => "workflow",
             Self::Backup => "backup-policy",
             Self::Install | Self::Release => "instance",
             Self::Git => "git-repository",
@@ -81,7 +85,7 @@ impl SchedulePurpose {
     pub const fn mode(self) -> ScheduleMode {
         use ScheduleMode::*;
         match self {
-            Self::Script | Self::Backup | Self::Install => Calendar,
+            Self::Script | Self::Workflow | Self::Backup | Self::Install => Calendar,
             Self::Release
             | Self::Git
             | Self::Image

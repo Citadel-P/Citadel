@@ -37,7 +37,7 @@ pub(crate) async fn link_child<P: PermissionPolicy>(
         AND plan->'definition'->'nodes'->nodeindex->>'kind'=stage
         AND plan->'definition'->'nodes'->nodeindex->>(lower(stage)||'Id')=$5::uuid::text
         AND plan->'revisions'->>nodeindex::text=$7::bigint::text
-        AND (healthyat IS NOT NULL OR healthafter IS NULL OR healthafter+interval '5 minutes'>clock_timestamp())",
+        AND (plan->'steps'->nodeindex->>'withinHealthWindow'='false' OR healthyat IS NOT NULL OR healthafter IS NULL OR healthafter+interval '5 minutes'>clock_timestamp())",
     )
     .bind(run)
     .bind(actor.value())
@@ -85,9 +85,24 @@ pub(crate) async fn advance_script_revision(
     let Some((id, index, Json(mut plan))) = row else {
         return Ok(());
     };
-    if plan.advance_script_revision(index, script, version) {
-        sqlx::query("UPDATE workflowruns SET plan=jsonb_set(plan,'{revisions}',$2),rowversion=rowversion+1 WHERE id=$1")
-            .bind(id).bind(Json(&plan.revisions)).execute(&mut **tx).await?;
-    }
+    // A native transition can invalidate a worker's in-flight CAS while
+    // dispatching a sibling. Release the observation delay with the revision
+    // change so a rejected save can retry immediately. Wake on settlement
+    // even for a single-use Script, without rewriting unrelated plan fields.
+    let revised = plan.advance_script_revision(index, script, version);
+    sqlx::query(
+        "UPDATE workflowruns SET
+            plan=CASE WHEN $3 THEN jsonb_set(plan,'{revisions}',$2) ELSE plan END,
+            rowversion=rowversion+1,nextcheck=clock_timestamp()
+        WHERE id=$1 AND ($3 OR EXISTS (
+            SELECT FROM scriptruns WHERE id=$4 AND finishedat IS NOT NULL))
+        RETURNING pg_notify('citadel_workflow_work','')",
+    )
+    .bind(id)
+    .bind(Json(&plan.revisions))
+    .bind(revised)
+    .bind(child)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }

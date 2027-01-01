@@ -158,14 +158,50 @@ Stack and policy IDs, their selected row versions and optional rule IDs
 for success, failure, cancellation and unconfirmed outcomes. A
 repeated key for the same actor, targets and versions returns the existing
 record during retention, even after the native claim advanced a version.
-The run list prioritizes active runs and accepts an exact run ID or an
-active Stack filter under the same actor and resource read checks. A partial unique index admits one
-active run per Stack. Core reloads the initiating identity and checks the
+The [history query](../../src/infrastructure/adapters/src/persistence/postgres/workflows/runs.rs)
+returns up to 100 runs for one enabled owner. It reads active and completed
+runs separately, applying Stack, policy, Script, event source and Deployment
+visibility checks before each limit. Active runs come first. Both groups
+sort by start time and then run ID, descending. This lets PostgreSQL use
+the actor history index without sorting all retained runs. Exact run ID,
+active Stack and combined lookups use direct predicates so generic prepared
+plans can use the primary key or active Stack index. These lookups apply
+the same access checks even for records outside the recent page.
+
+The Runs tab supplies `definitionId` to apply the workflow filter before
+limiting results to 100 across revisions. It uses the same visibility checks
+as the recent list. The [definition store](../../src/infrastructure/adapters/src/persistence/postgres/workflows/definitions.rs)
+commits tag links and a personal create, update or delete activity with the
+revision change. Activities record the revision without copying the graph.
+Tags are catalog metadata and stay outside execution plans and start retries.
+The history index orders runs by owner, definition, start time and run ID.
+A header patch requires the same owner and target visibility as a detail read.
+It validates metadata and compares the stored version without rechecking
+execution readiness. Graph saves and run admission check native targets.
+Stack workflows require enabled backup workers at admission and again before
+claiming a backup. Replaying a committed request still returns the original run.
+
+A partial unique index admits one active run per Stack. Core reloads the initiating identity and checks the
 native permissions at dispatch. Each step has one attempt.
 
 Personal definitions use an ordered [typed node list](../../src/features/workflows/src/definition.rs).
-Manual start is implicit. The designer compiles a single connected path in
-edge order. Optional coordinates include Start and one entry per action.
+Manual start is implicit. [Graph validation](../../src/features/workflows/src/graph.rs)
+requires unique action IDs and dependencies on earlier actions. Empty
+dependencies indicate a root. An absent graph implies a sequential path.
+Parallelism defaults to four with a limit of eight. Each pair of identical
+Scripts must be ordered by dependency. A successful dependency chain
+must connect Stack backup, deployment and verification. Validation simulates
+the success path and rejects a join that would skip verification after a
+successful deployment by waiting for a skipped failure handler. The health delay
+budget applies to the longest path from deployment to verification.
+Mandatory delays across branches must also fit within five minutes times
+the slot count. This is a lower bound. Execution time and contention
+can still exhaust the window. Independent prerequisites of verification
+finish before deployment, including prerequisites of intermediate joins.
+Ready verification steps and actions on
+the verification path take priority over unrelated waiting work.
+[Automatic starts](gitops-and-automation.md#workflow-triggers) consume
+a pending request atomically with the run insert. Optional coordinates include Start and one entry per action.
 Core validates the path and position bounds separately. Positions have
 no execution semantics. A definition needs 1–32 actions including at
 least one backup, Script or Deployment. Only a definition with a backup
@@ -191,7 +227,36 @@ additional target versions into the run. Editing or deleting it cannot
 redirect an accepted run. A saved request key also binds to the definition
 ID and revision.
 
-The persisted node index identifies the current step within that snapshot.
+The [workflow worker](../../src/server/src/workers/workflows.rs) owns
+up to four run controllers under Core's single background lease. Trigger
+admission runs independently. Each controller holds an admission permit
+through completion. Due selection and deadline calculation exclude its run
+ID until the controller returns, including when a cancellation or a child
+completion wakes that run. Shutdown drains accepted work.
+
+Only the persisted node index can admit a new action. During reconciliation
+Core checks already running siblings before choosing the next action. One
+versioned save commits the visible changes together. Idle observations
+reserve one fallback check per run, without rewriting the plan or rotating
+the persisted cursor. The earliest pending delay can shorten the five-second
+fallback. Committed Script notifications still wake the run immediately.
+[Dispatch](../../src/features/workflows/src/dispatch.rs) persists per-action
+state, timestamps and deadlines in the plan under the run revision.
+Only the step array changes on a dispatch save. The linked Script
+transaction owns advancement of any repeated Script revision. An early
+wake-up preserves a delay's original deadline. Native
+children execute independently. A join waits for every direct predecessor.
+Success requires all succeeded, Failure requires at least one failure,
+and Always accepts skips. Unmatched steps are skipped transitively.
+Failure handlers cannot change a failed outcome to success. Unknown
+outcomes, cancellation and authorization loss prevent new dispatches while
+existing child claims settle. Permission loss records one denial when
+needed and skips blocked steps. Interrupted backups and Scripts have an
+unconfirmed outcome. Script recovery and settlement persist uncertainty
+when Core loses a running attempt or executor cleanup remains unconfirmed.
+Later cleanup cannot turn this into a confirmed failure. Only a terminal parent selects an alert. When a successful run
+skips conditional steps, the alert counts successes and skips separately.
+Existing active runs without step state retain their original linear cursor.
 Delays persist a deadline and use the existing due queue. Cancellation wakes
 the worker. Script queue admission and versioned Deployment Apply record
 their native operation ID by node index in the same transaction. Each

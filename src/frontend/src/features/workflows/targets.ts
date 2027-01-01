@@ -1,4 +1,5 @@
 import { registry, type Node } from './nodes';
+import { canShowCachedResource } from '@/lib/request-error';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
 import { useCollectionQuery, useCollectionStructuralSharing } from '@/hooks/useQueryReconciliation';
 
@@ -24,42 +25,45 @@ export function useWorkflowTargets(stacksEnabled: boolean, policiesEnabled: bool
   });
   const reads = [...(stacksEnabled ? [stacks.query] : []), ...(policiesEnabled ? [policies.query] : [])];
   return {
-    stackList: stackList ?? [],
-    policyList: policyList ?? [],
+    stackList: canShowCachedResource(stacks.query.error) ? (stackList ?? []) : [],
+    policyList: canShowCachedResource(policies.query.error) ? (policyList ?? []) : [],
     failed: reads.find((r) => r.isError),
     pending: reads.some((r) => r.isPending),
     refreshTargets: () => Promise.all([stacks.query.refetch(), policies.query.refetch()]),
   };
 }
 
-export function useNodeTargets(nodes: Node[]) {
-  const wantsScripts = nodes.some((n) => n.kind === 'Script');
+export function useNodeTargets(nodes: Node[], eventEnabled = false, yaml = false) {
+  const wantsScripts = eventEnabled || nodes.some((n) => n.kind === 'Script');
   const wantsDeployments = nodes.some((n) => n.kind === 'Deployment');
   const scriptRead = useCollectionQuery('listScripts', undefined, {
-    enabled: wantsScripts,
+    enabled: yaml || wantsScripts,
     structuralSharing: useCollectionStructuralSharing('scripts'),
   });
-  const scripts =
+  const scriptList =
     useCollectionSubscription({
       groupName: 'scripts',
       eventName: 'ScriptSummaryUpdated',
       field: 'scripts',
       read: scriptRead,
     }) ?? [];
-  const deploymentRead = useCollectionQuery('listDeployments', undefined, { enabled: wantsDeployments });
-  const deployments =
+  const deploymentRead = useCollectionQuery('listDeployments', undefined, { enabled: yaml || wantsDeployments });
+  const deploymentList =
     useCollectionSubscription({
       groupName: 'deployments',
       eventName: 'DeploymentInfoUpdated',
       field: 'deployments',
       read: deploymentRead,
     }) ?? [];
+  const scripts = canShowCachedResource(scriptRead.query.error) ? scriptList : [];
+  const deployments = canShowCachedResource(deploymentRead.query.error) ? deploymentList : [];
   const scriptOptions = scripts
     .filter((s) => s.enabled && s.capabilities.canExecute)
     .map((s) => ({ label: s.name, value: s.id, icon: registry.Script.Icon }));
   const deploymentOptions = deployments
     .filter((d) => d.capabilities?.canApply && !d.adopted)
     .map((d) => ({
+      name: d.name,
       label: [d.name, d.platformName].filter(Boolean).join(' · '),
       value: d.id,
       icon: registry.Deployment.Icon,

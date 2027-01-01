@@ -204,6 +204,7 @@ pub async fn register(
         stacks: stacks.clone(),
         services: swarm_services.clone(),
         scripts: scripts.clone(),
+        workflows: workflows.clone(),
         backups: backups.clone(),
         backups_enabled: settings.backup_workers.enabled,
         agents: agent_updates,
@@ -477,6 +478,13 @@ pub async fn register(
             realtime.clone(),
         ),
     );
+    if let Some(hub) = realtime.clone() {
+        supervisor.spawn(
+            "run-output-realtime",
+            citadel_primitives::JobCategory::Core,
+            crate::workers::workflows::output(workflows.clone(), hub, cancellation.child_token()),
+        );
+    }
     supervisor.spawn(
         "workflows",
         citadel_primitives::JobCategory::Core,

@@ -21,6 +21,17 @@ export enum WorkloadHealthStatus {
   Unknown = "Unknown",
 }
 
+export enum WorkflowEventOutcome {
+  Succeeded = "Succeeded",
+  Failed = "Failed",
+}
+
+export enum WorkflowCondition {
+  Success = "Success",
+  Failure = "Failure",
+  Always = "Always",
+}
+
 export enum WebhookProvider {
   GitHub = "GitHub",
   GitLab = "GitLab",
@@ -1232,6 +1243,7 @@ export enum ActivityResourceType {
   Volume = "Volume",
   BackupPolicy = "BackupPolicy",
   SwarmService = "SwarmService",
+  Workflow = "Workflow",
   Dashboard = "Dashboard",
   ServiceAccount = "ServiceAccount",
 }
@@ -1407,6 +1419,9 @@ export enum ActivityEventType {
   SwarmServiceOperationFailed = "SwarmServiceOperationFailed",
   SwarmServiceDuplicated = "SwarmServiceDuplicated",
   SwarmServiceWebhookReceived = "SwarmServiceWebhookReceived",
+  WorkflowCreated = "WorkflowCreated",
+  WorkflowUpdated = "WorkflowUpdated",
+  WorkflowDeleted = "WorkflowDeleted",
   DashboardCreated = "DashboardCreated",
   DashboardUpdated = "DashboardUpdated",
   DashboardSharingChanged = "DashboardSharingChanged",
@@ -6431,6 +6446,14 @@ export interface PatchUserRequest {
   teamIds?: string[] | null;
 }
 
+export interface PatchWorkflowMetadataInput {
+  description?: string | null;
+  name?: string | null;
+  tagIds?: string[] | null;
+  /** @format int64 */
+  version: number;
+}
+
 export interface PermissionMatrixViewItem {
   label: string;
   maximumLevel: PermissionLevel;
@@ -7040,6 +7063,21 @@ export type PublicActivityEventInfo =
   | {
       $type: "RoleDeleted";
       role: RoleActivitySnapshot;
+    }
+  | {
+      $type: "WorkflowCreated";
+      /** @format int64 */
+      revision: number;
+    }
+  | {
+      $type: "WorkflowUpdated";
+      /** @format int64 */
+      revision: number;
+    }
+  | {
+      $type: "WorkflowDeleted";
+      /** @format int64 */
+      revision: number;
     }
   | {
       $type: "DashboardCreated";
@@ -8407,6 +8445,43 @@ export interface RuntimeScanSummary {
 export interface RuntimeSwarmPeer {
   address: string;
   nodeId: string;
+}
+
+export interface SaveWorkflowDefinitionInput {
+  /** @format uuid */
+  backupPolicyId?: string | null;
+  /** @format uuid */
+  cancellationRuleId?: string | null;
+  description?: string | null;
+  enabled?: boolean | null;
+  event?: WorkflowScriptEvent | null;
+  /** @format uuid */
+  failureRuleId?: string | null;
+  graph?: WorkflowLink[];
+  /** @format uuid */
+  id: string;
+  name: string;
+  nodes: WorkflowNodeSchema[];
+  /**
+   * @format int32
+   * @min 0
+   */
+  parallelism?: number | null;
+  /** Optional [x, y] coordinates for Start followed by each action in path order. */
+  positions?: number[][];
+  schedule?: WorkflowSchedule | null;
+  /** @format uuid */
+  stackId?: string | null;
+  /** @format uuid */
+  successRuleId?: string | null;
+  tagIds?: string[];
+  /** @format uuid */
+  unconfirmedRuleId?: string | null;
+  /**
+   * Use zero to create, or the last saved revision to update.
+   * @format int64
+   */
+  version: number;
 }
 
 export interface SavedDashboardView {
@@ -10603,18 +10678,29 @@ export interface WorkflowDefinitionView {
   backupPolicyId?: string | null;
   /** @format uuid */
   cancellationRuleId?: string | null;
+  description?: string | null;
+  enabled?: boolean | null;
+  event?: WorkflowScriptEvent | null;
   /** @format uuid */
   failureRuleId?: string | null;
+  graph?: WorkflowLink[];
   /** @format uuid */
   id: string;
   name: string;
   nodes: WorkflowNodeSchema[];
+  /**
+   * @format int32
+   * @min 0
+   */
+  parallelism?: number | null;
   /** Optional [x, y] coordinates for Start followed by each action in path order. */
   positions?: number[][];
+  schedule?: WorkflowSchedule | null;
   /** @format uuid */
   stackId?: string | null;
   /** @format uuid */
   successRuleId?: string | null;
+  tagIds?: string[];
   /** @format uuid */
   unconfirmedRuleId?: string | null;
   /**
@@ -10622,6 +10708,12 @@ export interface WorkflowDefinitionView {
    * @format int64
    */
   version: number;
+}
+
+export interface WorkflowLink {
+  condition: WorkflowCondition;
+  id: string;
+  needs: string[];
 }
 
 export type WorkflowNodeSchema =
@@ -10693,6 +10785,31 @@ export interface WorkflowRunView {
   startedAt: string;
   status: string;
   step: string;
+  steps?: WorkflowStepView[];
+  trigger?: string;
+}
+
+export interface WorkflowSchedule {
+  cron: string;
+  timeZone: string;
+}
+
+export interface WorkflowScriptEvent {
+  outcome: WorkflowEventOutcome;
+  /** @format uuid */
+  scriptId: string;
+}
+
+export interface WorkflowStepView {
+  /** @format date-time */
+  finishedAt?: string | null;
+  id: string;
+  reason?: string | null;
+  /** @format date-time */
+  resumeAt?: string | null;
+  /** @format date-time */
+  startedAt?: string | null;
+  status: string;
 }
 
 export interface WorkloadHealth {
@@ -25927,10 +26044,17 @@ export class Api<
      * @response `500` `ProblemDetails` Internal Server Error
      * @response `default` `ProblemDetails` Request failed
      */
-    listWorkflowDefinitions: (params: RequestParams = {}) =>
+    listWorkflowDefinitions: (
+      query?: {
+        /** Repeat to match all tag names, case-insensitively. An unknown name matches no resources. */
+        tags?: string[];
+      },
+      params: RequestParams = {},
+    ) =>
       this.request<WorkflowDefinitionView[], ProblemDetails>({
         path: `/api/v1/workflows/definitions`,
         method: "GET",
+        query: query,
         secure: true,
         format: "json",
         ...params,
@@ -25954,12 +26078,70 @@ export class Api<
      * @response `default` `ProblemDetails` Request failed
      */
     saveWorkflowDefinition: (
-      data: WorkflowDefinitionView,
+      data: SaveWorkflowDefinitionInput,
       params: RequestParams = {},
     ) =>
       this.request<WorkflowDefinitionView, ProblemDetails>({
         path: `/api/v1/workflows/definitions`,
         method: "PUT",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name GetWorkflowDefinition
+     * @request GET:/api/v1/workflows/definitions/{id}
+     * @secure
+     * @response `200` `WorkflowDefinitionView` Get personal workflow definition
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getWorkflowDefinition: (id: string, params: RequestParams = {}) =>
+      this.request<WorkflowDefinitionView, ProblemDetails>({
+        path: `/api/v1/workflows/definitions/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name UpdateWorkflowMetadata
+     * @request PATCH:/api/v1/workflows/definitions/{id}
+     * @secure
+     * @response `200` `WorkflowDefinitionView` Update personal workflow metadata
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    updateWorkflowMetadata: (
+      id: string,
+      data: PatchWorkflowMetadataInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkflowDefinitionView, ProblemDetails>({
+        path: `/api/v1/workflows/definitions/${id}`,
+        method: "PATCH",
         body: data,
         secure: true,
         type: ContentType.Json,
@@ -26003,7 +26185,7 @@ export class Api<
      * @name ListWorkflowRuns
      * @request GET:/api/v1/workflows/runs
      * @secure
-     * @response `200` `(WorkflowRunView)[]` Recent manual runs for the current actor
+     * @response `200` `(WorkflowRunView)[]` Recent runs for the current actor
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
      * @response `403` `ProblemDetails` Forbidden
@@ -26023,6 +26205,11 @@ export class Api<
          * @format uuid
          */
         activeStackId?: string;
+        /**
+         * Return the latest runs of this personal workflow across revisions.
+         * @format uuid
+         */
+        definitionId?: string;
       },
       params: RequestParams = {},
     ) =>

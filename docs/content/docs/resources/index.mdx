@@ -119,68 +119,149 @@ a working health check. Stacks with host commands are excluded.
 
 ### Save a workflow
 
-Choose **New workflow** to start with just **Manual start**. Enter a name.
-For example, click **Run Script**, choose a Script, add a **Delay**, then
-add **Apply Deployment** and select a Deployment. This path needs no Stack
-or backup policy.
+Open **Automation → Workflows** to search your workflows, check recent
+results, or filter by tag. Use the row menu to edit, duplicate or delete a
+workflow. Select several rows to delete them together. Deleting a workflow
+preserves existing runs.
 
-- Click a node in the palette or choose **Add step** to append an action.
-  To insert a step, use **+** on a connection or drop a node onto it.
-- Drag an action onto empty space to place it separately. Drag from an
-  output on the right to an input on the left, or select the detached
-  step and choose **Connect after**. Connect every action in one path
-  starting at **Manual start** before saving.
-- Click a step or use **Go to step** to configure it. Use the arrow buttons
-  to change execution order. Moving a card only changes its position.
-  Use **Disconnect** to rewire the path or **Remove step** to close the gap.
-  **Undo** and **Redo** apply to graph edits. **Auto layout** arranges the
-  path horizontally. The zoom and fit controls change the view.
-- Select **Back up** to configure the Stack and policy. Removing this step
-  clears both selections. Use **Undo** to restore them. The template includes
-  **Back up → Deploy Stack → Check health**. To back up without deploying,
-  remove both **Deploy Stack** and **Check health**. When included, they must follow
-  the backup in that order. Health must pass within five minutes of Apply,
-  including time spent in any intervening steps. Delays in that interval
-  must total less than five minutes. Put longer waits after **Check health**.
-  If a previous action uses up the available time, Citadel stops before
-  starting another action.
-- **Run Script** uses an enabled Script and its default arguments. You
-  need Execute access. Review the saved code and run-as identity first.
-- **Apply Deployment** applies a separate Deployment with your Apply
-  access. Its storage is outside the Stack backup. Apply adopted
-  Deployments manually first.
+Choose **Add Workflow**, enter a name and optionally add a description and
+tags. Scroll to **Designer** in the same form. For a first run without a
+Stack, add **Run Script**, choose an enabled Script and review its code,
+default arguments and run-as identity. You need Execute access.
+
+- Click a node in the palette to append it. Select **+** on a connection or
+  drop a node onto it to insert an action.
+- Drag a node onto empty space to position it. Connect an output on the
+  right to an input on the left, or use **Connect after** in the inspector.
+  Moving cards changes their position. Connections determine when they run.
+- Select a step to edit it. Use **Undo** and **Redo** for graph edits and
+  **Auto layout** to arrange the steps. If saving is blocked, choose
+  **Review step** to locate the first problem.
+- For a Stack, configure **Back up** with its Stack and policy. You can
+  remove both **Deploy Stack** and **Check health** for a backup-only run.
+  Deployment requires a successful backup and a subsequent health check.
+  Keep a path of success conditions connecting these steps. A failure
+  handler runs on a separate branch. Making **Check health** depend on
+  that handler would skip verification on success. The five-minute
+  health deadline includes any waits and other actions after deployment.
+- **Apply Deployment** requires Apply access. Apply adopted Deployments
+  manually first. Storage for a separate Deployment is outside the Stack
+  backup. Each Deployment may appear once.
 - **Delay** waits between one second and 24 hours. Closing the page or
   restarting Core does not restart the countdown.
 
-A workflow can have up to 32 actions and needs at least one backup, Script or
-Deployment. You can run the same Script more than once. For example, run a
-smoke test before deployment and again after **Check health**. **Duplicate
-step** keeps the selected Script. Each execution has its own logs. Each
-Deployment can appear once. Steps run in order and stop on failure.
+Workflows are personal. Add up to 32 actions with at least one backup,
+Script or Deployment. Choose **Create Workflow**. On a saved workflow, edit
+the name, description and tags in the header. Use **Config** to change the
+graph, triggers and alerts, then choose **Save Changes**. Save or discard
+pending configuration changes before editing the header. You can rename
+a workflow or change its tags even when a target is temporarily unavailable.
+Citadel keeps
+form drafts in this browser for the current account and workflow revision.
+Apply YAML edits to include them in the draft.
 
-If **Save workflow** is disabled, hover over it or focus it with the keyboard
-to see why. Choose **Review step** to select the first invalid step and read
-the explanation in its settings. A red outline and warning icon mark steps
-that need attention.
+**Runs** shows up to 100 recent runs across revisions. Open a run to see its
+steps and logs. **History** shows recorded changes to the workflow itself.
 
-Choose **Save workflow**, review the graph, then choose **Run workflow**.
-Saving alone never starts a run. Use the **Run workflow** button to
-start the saved version. If you navigate away with unsaved edits, choose
-**Cancel** to keep editing or **Discard** to leave. Citadel checks Stack
-health again when it reaches **Back up**, even if you placed other actions
-before it. From **Your workflows**, open a workflow
-to edit or run it, duplicate it to make an independent copy, or delete it.
-The workflow icon on a linked Stack or Deployment opens your saved workflows.
-Workflows are personal. Each saved workflow can have one active run,
-even if you change the Stack. Runs keep the steps and settings they started
-with, even after edits or deletion. If another tab saves changes, choose
-**Open latest version** and review the steps before running.
-If a Script or Deployment changes
-between starting the workflow and reaching its step, that step is blocked.
+Choose **Run workflow** to start it manually. Workflows that back up a Stack
+require backup workers to be enabled. Each workflow and Stack can have
+one active run at a time. Runs keep the settings they started with, even
+after edits or deletion. If a target changes before its step starts,
+Citadel can block that step. If another tab saves changes, open the latest
+version and review it before running.
+
+### Run steps in parallel
+
+For example, connect two different Scripts to Start. Connect both Scripts
+to **Apply Deployment**. With the default success condition the deployment
+waits until both checks succeed. In **Config**, set **Parallel steps** to
+limit concurrency from 1 to 8. The default is 4. A delay occupies a slot.
+For example, two three-minute delays between deployment and health
+verification need at least two slots and separate branches. Citadel gives
+ready health checks priority. If a health check also needs an independent
+branch, Citadel waits for that branch before deploying so it does not use up
+the five-minute verification window. Running actions keep their slots.
+Connect repeated uses of the same Script in sequence. Citadel cannot tell
+if two different Scripts modify the same external service, so order those
+steps explicitly when they must run separately.
+
+Every step waits for all its direct dependencies to finish. Choose a
+condition in the step settings.
+
+| Condition | When the step runs |
+| --- | --- |
+| Success | Every dependency succeeded. |
+| Failure | At least one dependency failed. |
+| Always | All dependencies finished, including skipped steps. |
+
+A failed check skips dependent success steps. Independent branches can
+finish, and a failure handler can run cleanup. The run still reports the
+failure. Cancellation, lost execution permissions and unconfirmed
+operations stop new actions, including cleanup. Check an interrupted
+backup or Script before starting another run. A Script may have changed
+its target before Core lost contact with the executor.
+
+### Edit as YAML
+
+In **Designer**, switch to **YAML**. Press **Ctrl + Space** for suggestions.
+You can **Import** a single YAML document up to 64 KiB or **Export** the
+current draft. Use resource IDs or unique accessible names. Exports use
+IDs, so check the references when moving a workflow between installations.
+
+```yaml
+name: Release checks
+parallelism: 2
+steps:
+  - id: api
+    script: Check API
+  - id: worker
+    needs: []
+    script: Check worker
+  - id: release
+    needs: [api, worker]
+    deployment: Storefront
+  - id: inspect
+    needs: [api, worker]
+    condition: Failure
+    script: Collect diagnostics
+```
+
+Replace the example targets with your own. Omitting `needs` connects a step
+to the previous one. An empty list connects it to Start. Name dependencies
+before the steps that need them. Choose **Apply YAML** to update your visual
+draft. Citadel regenerates the YAML from the draft, so comments and custom
+formatting are lost. Review the graph and **Config** before saving.
+
+### Automatic runs
+
+Manual runs are available in Community. With Automated Operations, open
+**Config → Triggers** and choose one automatic start method.
+
+- **Schedule** uses a five-field numeric cron expression and time zone.
+  For example, `0 9 * * 1-5` with `Europe/Paris` runs at 09:00 on weekdays.
+  Citadel skips the minute you save the schedule and missed minutes during
+  downtime.
+- **Script event** starts a workflow after a chosen Script succeeds or
+  fails. This includes tests and runs started by other users. Runs from a
+  workflow are excluded to prevent loops. An unconfirmed Script result
+  does not trigger a workflow. Choose an enabled source you
+  can execute.
+
+Automatic runs use the workflow owner's permissions. Review all actions
+before enabling them. Only one start can be pending. Additional triggers
+while pending or running do not build a backlog. Citadel retries pending
+starts after temporary storage errors. Changing the name, description, tags
+or canvas layout preserves a pending start. Changing execution settings or
+pausing automation clears it. If a target is busy or
+permissions have changed, a rejected start creates no run. Pause automatic
+runs to keep the workflow available for manual use. Duplicates start with
+automation paused.
 
 ### Optional alerts
 
-Expand **Alerts** to choose a rule for each outcome you care about.
+Select the start node in **Designer** and expand **Alerts** to choose a rule
+for each outcome you care about. Citadel evaluates one final outcome after
+the branches finish.
 Each selector lists enabled Workflow rules for that outcome and Stack
 that you can execute. Without a Stack, only rules with no resource restriction
 are available. Leave **None** selected to skip that alert.
@@ -213,10 +294,13 @@ minutes for fresh healthy observations of the deployed containers. When
 Docker reports a probe timestamp, that probe must also be newer than the
 completed deployment.
 
-You can close the page while the run continues. Reopen it from **Your
-recent runs** or the workflow icon on the participating Stack while it
-runs. Select a log link to inspect the exact backup, Script or deployment in
-**History → Operations**. Recent runs show up to 100 of your runs, with
+You can close the page while the run continues. Reopen it from **Runs**,
+**Your recent runs** or the workflow icon on a participating Stack.
+Select a step in the graph or list for its status, timing and available
+output. Choose **Follow active step** to resume automatic selection. Live
+Script and backup output shows a recent preview and can miss lines during
+a disconnect. Markers indicate when earlier output was trimmed or live
+updates may have been missed. The completed step loads its stored logs. Recent runs show up to 100 of your runs, with
 active runs first. Saved run links can open older records while you still
 have access to the referenced resources. Completed run records are eligible
 for cleanup after 90 days. Backups and operation logs have their own

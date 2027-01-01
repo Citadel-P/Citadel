@@ -18,22 +18,54 @@ for a workload with runtime state.
 
 ## Workflow designer
 
-The list separates new blank workflows, the Stack template and one-time
-runs. The [designer](../../src/frontend/src/features/workflows/designer.ts)
-keeps stable step identities through dragging and reconnecting. The canvas
-accepts one successor and predecessor per action. Manual start has no input.
-Disconnected paths may be edited locally. Cycles, forks and joins cannot be
-connected. Only a complete path may be saved or run. The palette and edge
-insertion controls have click alternatives. Step navigation, the inspector
-and Connect after support editing without dragging. Insertion respects
-detached paths and coordinate limits. Backup target IDs travel with their
-step through undo and redo. Row versions remain tied to the reviewed IDs.
-If a saved revision link is stale, the editor requires reopening the latest
-version before saving or running. Save and Run expose their disabled reason
-on hover and keyboard focus. Step errors mark the affected cards and appear
-in the inspector. Review selects the first invalid step. Duplicating a Script
-retains its target. Duplicating a Deployment requires a different target.
-See the [graph tests](../../src/frontend/src/features/workflows/designer.test.ts)
+[Workflows](../../src/frontend/src/features/workflows/index.tsx) uses the
+standard resource table, selection, tag filter, row menu and bulk delete.
+The [resource form](../../src/frontend/src/features/workflows/form/index.tsx)
+registers Add and Edit for the current actor. FormBuilder owns validation
+and browser drafts for metadata, parallelism, the optional
+[automatic trigger](gitops-and-automation.md#workflow-triggers), the designer
+and alerts. Drafts distinguish blank, template, copy and edit forms and
+are scoped by actor and source revision. Raw YAML stays in memory until
+applied. Copies start with automation paused.
+
+Config contains the designer. The shared header saves metadata and tags
+against the displayed revision once Config is clean. Edit and Duplicate load
+one authorized definition. The header sends only changed metadata and the
+version. The server applies all selected tags before returning the list. Runs lists the selected
+workflow's executions across revisions. History scopes activities to that
+workflow. One-time Stack runs and run links open independently of the form.
+
+The [designer](../../src/frontend/src/features/workflows/designer.ts)
+keeps stable step identities through dragging and reconnecting. Steps can
+fork or wait for several dependencies. Start has no input. Reject cycles.
+Disconnected branches are editable locally. Connect or remove them before
+switching to YAML or saving. The palette, connection controls and inspector
+support editing without dragging. Backup target IDs travel with their step
+through undo and redo. Row versions remain tied to the reviewed IDs.
+Editing unrelated YAML fields keeps those versions. Refresh settings
+preserves alert selections and keeps the same request ID for a retry
+when the reviewed targets and their versions are unchanged.
+Step errors mark the affected cards. Review selects the first invalid step.
+Repeating a Script requires sequential steps. Each Deployment needs a
+different target.
+
+The [YAML editor](../../src/frontend/src/features/workflows/yaml.tsx) resolves
+resource references using authorized catalogs. Apply transfers a valid
+document into the visual draft. Import and Apply never save or start a run.
+Unapplied YAML blocks Save, Run and other tabs. Switching back to visual
+mode prompts before discarding those edits. Saving commits the graph and
+configuration together against the reviewed revision. A stale revision
+requires reopening the latest version. Disabled Save and Run actions expose
+their reason on hover and keyboard focus.
+
+The [run viewer](../../src/frontend/src/features/workflows/steps.tsx) uses
+the saved run snapshot and each step's own status. Selecting a step from
+the graph or list pins its output. Follow active step resumes automatic
+selection. Native operation links remain available alongside inline logs.
+Losing access clears the viewer. If a start request finishes after the user
+has opened another run, the selected run stays open.
+See [graph tests](../../src/frontend/src/features/workflows/designer.test.ts),
+[YAML round trips](../../src/frontend/src/features/workflows/yaml-definition.test.ts)
 and [workflow interactions](../../src/frontend/src/features/workflows/workflows.test.tsx).
 
 ## History

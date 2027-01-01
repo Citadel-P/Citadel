@@ -1,9 +1,21 @@
 import type { ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, Copy, Play, Trash2, Unlink } from 'lucide-react';
+import { WorkflowCondition } from '@/api/generated/api.types';
 import { SelectField } from '@/components/custom/common';
 import { Button } from '@/components/ui/button';
+import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Input } from '@/components/ui/input';
-import { type Designer, canConnect, connect, remove, reorder, singleton } from './designer';
+import {
+  type Designer,
+  canConnect,
+  connect,
+  disconnect,
+  isLinear,
+  remove,
+  reorder,
+  singleton,
+  startId,
+} from './designer';
 import { registry } from './nodes';
 import { describe, type Labels } from './steps';
 
@@ -21,9 +33,17 @@ export function Inspector({
   const { selected, ordered, steps, update, configure, detached } = editor;
   const { targets } = labels;
   const { node, id } = selected;
-  const { Icon, title } = node ? registry[node.kind] : { Icon: Play, title: 'Manual start' };
+  const startTitle = labels.trigger ?? 'Manual start';
+  const { Icon, title } = node ? registry[node.kind] : { Icon: Play, title: startTitle };
   const index = ordered.indexOf(selected);
-  const before = steps.find((s) => s.next === id);
+  const previous = steps.filter((s) => selected.inputs.includes(s.id));
+  const linear = !detached.length && isLinear(ordered);
+  const dependency = (step: typeof selected) => {
+    const number = ordered.indexOf(step);
+    return step.node
+      ? (number > 0 ? number + '. ' : '') + registry[step.node.kind].title + ' · ' + describe(step.node, labels)
+      : startTitle;
+  };
   const available = steps.filter((s) => canConnect(steps, s.id, id));
   return (
     <div className="space-y-4">
@@ -37,7 +57,12 @@ export function Inspector({
           {error}
         </p>
       )}
-      {!node && <p>Start this workflow manually from the designer. Each step waits for the previous one to succeed.</p>}
+      {!node && (
+        <p>
+          Start the workflow manually or configure a trigger. Add a branch from Start to run independent steps in
+          parallel.
+        </p>
+      )}
       {node?.kind === 'Backup' && children}
       {(node?.kind === 'Deploy' || node?.kind === 'Health') && (
         <>
@@ -109,21 +134,81 @@ export function Inspector({
       )}
       {node && (
         <>
-          {!before && (
+          <div className="space-y-1.5 border-t pt-3">
+            <span>Depends on</span>
+            {previous.map((step) => (
+              <div key={step.id} className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  className="h-auto min-w-0 flex-1 justify-start px-0 py-1 text-xs"
+                  variant="link"
+                  onClick={() => editor.select(step.id)}>
+                  <span className="truncate" title={dependency(step)}>
+                    {dependency(step)}
+                  </span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  className="size-7 shrink-0"
+                  aria-label={
+                    previous.length === 1 ? 'Disconnect from previous step' : 'Disconnect from ' + dependency(step)
+                  }
+                  title="Disconnect from previous step"
+                  onClick={() => update(disconnect(steps, step.id, id))}>
+                  <Unlink />
+                </Button>
+              </div>
+            ))}
+            {!previous.length && <p className="text-xs text-muted-foreground">No connections yet</p>}
+          </div>
+          {!!available.length && (
             <div className="space-y-1.5">
               <span>Connect after</span>
               <SelectField
                 aria-label="Connect after"
                 value=""
-                placeholder="Choose a previous step"
+                placeholder={
+                  previous.length && previous[0].id !== startId ? 'Add dependency' : 'Choose a previous step'
+                }
                 allLabel="Available steps"
                 selectableLabel={false}
                 options={available.map((s) => ({
                   value: s.id,
-                  label: s.node ? registry[s.node.kind].title + ' · ' + describe(s.node, labels) : 'Manual start',
+                  label: dependency(s),
                 }))}
                 onChange={(source) => update(connect(steps, source, id))}
               />
+            </div>
+          )}
+          {(!singleton(node.kind) || selected.condition !== 'Success') && (
+            <div className="space-y-1.5">
+              <span className="block">Run when</span>
+              <SegmentedControl
+                aria-label="Run when"
+                value={selected.condition}
+                options={[
+                  { value: 'Success', label: 'On success' },
+                  { value: 'Failure', label: 'On failure', disabled: !previous.length || previous[0].id === startId },
+                  { value: 'Always', label: 'Always' },
+                ]}
+                onValueChange={(condition) => {
+                  if (
+                    condition === WorkflowCondition.Success ||
+                    condition === WorkflowCondition.Failure ||
+                    condition === WorkflowCondition.Always
+                  )
+                    update(steps.map((s) => (s === selected ? { ...s, condition } : s)));
+                }}
+              />
+              <p className="text-xs text-muted-foreground">
+                {selected.condition === 'Success'
+                  ? 'Wait for all dependencies to succeed.'
+                  : selected.condition === 'Failure'
+                    ? 'Run if any direct dependency fails.'
+                    : 'Wait for all dependencies, including failed and skipped steps.'}
+              </p>
             </div>
           )}
           <div className="flex flex-wrap gap-1 border-t pt-3">
@@ -133,7 +218,7 @@ export function Inspector({
               size="icon"
               title="Move earlier"
               aria-label={'Move ' + title + ' up'}
-              disabled={!!detached.length || index <= 1}
+              disabled={!linear || index <= 1}
               onClick={() => update(reorder(steps, id, -1))}>
               <ArrowLeft />
             </Button>
@@ -143,7 +228,7 @@ export function Inspector({
               size="icon"
               title="Move later"
               aria-label={'Move ' + title + ' down'}
-              disabled={!!detached.length || index === ordered.length - 1}
+              disabled={!linear || index === ordered.length - 1}
               onClick={() => update(reorder(steps, id, 1))}>
               <ArrowRight />
             </Button>
@@ -159,17 +244,6 @@ export function Inspector({
                 <Copy />
               </Button>
             )}
-            {before && (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                aria-label="Disconnect from previous step"
-                title="Disconnect from previous step"
-                onClick={() => update(connect(steps, before.id))}>
-                <Unlink />
-              </Button>
-            )}
             <Button
               type="button"
               variant="ghost"
@@ -179,7 +253,7 @@ export function Inspector({
               aria-label={'Remove ' + title}
               onClick={() => {
                 update(remove(steps, id));
-                editor.select(before?.id ?? 'start');
+                editor.select(previous[0]?.id ?? startId);
               }}>
               <Trash2 />
             </Button>

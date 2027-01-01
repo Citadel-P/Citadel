@@ -28,11 +28,17 @@ pub(crate) struct WorkflowRunsQuery {
     pub run_id: Option<Uuid>,
     /// Only return the active run on this Stack.
     pub active_stack_id: Option<Uuid>,
+    /// Return the latest runs of this personal workflow across revisions.
+    pub definition_id: Option<Uuid>,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowRunView {
+    #[serde(default)]
+    trigger: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<WorkflowStepView>,
     definition: Option<WorkflowDefinitionView>,
     cursor: Option<i32>,
     resume_at: Option<DateTime<Utc>>,
@@ -59,6 +65,28 @@ impl From<Run> for WorkflowRunView {
     fn from(r: Run) -> Self {
         Self {
             id: r.id,
+            trigger: r
+                .plan
+                .as_ref()
+                .and_then(|p| p.trigger.clone())
+                .unwrap_or_else(|| "Manual".into()),
+            steps: r
+                .plan
+                .as_ref()
+                .map(|p| {
+                    p.steps
+                        .iter()
+                        .map(|s| WorkflowStepView {
+                            id: s.id.clone(),
+                            status: s.status.to_string(),
+                            reason: s.reason.clone(),
+                            started_at: s.started_at,
+                            finished_at: s.finished_at,
+                            resume_at: s.resume_at,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             cursor: r.plan.as_ref().map(|_| r.cursor),
             resume_at: r.resume_at,
             node_operations: r.plan.as_ref().map(|_| {
@@ -108,13 +136,31 @@ pub enum WorkflowNodeSchema {
     },
 }
 
-#[derive(serde::Deserialize, serde::Serialize, utoipa::ToSchema)]
+#[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDefinitionView {
     pub id: Uuid,
     /// Use zero to create, or the last saved revision to update.
     pub version: i64,
     pub name: String,
+    #[schema(value_type=Vec<WorkflowLink>)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub graph: Vec<citadel_workflows::WorkflowLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parallelism: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    #[schema(value_type=Option<WorkflowSchedule>)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<citadel_workflows::Schedule>,
+    #[schema(value_type=Option<WorkflowScriptEvent>)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<citadel_workflows::ScriptEvent>,
+
     #[schema(value_type=Vec<WorkflowNodeSchema>)]
     pub nodes: Vec<citadel_workflows::Node>,
     /// Optional [x, y] coordinates for Start followed by each action in path order.
@@ -129,6 +175,67 @@ pub struct WorkflowDefinitionView {
     pub unconfirmed_rule_id: Option<Uuid>,
 }
 
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveWorkflowDefinitionInput {
+    pub id: Uuid,
+    /// Use zero to create, or the last saved revision to update.
+    pub version: i64,
+    pub name: String,
+    #[schema(value_type=Vec<WorkflowLink>)]
+    #[serde(default)]
+    pub graph: Vec<citadel_workflows::WorkflowLink>,
+    #[serde(default)]
+    pub parallelism: Option<u8>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub tag_ids: Vec<Uuid>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    #[schema(value_type=Option<WorkflowSchedule>)]
+    #[serde(default)]
+    pub schedule: Option<citadel_workflows::Schedule>,
+    #[schema(value_type=Option<WorkflowScriptEvent>)]
+    #[serde(default)]
+    pub event: Option<citadel_workflows::ScriptEvent>,
+
+    #[schema(value_type=Vec<WorkflowNodeSchema>)]
+    pub nodes: Vec<citadel_workflows::Node>,
+    /// Optional [x, y] coordinates for Start followed by each action in path order.
+    #[schema(value_type=Vec<Vec<i32>>)]
+    #[serde(default)]
+    pub positions: Vec<[i32; 2]>,
+    pub stack_id: Option<Uuid>,
+    pub backup_policy_id: Option<Uuid>,
+    pub success_rule_id: Option<Uuid>,
+    pub failure_rule_id: Option<Uuid>,
+    pub cancellation_rule_id: Option<Uuid>,
+    pub unconfirmed_rule_id: Option<Uuid>,
+}
+
+#[derive(serde::Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PatchWorkflowMetadataInput {
+    pub version: i64,
+    pub name: Option<String>,
+    #[serde(default)]
+    #[schema(value_type=Option<String>,required=false)]
+    pub description: citadel_primitives::PatchField<String>,
+    pub tag_ids: Option<Vec<Uuid>>,
+}
+
+impl From<PatchWorkflowMetadataInput> for citadel_workflows::UpdateWorkflowMetadata {
+    fn from(input: PatchWorkflowMetadataInput) -> Self {
+        Self {
+            version: input.version,
+            name: input.name,
+            description: input.description,
+            tag_ids: input.tag_ids,
+        }
+    }
+}
+
 impl From<citadel_workflows::Definition> for WorkflowDefinitionView {
     fn from(d: citadel_workflows::Definition) -> Self {
         let t = d.targets;
@@ -136,6 +243,14 @@ impl From<citadel_workflows::Definition> for WorkflowDefinitionView {
             id: d.id,
             version: d.version,
             name: d.name,
+            graph: d.graph,
+            parallelism: d.parallelism,
+            description: d.description,
+            tag_ids: d.tag_ids,
+            enabled: d.enabled,
+            schedule: d.schedule,
+            event: d.event,
+
             nodes: d.nodes,
             positions: d.positions,
             stack_id: t.stack,
@@ -147,12 +262,20 @@ impl From<citadel_workflows::Definition> for WorkflowDefinitionView {
         }
     }
 }
-impl From<WorkflowDefinitionView> for citadel_workflows::Definition {
-    fn from(d: WorkflowDefinitionView) -> Self {
+impl From<SaveWorkflowDefinitionInput> for citadel_workflows::Definition {
+    fn from(d: SaveWorkflowDefinitionInput) -> Self {
         Self {
             id: d.id,
             version: d.version,
             name: d.name,
+            graph: d.graph,
+            parallelism: d.parallelism,
+            description: d.description,
+            tag_ids: d.tag_ids,
+            enabled: d.enabled,
+            schedule: d.schedule,
+            event: d.event,
+
             nodes: d.nodes,
             positions: d.positions,
             targets: citadel_workflows::Targets {
@@ -174,4 +297,54 @@ impl From<WorkflowDefinitionView> for citadel_workflows::Definition {
 pub struct WorkflowRevision {
     pub id: Uuid,
     pub version: i64,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowStepView {
+    id: String,
+    status: String,
+    started_at: Option<DateTime<Utc>>,
+    finished_at: Option<DateTime<Utc>>,
+    resume_at: Option<DateTime<Utc>>,
+    reason: Option<String>,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub struct WorkflowLink {
+    id: String,
+    needs: Vec<String>,
+    condition: WorkflowCondition,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub enum WorkflowCondition {
+    Success,
+    Failure,
+    Always,
+}
+
+#[derive(utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct WorkflowSchedule {
+    cron: String,
+    time_zone: String,
+}
+
+#[derive(utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub struct WorkflowScriptEvent {
+    script_id: Uuid,
+    outcome: WorkflowEventOutcome,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub enum WorkflowEventOutcome {
+    Succeeded,
+    Failed,
 }

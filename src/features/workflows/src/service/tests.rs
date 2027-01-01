@@ -294,13 +294,65 @@ fn notification_summaries_follow_the_committed_workflow_boundary() {
 
 fn definition(nodes: Vec<crate::Node>) -> crate::Definition {
     crate::Definition {
+        graph: Default::default(),
+        parallelism: Default::default(),
+        description: Default::default(),
+        enabled: Default::default(),
+        schedule: Default::default(),
+        event: Default::default(),
         id: Uuid::now_v7(),
         name: "Before maintenance".into(),
         targets: run().targets,
+        tag_ids: vec![],
         positions: vec![],
         version: 1,
         nodes,
     }
+}
+
+#[test]
+fn metadata_patch_preserves_execution_settings_and_fences_old_edits() {
+    use citadel_primitives::PatchField;
+    let mut current = definition(vec![crate::Node::Backup {}]);
+    current.version = 4;
+    current.description = Some("before".into());
+    let tag = Uuid::now_v7();
+    let patch = |version| crate::UpdateWorkflowMetadata {
+        version,
+        name: Some("  Weekly  ".into()),
+        description: PatchField::Missing,
+        tag_ids: Some(vec![tag, tag]),
+    };
+    assert!(patch(3).apply_to(&current).is_err());
+    let mut saved = patch(4).apply_to(&current).unwrap().unwrap();
+    assert_eq!(
+        saved,
+        crate::Definition {
+            name: "Weekly".into(),
+            tag_ids: vec![tag],
+            ..current
+        }
+    );
+    saved.version += 1;
+    assert!(patch(4).apply_to(&saved).unwrap().is_none());
+    assert!(patch(3).apply_to(&saved).is_err());
+    let clear = crate::UpdateWorkflowMetadata {
+        description: PatchField::Null,
+        ..patch(5)
+    };
+    assert!(
+        clear
+            .apply_to(&saved)
+            .unwrap()
+            .unwrap()
+            .description
+            .is_none()
+    );
+    let invalid = crate::UpdateWorkflowMetadata {
+        name: Some("  ".into()),
+        ..patch(5)
+    };
+    assert!(invalid.apply_to(&saved).is_err());
 }
 
 #[test]
@@ -367,6 +419,8 @@ fn workflow_advances_by_position_and_never_skips_failure_or_cancellation() {
     use crate::Node;
     let mut r = run();
     r.plan = Some(crate::Plan {
+        steps: vec![],
+        trigger: None,
         definition: definition(vec![
             Node::Backup {},
             Node::Delay { seconds: 10 },
@@ -414,6 +468,8 @@ fn workflow_checks_the_actual_remaining_health_window_and_reconciles_accepted_ch
     let now = Utc::now();
     let mut r = run();
     r.plan = Some(crate::Plan {
+        steps: vec![],
+        trigger: None,
         definition: definition(vec![
             Node::Backup {},
             Node::Deploy {},
@@ -462,6 +518,8 @@ fn independent_actions_require_real_targets_and_layout_cannot_change_execution()
     let mut r = run();
     r.targets = d.targets;
     r.plan = Some(crate::Plan {
+        steps: vec![],
+        trigger: None,
         definition: d.clone(),
         revisions: Default::default(),
     });
@@ -486,6 +544,8 @@ fn script_revision_progress_is_scoped_to_later_uses_of_that_script() {
     let id = Uuid::now_v7();
     let script = Script { script_id: id };
     let mut plan = crate::Plan {
+        steps: vec![],
+        trigger: None,
         definition: definition(vec![
             script,
             Deployment { deployment_id: id },
@@ -506,4 +566,382 @@ fn script_revision_progress_is_scoped_to_later_uses_of_that_script() {
         plan.revisions,
         [(0, 42), (1, 42), (2, 42), (3, 43), (4, 44)].into()
     );
+}
+
+mod graphs {
+    use super::*;
+    use crate::{Condition::*, Node::*, Plan, StepStatus::*, WorkflowLink};
+
+    fn link(id: &str, needs: &[&str], condition: crate::Condition) -> WorkflowLink {
+        WorkflowLink {
+            id: id.into(),
+            needs: needs.iter().map(|s| s.to_string()).collect(),
+            condition,
+        }
+    }
+
+    fn script() -> crate::Node {
+        Script {
+            script_id: Uuid::now_v7(),
+        }
+    }
+
+    fn branches(limit: u8) -> Run {
+        let mut r = run();
+        r.backup = None;
+        r.targets.stack = None;
+        r.targets.policy = None;
+        r.step = Step::Script;
+        let mut d = definition(vec![script(), script(), script(), script(), script()]);
+        d.targets = r.targets;
+        d.parallelism = Some(limit);
+        d.graph = vec![
+            link("one", &[], Success),
+            link("two", &[], Success),
+            link("join", &["one", "two"], Success),
+            link("recover", &["one", "two"], Failure),
+            link("cleanup", &["join", "recover"], Always),
+        ];
+        d.validate().unwrap();
+        r.plan = Some(Plan {
+            steps: d.initial_steps(Utc::now()).unwrap(),
+            definition: d,
+            trigger: None,
+            revisions: Default::default(),
+        });
+        r
+    }
+
+    fn advance_graph(r: &mut Run, previous: Step, revoked: bool, now: chrono::DateTime<Utc>) {
+        r.record_graph(previous, revoked, now);
+        r.schedule_graph(now);
+    }
+
+    fn tick(r: &mut Run, outcome: Outcome) {
+        r.outcome = outcome;
+        let step = r.step;
+        advance_graph(r, step, false, Utc::now());
+    }
+
+    #[test]
+    fn joins_wait_for_all_parents_and_preserve_failure_through_cleanup() {
+        let mut r = branches(2);
+        r.children.insert(0, "child-a".into());
+        tick(&mut r, Outcome::Running);
+        assert_eq!(r.cursor, 1);
+        r.children.insert(1, "child-b".into());
+        r.block("Second failed.");
+        tick(&mut r, Outcome::Failed);
+        assert_eq!(r.cursor, 0);
+        let persisted = serde_json::to_string(&r.plan).unwrap();
+        r.plan = serde_json::from_str(&persisted).unwrap();
+        assert_eq!(r.plan.as_ref().unwrap().steps[3].status, Waiting);
+        tick(&mut r, Outcome::Succeeded);
+        assert_eq!(r.cursor, 3);
+        tick(&mut r, Outcome::Succeeded);
+        assert_eq!(r.cursor, 4);
+        tick(&mut r, Outcome::Succeeded);
+        assert_eq!(r.outcome, Outcome::Failed);
+        assert_eq!(r.reason.as_deref(), Some("Second failed."));
+        let steps = &r.plan.unwrap().steps;
+        assert_eq!(
+            steps.iter().map(|s| s.status).collect::<Vec<_>>(),
+            [Succeeded, Failed, Skipped, Succeeded, Succeeded]
+        );
+        assert!(steps.iter().all(|s| s.finished_at.is_some()));
+    }
+
+    #[test]
+    fn single_slot_skips_failure_handler_on_success() {
+        let mut r = branches(1);
+        tick(&mut r, Outcome::Running);
+        assert_eq!(r.cursor, 0);
+        for expected in [1, 2, 4] {
+            tick(&mut r, Outcome::Succeeded);
+            assert_eq!(r.cursor, expected);
+        }
+        tick(&mut r, Outcome::Succeeded);
+        assert_eq!(r.outcome, Outcome::Succeeded);
+        let alert = r
+            .observation("script".into(), r.outcome.alert_type().unwrap(), Utc::now())
+            .unwrap();
+        assert_eq!(
+            alert.info["Summary"],
+            "Workflow completed. 4 succeeded, 1 skipped."
+        );
+        assert_eq!(r.plan.unwrap().steps[3].status, Skipped);
+    }
+
+    #[test]
+    fn halted_runs_reconcile_siblings_and_never_admit_handlers() {
+        for expected in [Outcome::Cancelled, Outcome::Unconfirmed, Outcome::Failed] {
+            let mut r = branches(2);
+            r.children.insert(0, "a".into());
+            tick(&mut r, Outcome::Running);
+            r.children.insert(1, "b".into());
+            r.cancel_requested = expected == Outcome::Cancelled;
+            if expected == Outcome::Unconfirmed {
+                r.outcome = expected;
+            }
+            advance_graph(
+                &mut r,
+                Step::Script,
+                expected == Outcome::Failed,
+                Utc::now(),
+            );
+            assert_eq!(r.outcome, Outcome::Running);
+            assert_eq!(r.cursor, 0);
+            tick(&mut r, Outcome::Succeeded);
+            if r.outcome == Outcome::Running {
+                assert_eq!(r.cursor, 1);
+                tick(&mut r, Outcome::Succeeded);
+            }
+            assert_eq!(r.outcome, expected);
+            assert!(
+                r.plan.unwrap().steps[2..]
+                    .iter()
+                    .all(|s| s.started_at.is_none())
+            );
+        }
+    }
+
+    #[test]
+    fn independent_deadlines_do_not_delay_a_ready_sibling() {
+        let mut r = branches(2);
+        r.plan.as_mut().unwrap().definition.nodes[0] = Delay { seconds: 60 };
+        r.step = Step::Delay;
+        let deadline = Utc::now() + chrono::Duration::seconds(60);
+        r.resume_at = Some(deadline);
+        tick(&mut r, Outcome::Running);
+        assert_eq!((r.cursor, r.resume_at), (1, None));
+        tick(&mut r, Outcome::Succeeded);
+        assert_eq!((r.cursor, r.resume_at), (0, Some(deadline)));
+        r.cancel_requested = true;
+        tick(&mut r, Outcome::Cancelled);
+        assert_eq!(r.outcome, Outcome::Cancelled);
+    }
+
+    #[test]
+    fn rejects_dangling_cycles_concurrent_script_reuse_and_unsafe_stack_paths() {
+        let mut d = branches(4).plan.unwrap().definition;
+        for bad in [
+            link("one", &[], Success),
+            link("start", &[], Success),
+            link("a", &[], Failure),
+            link("a", &["cleanup"], Success),
+            link("a", &["one", "one"], Success),
+        ] {
+            d.graph[1] = bad;
+            assert!(d.validate().is_err());
+        }
+        d.graph[1] = link("two", &[], Success);
+        d.nodes[1] = d.nodes[0];
+        assert!(d.validate().is_err());
+        d.graph[1] = link("two", &["one"], Success);
+        d.validate().unwrap();
+        for limit in [0, 9] {
+            d.parallelism = Some(limit);
+            assert!(d.validate().is_err());
+        }
+        let mut d = definition(vec![
+            Backup {},
+            Deploy {},
+            Delay { seconds: 210 },
+            Delay { seconds: 210 },
+            Health {},
+        ]);
+        d.graph = vec![
+            link("b", &[], Success),
+            link("d", &["b"], Success),
+            link("a", &["d"], Success),
+            link("c", &["d"], Success),
+            link("h", &["a", "c"], Success),
+        ];
+        d.validate().unwrap();
+        assert!(d.initial_steps(Utc::now()).unwrap()[2].within_health_window);
+        d.parallelism = Some(1);
+        assert!(d.validate().is_err());
+        d.parallelism = Some(2);
+        d.validate().unwrap();
+        d.graph[3] = link("c", &["a"], Success);
+        assert!(d.validate().is_err());
+        d.graph[3] = link("c", &[], Success);
+        d.graph[2].condition = Always;
+        assert!(d.validate().is_err());
+        d.graph[2].condition = Success;
+        d.graph[1].needs.clear();
+        assert!(d.validate().is_err());
+    }
+
+    #[test]
+    fn revoked_grant_blocks_handlers_without_inventing_failures() {
+        let mut r = branches(2);
+        advance_graph(&mut r, Step::Script, true, Utc::now());
+        assert_eq!(r.outcome, Outcome::Failed);
+        let steps = r.plan.unwrap().steps;
+        assert_eq!(steps[0].status, Failed);
+        assert!(
+            steps[1..]
+                .iter()
+                .all(|s| s.status == Skipped && s.started_at.is_none())
+        );
+    }
+
+    #[test]
+    fn health_join_waits_for_independent_work_before_deploying() {
+        let mut d = definition(vec![
+            Backup {},
+            Deploy {},
+            Delay { seconds: 600 },
+            Delay { seconds: 1 },
+            Health {},
+        ]);
+        d.parallelism = Some(1);
+        d.graph = vec![
+            link("b", &[], Success),
+            link("d", &["b"], Success),
+            link("parallel", &[], Success),
+            link("wait", &["d", "parallel"], Success),
+            link("h", &["wait"], Success),
+        ];
+        d.validate().unwrap();
+        let mut r = run();
+        r.plan = Some(Plan {
+            steps: d.initial_steps(Utc::now()).unwrap(),
+            definition: d,
+            trigger: None,
+            revisions: Default::default(),
+        });
+        for expected in [2, 1, 3, 4] {
+            tick(&mut r, Outcome::Succeeded);
+            assert_eq!(r.cursor, expected);
+        }
+    }
+
+    #[test]
+    fn skipped_parallel_branch_cannot_strand_a_ready_deployment() {
+        let mut d = definition(vec![
+            Backup {},
+            Deploy {},
+            script(),
+            Delay { seconds: 1 },
+            Delay { seconds: 1 },
+            Health {},
+        ]);
+        d.graph = vec![
+            link("backup", &[], Success),
+            link("deploy", &["backup"], Success),
+            link("handler", &["backup"], Failure),
+            link("join", &["handler", "deploy"], Always),
+            link("wait", &["join"], Success),
+            link("verify", &["deploy", "wait"], Success),
+        ];
+        d.validate().unwrap();
+        let mut r = run();
+        r.plan = Some(Plan {
+            steps: d.initial_steps(Utc::now()).unwrap(),
+            definition: d,
+            trigger: None,
+            revisions: Default::default(),
+        });
+        tick(&mut r, Outcome::Succeeded);
+        assert_eq!(r.cursor, 1);
+        assert_eq!(r.outcome, Outcome::Running);
+    }
+
+    #[test]
+    fn check_health_precedes_an_unrelated_long_delay() {
+        let mut d = definition(vec![
+            Backup {},
+            Deploy {},
+            Delay { seconds: 600 },
+            Delay { seconds: 1 },
+            Health {},
+        ]);
+        d.parallelism = Some(1);
+        d.graph = vec![
+            link("b", &[], Success),
+            link("d", &["b"], Success),
+            link("unrelated", &[], Success),
+            link("wait", &["d"], Success),
+            link("h", &["wait"], Success),
+        ];
+        d.validate().unwrap();
+        let mut r = run();
+        r.plan = Some(Plan {
+            steps: d.initial_steps(Utc::now()).unwrap(),
+            definition: d,
+            trigger: None,
+            revisions: Default::default(),
+        });
+        for expected in [1, 3, 4, 2] {
+            tick(&mut r, Outcome::Succeeded);
+            assert_eq!(r.cursor, expected);
+        }
+    }
+
+    #[test]
+    fn a_failure_only_dependency_must_not_silently_skip_verification() {
+        let mut d = definition(vec![Backup {}, Deploy {}, script(), script(), Health {}]);
+        d.graph = vec![
+            link("b", &[], Success),
+            link("d", &["b"], Success),
+            link("recover", &["d"], Failure),
+            link("follow", &["recover"], Success),
+            link("verify", &["d", "follow"], Success),
+        ];
+        assert!(d.validate().is_err());
+        d.graph[3].condition = Always;
+        d.validate().unwrap();
+    }
+
+    #[test]
+    fn idle_parallel_observations_do_not_require_a_plan_write() {
+        let mut r = branches(2);
+        r.children.insert(0, "one".into());
+        tick(&mut r, Outcome::Running);
+        // No second native claim is allowed before admission persisted its child link.
+        assert!(!r.select_observation(1));
+        r.children.insert(1, "two".into());
+        let before = r.visible_steps();
+        let now = Utc::now();
+        for index in [1, 0] {
+            assert!(r.select_observation(index));
+            r.record_graph(Step::Script, false, now);
+        }
+        r.schedule_graph(now);
+        assert_eq!(r.visible_steps(), before);
+        assert_eq!(r.outcome, Outcome::Running);
+        assert!(!r.select_observation(2));
+        for index in [0, 1] {
+            assert!(r.select_observation(index));
+            r.outcome = Outcome::Succeeded;
+            r.record_graph(Step::Script, false, now);
+        }
+        r.schedule_graph(now);
+        assert_eq!(r.cursor, 2);
+        assert_ne!(r.visible_steps(), before);
+        assert_eq!(r.plan.as_ref().unwrap().steps[3].status, Skipped);
+    }
+
+    #[test]
+    fn ambiguous_sibling_blocks_handlers_before_scheduling_the_next_step() {
+        let mut r = branches(2);
+        r.children.insert(0, "one".into());
+        tick(&mut r, Outcome::Running);
+        r.children.insert(1, "two".into());
+        let now = Utc::now();
+        r.block("First operation failed.");
+        r.record_graph(Step::Script, false, now);
+        assert!(r.select_observation(0));
+        r.outcome = Outcome::Unconfirmed;
+        r.record_graph(Step::Script, false, now);
+        r.schedule_graph(now);
+        assert_eq!(r.outcome, Outcome::Unconfirmed);
+        assert!(
+            r.plan.unwrap().steps[2..]
+                .iter()
+                .all(|s| s.status == Skipped && s.started_at.is_none())
+        );
+    }
 }

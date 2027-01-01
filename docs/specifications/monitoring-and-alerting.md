@@ -33,7 +33,7 @@ and the sender's size limits. Other transports keep their original URLs.
 
 ## Workflow outcomes
 
-Each manual run pins one optional rule ID per terminal outcome. Saved workflows use the name from the run snapshot and evaluate the final outcome once, after all steps finish or execution stops. The
+Each manual or automated run pins one optional rule ID per terminal outcome. Saved workflows use the name from the run snapshot and evaluate the final outcome once, after all steps finish or execution stops. The
 initiator needs Execute on each selected rule at admission and on the
 applicable rule at evaluation. For a Stack backup the Stack and policy
 permissions remain required, and the Stack owns visibility, scope and

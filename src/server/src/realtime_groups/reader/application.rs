@@ -37,6 +37,7 @@ pub struct ApplicationGroupReader {
     pub stacks: Arc<dyn StackRepository>,
     pub services: Arc<dyn SwarmServiceRepository>,
     pub scripts: Arc<dyn ScriptRepository>,
+    pub workflows: Arc<dyn citadel_workflows::WorkflowRepository>,
     pub builds: Arc<dyn BuildRepository>,
     pub backups: Arc<dyn BackupPersistence>,
     pub dashboards: Arc<dyn citadel_dashboards::DashboardRepository>,
@@ -646,11 +647,15 @@ impl ApplicationGroupReader {
                 );
             }
             Topic::GitRepo(..) | Topic::GitRepositories => GitRepository,
-            Topic::Script(..) | Topic::Scripts | Topic::ScriptRuns(..) => Script,
+            Topic::Script(..)
+            | Topic::Scripts
+            | Topic::ScriptRuns(..)
+            | Topic::ScriptOutput(..) => Script,
             Topic::BackupRepository(..) | Topic::BackupRepositories => BackupRepository,
             Topic::BackupPolicy(..)
             | Topic::BackupPolicies
             | Topic::BackupRuns(..)
+            | Topic::BackupOutput(..)
             | Topic::BackupRun(..)
             | Topic::BackupRestoreRuns(..)
             | Topic::BackupRestoreRun(..) => BackupPolicy,
@@ -661,7 +666,31 @@ impl ApplicationGroupReader {
             Topic::BuildAgentPool(..) | Topic::BuildAgentPools => BuildAgentPool,
             Topic::ContainerInfo(..) => Platform, // resolved through its actual owner below
             Topic::WorkflowRuns => {
-                // Initial snapshots and reconnects invalidate both owner lists.
+                // The hub carries only the owner and run IDs. Resolve the committed
+                // row with this subscriber's grants, just like GET /workflows/runs.
+                if let Some(change) = e {
+                    if change.resource_id != actor.value() {
+                        return Ok(GroupSnapshot::default());
+                    }
+                    if change.resource_type == "WorkflowRun"
+                        && let Some(id) = change.payload["runId"]
+                            .as_str()
+                            .and_then(|value| value.parse::<Uuid>().ok())
+                        && let Some(run) = self
+                            .workflows
+                            .list(actor, admin, Some(id), None)
+                            .await
+                            .map_err(failure)?
+                            .pop()
+                    {
+                        return event(
+                            "WorkflowRunUpdated",
+                            crate::api::resources::workflows::WorkflowRunView::from(run),
+                        );
+                    }
+                }
+                // Omit even the ID of an invisible run. A null hint on join or
+                // reconnect reconciles both lists, otherwise only the affected list.
                 return event("WorkflowRunsChanged", e.map(|change| change.resource_type));
             }
             Topic::OperationHistory => {
@@ -770,7 +799,7 @@ impl ApplicationGroupReader {
         };
         let permission_id = match g.topic() {
             Topic::SwarmServices(..) => None,
-            Topic::BackupRun(..) => Some(
+            Topic::BackupRun(..) | Topic::BackupOutput(..) => Some(
                 self.backups
                     .run_policy_id(id.unwrap())
                     .await
@@ -1528,6 +1557,22 @@ impl ApplicationGroupReader {
                 .map_err(failure)?,
                 RowStyle::Update,
             ),
+            Topic::ScriptOutput(_, run) | Topic::BackupOutput(run) => {
+                let kind = if let Topic::ScriptOutput(script, _) = g.topic() {
+                    // A grant on a different Script cannot authorize this run.
+                    self.scripts
+                        .run_status(*script, *run)
+                        .await
+                        .map_err(failure)?;
+                    "Script"
+                } else {
+                    "Backup"
+                };
+                let Some(hub) = &self.realtime else {
+                    return Ok(GroupSnapshot::default());
+                };
+                event("RunOutputUpdated", hub.run_output(kind, *run, e))
+            }
             Topic::ScriptRuns(script_id) => {
                 let runs = self
                     .scripts

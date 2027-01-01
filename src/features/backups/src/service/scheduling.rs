@@ -8,6 +8,9 @@ impl BackupService {
         version: i64,
         workflow: Uuid,
     ) -> Result<(), BackupError> {
+        if !self.scheduling_available() {
+            return Err(BackupError::Conflict("Backup workers are disabled.".into()));
+        }
         let run = self
             .store
             .enqueue_workflow_backup(actor, policy, version, workflow)
