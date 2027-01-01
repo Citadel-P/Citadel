@@ -1,10 +1,13 @@
 use crate::workspace_cleanup::DirectoryCleanup;
-use citadel_scripts::workspace::{ScriptWorkspaceLease, ScriptWorkspacePort};
+use citadel_scripts::workspace::{
+    MAX_OUTPUT_BYTES, OUTPUT_FILE, ScriptWorkspaceLease, ScriptWorkspacePort,
+};
 use futures_util::future::BoxFuture;
 use std::{
     io,
     path::{Path, PathBuf},
 };
+use tokio::io::AsyncReadExt;
 pub struct LocalScriptWorkspace {
     tasks: citadel_runtime::DynamicTasks,
     sdk: Option<PathBuf>,
@@ -27,6 +30,7 @@ struct Workspace {
     entrypoint: PathBuf,
     sdk: PathBuf,
     import_map: PathBuf,
+    outputs: tokio::fs::File,
     cleanup: DirectoryCleanup,
 }
 impl ScriptWorkspaceLease for Workspace {
@@ -41,6 +45,17 @@ impl ScriptWorkspaceLease for Workspace {
     }
     fn import_map(&self) -> &Path {
         &self.import_map
+    }
+    fn read_outputs(&mut self) -> BoxFuture<'_, Result<Vec<u8>, io::Error>> {
+        Box::pin(async move {
+            // The Script may replace a workspace path. Never reopen it after execution.
+            let mut bytes = Vec::new();
+            (&mut self.outputs)
+                .take((MAX_OUTPUT_BYTES + 1) as u64)
+                .read_to_end(&mut bytes)
+                .await?;
+            Ok(bytes)
+        })
     }
     fn cleanup(&mut self) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move { self.cleanup.cleanup().await.map_err(|e| e.to_string()) })
@@ -86,6 +101,13 @@ impl ScriptWorkspacePort for LocalScriptWorkspace {
                 .await
                 .map_err(|e| e.to_string())?;
             let workspace = Workspace {
+                outputs: tokio::fs::File::options()
+                    .create_new(true)
+                    .read(true)
+                    .write(true)
+                    .open(directory.join(OUTPUT_FILE))
+                    .await
+                    .map_err(|_| "Could not reserve Script outputs.".to_owned())?,
                 entrypoint: directory.join("bootstrap.ts"),
                 import_map: directory.join("imports.json"),
                 directory,

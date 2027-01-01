@@ -112,3 +112,113 @@ async fn workflow_upgrade_distinguishes_interruption_and_unconfirmed_cleanup_fro
     conn.close().await.unwrap();
     db.close().await;
 }
+
+#[tokio::test]
+#[ignore = "requires CITADEL_TEST_DATABASE_URL with CREATE DATABASE permission"]
+async fn workflow_upgrade_backfills_each_revision_and_reserves_only_unfinished_stacks() {
+    let (db, mut conn) = through_workflow_runs().await;
+    for sql in [
+        include_str!("../../generated/0016_workflow_alert_rules.sql"),
+        include_str!("../../generated/0017_workflow_alert_history.sql"),
+        include_str!("../../generated/0018_workflow_definitions.sql"),
+        include_str!("../../generated/0019_workflow_optional_stack.sql"),
+        include_str!("../../generated/0020_workflow_triggers.sql"),
+        include_str!("../../generated/0021_workflow_reconciliation.sql"),
+        include_str!("../../generated/0022_workflow_health_version.sql"),
+    ] {
+        sqlx::raw_sql(sql).execute(&mut conn).await.unwrap();
+    }
+    let [id, run, script, source, deployment, stack, policy, child] =
+        std::array::from_fn(|_| Uuid::now_v7());
+    let latest = serde_json::json!({
+        "id": id, "version": 2, "name": "Deploy", "targets": {"rules": {}},
+        "nodes": [{"kind": "Deployment", "deploymentId": deployment}]
+    });
+    let plan = serde_json::json!({
+        "definition": {
+            "id": id, "version": 1, "name": "Check", "targets": {"rules": {}},
+            "event": {"scriptId": source, "outcome": "Succeeded"},
+            "nodes": [{"kind": "Script", "scriptId": script}]
+        },
+        "revisions": {"0": 7}
+    });
+    sqlx::query(
+        "INSERT INTO workflowdefinitions(id,actorid,rowversion,definition)
+        VALUES($1,'00000000-0000-0000-0000-000000000001',2,$2)",
+    )
+    .bind(id)
+    .bind(latest)
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO workflowruns(id,actorid,stage,stackversion,policyversion,plan,children,status,finishedat)
+        VALUES($1,'00000000-0000-0000-0000-000000000001','Script',0,0,$2,$3,'Succeeded',now())")
+        .bind(run).bind(plan).bind(serde_json::json!({"0": child})).execute(&mut conn).await.unwrap();
+    sqlx::query("INSERT INTO workflowruns(id,actorid,stage,stackversion,policyversion,stackid,policyid,status,finishedat)
+        SELECT gen_random_uuid(),'00000000-0000-0000-0000-000000000001','Backup',1,1,$1,$2,status,
+        CASE WHEN status='Succeeded' THEN now() END FROM unnest(ARRAY['Running','Succeeded']) status")
+        .bind(stack).bind(policy).execute(&mut conn).await.unwrap();
+
+    sqlx::raw_sql(include_str!(
+        "../../generated/0023_workflow_step_claims.sql"
+    ))
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    assert_eq!(
+        sqlx::query_as::<_, (i32, Uuid)>(
+            "SELECT resourcetype, resourceid FROM workflowdefinitionreferences"
+        )
+        .fetch_all(&mut conn)
+        .await
+        .unwrap(),
+        [(1, deployment)]
+    );
+    let mut scripts = [script, source];
+    scripts.sort_unstable();
+    assert_eq!(
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT resourceid FROM workflowrunreferences
+            WHERE runid=$1 AND resourcetype=13 ORDER BY resourceid"
+        )
+        .bind(run)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap(),
+        scripts
+    );
+    assert_eq!(
+        sqlx::query_as::<_, (String, Uuid, i64)>(
+            "SELECT operationid,targetid,revision FROM workflowstepclaims WHERE runid=$1"
+        )
+        .bind(run)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap(),
+        (child.to_string(), script, 7)
+    );
+    assert_eq!(
+        sqlx::query_as::<_, (Uuid, bool)>(
+            "SELECT resourceid,activestack FROM workflowrunreferences
+            WHERE resourcetype IN (2,16) ORDER BY resourcetype,activestack"
+        )
+        .fetch_all(&mut conn)
+        .await
+        .unwrap(),
+        [
+            (stack, false),
+            (stack, true),
+            (policy, false),
+            (policy, false)
+        ]
+    );
+    let legacy = action(&mut conn).await;
+    let queued = insert_run(&mut conn, legacy, "Queued").await.unwrap();
+    sqlx::raw_sql(include_str!("../../generated/0024_script_contracts.sql"))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    assert!(sqlx::query_scalar::<_,bool>("SELECT s.contract='{}'::jsonb AND r.contract='{}'::jsonb AND r.outputs='{}'::jsonb AND r.argsjson='{}'::jsonb FROM scripts s JOIN scriptruns r ON r.scriptid=s.id WHERE r.id=$1").bind(queued).fetch_one(&mut conn).await.unwrap());
+    conn.close().await.unwrap();
+    db.close().await;
+}

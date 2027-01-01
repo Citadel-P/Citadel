@@ -57,6 +57,7 @@ function isSafeCredentialValue(key: string, value: unknown): boolean {
 // Editors remain draftable. Detect common embedded credentials without attempting
 // to parse or rewrite arbitrary scripts/Compose files; use stored secret references there.
 export function containsCredential(value: string, path = ''): boolean {
+  if (/\bBearer\s+\S/i.test(value)) return true;
   if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value)) return true;
   if (/[a-z][a-z0-9+.-]*:\/\/[^\s/@]+:[^\s/@]+@/i.test(value)) return true;
   // HTTP userinfo can consist of just a token. SSH logins and image digests use

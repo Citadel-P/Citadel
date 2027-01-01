@@ -1,3 +1,4 @@
+import { WorkflowMembership } from '@/features/workflows/definitions';
 import { useMemo } from 'react';
 import { activitiesTab, configTab, resourceActions } from '@/components/custom/resource-form-parts';
 import { History } from 'lucide-react';
@@ -64,6 +65,7 @@ export const BackupPolicyFormComponents: RequiredFormComponents<BackupPolicyForm
         </div>
       ),
     },
+    TabActions: ({ resource }) => <WorkflowMembership backupPolicyId={resource.id} />,
     Tabs: [
       configTab(BackupPolicyForm),
       {

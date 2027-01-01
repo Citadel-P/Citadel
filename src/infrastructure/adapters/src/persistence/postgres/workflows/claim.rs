@@ -12,6 +12,7 @@ pub(crate) async fn link_child<P: PermissionPolicy>(
     target: Uuid,
     revision: i64,
     operation: &str,
+    action: Option<citadel_stacks::StackAction>,
 ) -> Result<bool, String> {
     // The worker can wait for capacity or a resource lock after checking
     // permissions. Re-read the current grants inside the claim transaction.
@@ -35,13 +36,15 @@ pub(crate) async fn link_child<P: PermissionPolicy>(
         WHERE id=$1 AND actorid=$2 AND stage=$3 AND nodeindex=$4 AND status='Running'
         AND NOT cancelrequested AND NOT (children ? nodeindex::text)
         AND plan->'definition'->'nodes'->nodeindex->>'kind'=stage
-        AND plan->'definition'->'nodes'->nodeindex->>(lower(stage)||'Id')=$5::uuid::text
+        AND plan->'definition'->'nodes'->nodeindex->>(CASE stage WHEN 'StackAction' THEN 'stackId' ELSE lower(stage)||'Id' END)=$5::uuid::text
+        AND plan->'definition'->'nodes'->nodeindex->>'action' IS NOT DISTINCT FROM $8
         AND plan->'revisions'->>nodeindex::text=$7::bigint::text
         AND (plan->'steps'->nodeindex->>'withinHealthWindow'='false' OR healthyat IS NOT NULL OR healthafter IS NULL OR healthafter+interval '5 minutes'>clock_timestamp())",
     )
     .bind(run)
     .bind(actor.value())
     .bind(match required.resource_type{
+        citadel_primitives::ResourceType::Stack if action.is_some() => "StackAction",
         citadel_primitives::ResourceType::Script=>"Script",
         citadel_primitives::ResourceType::Deployment=>"Deployment",
         _=>return Ok(false),
@@ -50,9 +53,24 @@ pub(crate) async fn link_child<P: PermissionPolicy>(
     .bind(target)
     .bind(operation)
     .bind(revision)
+    .bind(action.map(citadel_stacks::StackAction::as_str))
     .execute(&mut **tx)
     .await.map_err(|e|e.to_string())?;
-    Ok(linked.rows_affected() == 1)
+    if linked.rows_affected() != 1 {
+        return Ok(false);
+    }
+    sqlx::query(
+        "INSERT INTO workflowstepclaims(runid,nodeindex,operationid,targetid,revision,kind)
+        SELECT id,nodeindex,$2,$3,$4,stage FROM workflowruns WHERE id=$1",
+    )
+    .bind(run)
+    .bind(operation)
+    .bind(target)
+    .bind(revision)
+    .execute(&mut **tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// Only the exact native child can advance the revision expected by a
@@ -70,10 +88,9 @@ pub(crate) async fn advance_script_revision(
     // Cleanup of a remote executor may release the Script after the workflow
     // has moved on. Match the durable child ID, not just the current cursor.
     let row = sqlx::query_as::<_, (Uuid, i32, Json<Plan>)>(
-        "SELECT w.id, child.key::int, w.plan
-         FROM workflowruns w
-         CROSS JOIN LATERAL jsonb_each_text(w.children) child
-         WHERE w.finishedat IS NULL AND child.value = $1::uuid::text
+        "SELECT w.id, child.nodeindex, w.plan
+         FROM workflowstepclaims child JOIN workflowruns w ON w.id=child.runid
+         WHERE w.finishedat IS NULL AND child.operationid = $1::uuid::text AND child.kind='Script' AND child.targetid=$2
            AND w.actorid = (SELECT triggeredbyactorid FROM scriptruns
                             WHERE id=$1 AND scriptid=$2 AND trigger='Workflow')
          FOR UPDATE OF w",
@@ -102,6 +119,66 @@ pub(crate) async fn advance_script_revision(
     .bind(Json(&plan.revisions))
     .bind(revised)
     .bind(child)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Native claim and completion each increment the target's version once.
+/// An unrelated write leaves the next pin stale, even if the operation succeeded.
+pub(crate) async fn settle_state(
+    tx: &mut Transaction<'_, Postgres>,
+    kind: citadel_workflows::Step,
+    target: Uuid,
+    actor: Uuid,
+    operation: &str,
+    outcome: citadel_workflows::Outcome,
+) -> Result<(), sqlx::Error> {
+    use citadel_workflows::{Outcome, Plan, Step};
+    use sqlx::types::Json;
+    let Some((id, index, pin)) = sqlx::query_as::<_, (Uuid, i32, i64)>(
+        "UPDATE workflowstepclaims SET outcome=$3,finishedat=clock_timestamp()
+         WHERE kind=$4 AND operationid=$1 AND targetid=$2 AND finishedat IS NULL
+         RETURNING runid,nodeindex,revision",
+    )
+    .bind(operation)
+    .bind(target)
+    .bind(outcome.as_str())
+    .bind(kind.as_str())
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(());
+    };
+    let Some((Json(mut plan), version)) = sqlx::query_as::<_, (Json<Plan>, i64)>(
+        "SELECT w.plan,CASE WHEN $6='StackAction' THEN (SELECT rowversion FROM stacks WHERE id=$2)
+                 ELSE (SELECT rowversion FROM deployments WHERE id=$2) END
+         FROM workflowruns w WHERE w.id=$1 AND w.actorid=$3
+           AND w.children->>($4::text)=$5 AND w.finishedat IS NULL FOR UPDATE OF w",
+    )
+    .bind(id)
+    .bind(target)
+    .bind(actor)
+    .bind(index.to_string())
+    .bind(operation)
+    .bind(kind.as_str())
+    .fetch_optional(&mut **tx)
+    .await?
+    else {
+        return Ok(());
+    };
+    if matches!(kind, Step::StackAction | Step::Deployment)
+        && outcome != Outcome::Unconfirmed
+        && pin.checked_add(2) == Some(version)
+    {
+        plan.advance_target_revision(index, version, 2);
+    }
+    sqlx::query(
+        "UPDATE workflowruns SET plan=jsonb_set(plan,'{revisions}',$2), rowversion=rowversion+1,
+        nextcheck=clock_timestamp() WHERE id=$1 RETURNING pg_notify('citadel_workflow_work','')",
+    )
+    .bind(id)
+    .bind(Json(&plan.revisions))
     .execute(&mut **tx)
     .await?;
     Ok(())

@@ -981,6 +981,15 @@ Its short-lived run-as token is checked against the current running attempt and
 cancellation flag on every API authentication. It grants no permissions beyond
 the run-as actor. Core additionally requires Execute on the selected Agent resource.
 
+Script outputs travel in the successful terminal `ScriptEvent.outputs_json`
+field, separate from progress and saved logs. The sandbox reserves a file
+in the private workspace before starting Deno and reads its original handle
+after a successful exit. Agent and Core enforce the 8192-byte JSON limit
+and reject the run credential in outputs. Core checks the named values
+against the contract captured at queue time before accepting the result.
+Direct and Edge use the same event. The additive field keeps command 121
+and its existing admission and reconciliation rules.
+
 Admission shares the physical-host heavy budget with builds and backups. A busy
 Agent returns an explicit not-started response. Lost responses and duplicate
 attempts do not permit replay. Reconcile fences delayed starts, requests cancellation,

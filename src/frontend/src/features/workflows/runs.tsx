@@ -6,13 +6,14 @@ import { StateBadge } from '@/components/custom/state-badge';
 import { useWorkflowTargets, useNodeTargets } from './targets';
 import { WorkflowMembership } from './definitions';
 import type { WorkflowRunView } from '@/api/generated/api.types';
-import { useWorkflowRunsGroup, useWorkflowRunEvents } from './hooks/useWorkflowRunsGroup';
+import { runStacks, useWorkflowRunsGroup, useWorkflowRunEvents } from './hooks/useWorkflowRunsGroup';
 import { CitadelIcons } from '@/lib/icons';
 import { Button } from '@/components/ui/button';
 
 export function ActiveStackWorkflow({ stackId }: { stackId: string }) {
   const { history } = useWorkflowRunsGroup({ activeStackId: stackId });
-  const run = history.data?.data.find((r) => r.stackId === stackId && r.status === 'Running');
+  if (history.isPending) return null;
+  const run = history.data?.data.find((r) => r.status === 'Running' && runStacks(r).has(stackId));
   if (!run || history.isError) return <WorkflowMembership stackId={stackId} />;
   return (
     <Button variant="ghost" size="icon" className="size-8 text-primary" asChild>
@@ -42,8 +43,10 @@ export function Elapsed({ start, end }: { start: string; end?: string | null }) 
 }
 
 export function useRunLabels(run: WorkflowRunView) {
-  const { stackList, policyList } = useWorkflowTargets(!!run.stackId, !!run.backupPolicyId);
-  const targets = useNodeTargets(run.definition?.nodes ?? []);
+  const nodes = run.definition?.nodes ?? [];
+  const resources = useWorkflowTargets(!!run.stackId, !!run.backupPolicyId, nodes);
+  const { stackList, policyList } = resources;
+  const targets = useNodeTargets(nodes, resources);
   return {
     targets,
     stack: stackList.find((s) => s.id === run.stackId)?.name ?? 'Stack unavailable',

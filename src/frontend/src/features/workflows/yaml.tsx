@@ -13,7 +13,9 @@ import {
   type Catalog,
   type YamlTargets,
   activeStack,
+  stackSuggestions,
   dependencyCompletions,
+  inputCompletions,
   policiesFor,
   outcomes,
   rulesFor,
@@ -35,6 +37,8 @@ const references: Record<string, keyof Catalog> = {
 // Static keys, enum values and documentation come from the YAML language
 // service. Only add values that depend on this draft or this user's access.
 function suggestions(model: editor.ITextModel, line: number, prefix: string, catalog: Catalog) {
+  const inputs = inputCompletions(model.getValue(), line, prefix, catalog);
+  if (inputs) return inputs;
   const match = /^\s*(?:-\s+)?(\w+):[ \t]*(.*)$/.exec(prefix);
   if (!match) return [];
   const [, key, typed] = match;
@@ -53,7 +57,9 @@ function suggestions(model: editor.ITextModel, line: number, prefix: string, cat
       ? rulesFor(catalog.rules, key, activeStack(model.getValue(), catalog))
       : kind === 'policies'
         ? policiesFor(catalog.policies, activeStack(model.getValue(), catalog))
-        : catalog[kind];
+        : kind === 'stacks'
+          ? stackSuggestions(model.getValue(), line, catalog)
+          : catalog[kind];
   return options.map(({ value, label }) => ({ start, label, insertText: JSON.stringify(value), detail: value }));
 }
 
@@ -76,12 +82,12 @@ export function WorkflowYaml({
   const file = useRef<HTMLInputElement>(null);
   const monaco = useRef<Monaco>(null);
   const [model, setModel] = useState<editor.ITextModel>();
-  const { stacks, scripts, deployments, rules } = targets ?? {};
+  const { stacks, stackActions, scripts, deployments, rules } = targets ?? {};
   useEffect(() => {
     if (!dirty) onTargets?.(undefined);
     else if (stacks !== undefined)
-      onTargets?.({ stacks, scripts: !!scripts, deployments: !!deployments, rules: !!rules });
-  }, [dirty, stacks, scripts, deployments, rules, onTargets]);
+      onTargets?.({ stacks, stackActions, scripts: !!scripts, deployments: !!deployments, rules: !!rules });
+  }, [dirty, stacks, stackActions, scripts, deployments, rules, onTargets]);
 
   // Restrict suggestions to this model. Other YAML editors (including Compose)
   // must never see workflow resource names.
@@ -89,14 +95,14 @@ export function WorkflowYaml({
     const api = monaco.current;
     if (!api || !model) return;
     const completion = api.languages.registerCompletionItemProvider('yaml', {
-      triggerCharacters: [' ', '[', ','],
+      triggerCharacters: [' ', '[', ',', '.'],
       provideCompletionItems(target: editor.ITextModel, position: IPosition) {
         if (target !== model) return { suggestions: [] };
         const line = position.lineNumber;
         const content = model.getLineContent(line);
         const prefix = content.slice(0, position.column - 1);
         // Replace the rest of an ID or auto-closed quote, leaving list separators and comments intact.
-        const tail = content.slice(position.column - 1).match(/^[-\w'"]*/)?.[0] ?? '';
+        const tail = content.slice(position.column - 1).match(/^[-\w'".]*([ \t]*\}\}['"]?)?/)?.[0] ?? '';
         return {
           suggestions: suggestions(model, line, prefix, catalog).map(({ start, ...item }) => ({
             ...item,
@@ -169,7 +175,11 @@ export function WorkflowYaml({
           Use a resource ID or a unique name. Steps wait for the previous step by default. Use needs: [] to start a
           parallel branch. Delay values are seconds. Comments are discarded when you apply.
         </p>
-        <pre className="mt-2 overflow-auto rounded-md bg-muted p-2">{`name: Verify release
+        <p className="mt-2">
+          Under a Script step, add <code>inputs</code> and use Ctrl + Space to choose a declared input or a compatible
+          output from an earlier dependency. Values are saved with the workflow. Do not enter secrets.
+        </p>
+        <pre className="mt-2 overflow-auto rounded-md bg-muted p-2">{`name: verify-release
 parallelism: 2
 steps:
   - id: check

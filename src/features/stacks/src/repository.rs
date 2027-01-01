@@ -361,6 +361,15 @@ pub trait StackRepository: Send + Sync {
         ids: &'a [Uuid],
         action: crate::StackAction,
     ) -> BoxFuture<'a, Result<Vec<StackStateClaim>, StackError>>;
+    fn claim_workflow_state(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        action: StackAction,
+        version: i64,
+        node: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<Vec<StackStateClaim>, StackError>>;
     fn complete_state<'a>(
         &'a self,
         actor: ActorId,

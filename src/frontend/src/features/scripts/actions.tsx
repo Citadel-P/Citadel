@@ -5,6 +5,8 @@ import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { useTaskSheet } from '@/lib/atoms';
 import { useRead } from '@/lib/hooks';
 import { Play } from 'lucide-react';
+import { useContext } from 'react';
+import { RequestInputs, ScriptRunProvider } from './run-inputs';
 
 const useScriptRunTaskSheet = () => useTaskSheet('Script');
 
@@ -25,22 +27,31 @@ const { dropdown, group, info } = createActionsBuilder<ScriptSummaryView>()
     useHandler: ({ resources }) => {
       const { selected, multiSelect } = singleSelection(resources);
       const { open: openSheet } = useScriptRunTaskSheet();
+      const requestInputs = useContext(RequestInputs);
       const blocked = selected?.controlState === ResourceControlState.Processing;
 
       return {
         canExecute: !!selected && !multiSelect && selected.enabled && !blocked,
         run: () => {
           if (!selected || multiSelect) return;
-          openSheet({
-            kind: 'scriptRun',
-            payload: {
-              id: selected.id,
-              name: selected.name,
-              mode: 'run',
-              argsJson: null,
-              timeoutSeconds: null,
-            },
-          });
+          const submit = (argsJson: Record<string, unknown> | null) =>
+            openSheet({
+              kind: 'scriptRun',
+              payload: {
+                id: selected.id,
+                name: selected.name,
+                mode: 'run',
+                argsJson,
+                timeoutSeconds: null,
+              },
+            });
+          const inputs = selected.contract?.inputs ?? {};
+          if (!Object.keys(inputs).length) return submit(null);
+          const defaults =
+            'defaultArgsJson' in selected && typeof selected.defaultArgsJson === 'string'
+              ? JSON.parse(selected.defaultArgsJson.trim() || '{}')
+              : (selected.contract?.defaults ?? []);
+          requestInputs?.({ name: selected.name, inputs, defaults, submit });
         },
       };
     },
@@ -59,4 +70,11 @@ const { dropdown, group, info } = createActionsBuilder<ScriptSummaryView>()
 
 export const ScriptDropdownActions = dropdown;
 export const ScriptGroupActions = group;
-export const ScriptInfoActions = info;
+export const ScriptInfoActions: typeof info = {
+  ...info,
+  run: ({ resource }: { resource: ScriptSummaryView }) => (
+    <ScriptRunProvider>
+      <info.run resource={resource} />
+    </ScriptRunProvider>
+  ),
+};

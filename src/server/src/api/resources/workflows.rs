@@ -2,6 +2,26 @@ use chrono::{DateTime, Utc};
 use citadel_workflows::Run;
 use uuid::Uuid;
 
+/// The OpenAPI generator uses the same bindable fields as workflow admission.
+pub fn output_catalog() -> serde_json::Value {
+    use std::collections::BTreeMap;
+    serde_json::json!(
+        citadel_workflows::Step::ALL
+            .iter()
+            .filter(|step| !step.output_fields().is_empty())
+            .map(|step| {
+                (
+                    step.as_str(),
+                    step.output_fields()
+                        .iter()
+                        .copied()
+                        .collect::<BTreeMap<_, _>>(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    )
+}
+
 #[derive(serde::Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StartWorkflowInput {
@@ -9,9 +29,9 @@ pub struct StartWorkflowInput {
     pub request_id: Uuid,
     pub workflow: Option<WorkflowRevision>,
     pub stack_id: Option<Uuid>,
-    /// Required for workflows with a Stack.
+    /// Required only for a workflow with a backup step.
     pub stack_version: Option<i64>,
-    /// Required for workflows with a Stack.
+    /// Required only for a workflow with a backup step.
     pub backup_policy_version: Option<i64>,
     pub backup_policy_id: Option<Uuid>,
     pub success_rule_id: Option<Uuid>,
@@ -24,6 +44,8 @@ pub struct StartWorkflowInput {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in=Query, rename_all="camelCase")]
 pub(crate) struct WorkflowRunsQuery {
+    /// Omit step outputs, graph, layout and snapshot IDs. Without definitionId, return only active runs.
+    pub summary: Option<bool>,
     /// Retrieve one run even if it is outside recent history.
     pub run_id: Option<Uuid>,
     /// Only return the active run on this Stack.
@@ -51,7 +73,11 @@ pub struct WorkflowRunView {
     step: String,
     cancel_requested: bool,
     backup_run_id: Option<Uuid>,
+    /// Up to 64 snapshot IDs, each at most 128 bytes.
     snapshot_ids: Vec<String>,
+    /// Total verified snapshots when the list is abbreviated.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_count: Option<usize>,
     operation_id: Option<String>,
     release_id: Option<Uuid>,
     healthy_at: Option<DateTime<Utc>>,
@@ -63,6 +89,7 @@ pub struct WorkflowRunView {
 }
 impl From<Run> for WorkflowRunView {
     fn from(r: Run) -> Self {
+        let snapshot_ids = r.public_snapshot_ids();
         Self {
             id: r.id,
             trigger: r
@@ -80,6 +107,8 @@ impl From<Run> for WorkflowRunView {
                             id: s.id.clone(),
                             status: s.status.to_string(),
                             reason: s.reason.clone(),
+                            output: s.output.clone(),
+                            error_code: s.error_code.map(|c| c.as_str()),
                             started_at: s.started_at,
                             finished_at: s.finished_at,
                             resume_at: s.resume_at,
@@ -103,7 +132,8 @@ impl From<Run> for WorkflowRunView {
             step: r.step.to_string(),
             cancel_requested: r.cancel_requested,
             backup_run_id: r.backup,
-            snapshot_ids: r.snapshots,
+            snapshot_count: (snapshot_ids.len() < r.snapshots.len()).then_some(r.snapshots.len()),
+            snapshot_ids,
             operation_id: r.operation,
             release_id: r.release,
             healthy_at: r.healthy_at,
@@ -117,9 +147,24 @@ impl From<Run> for WorkflowRunView {
 }
 
 #[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub enum WorkflowStackAction {
+    Start,
+    Stop,
+    Restart,
+    Pause,
+    Resume,
+}
+
+#[derive(utoipa::ToSchema)]
 #[serde(tag = "kind")]
 #[allow(dead_code)]
 pub enum WorkflowNodeSchema {
+    StackAction {
+        #[serde(rename = "stackId")]
+        stack_id: Uuid,
+        action: WorkflowStackAction,
+    },
     Backup {},
     Deploy {},
     Health {},
@@ -140,8 +185,12 @@ pub enum WorkflowNodeSchema {
 #[serde(rename_all = "camelCase")]
 #[into_params(parameter_in=Query,rename_all="camelCase")]
 pub(crate) struct WorkflowCatalogQuery {
+    /// Match backup targets and Stack actions. Use one resource filter at a time.
     pub stack_id: Option<Uuid>,
     pub deployment_id: Option<Uuid>,
+    /// Match both Script steps and the source of a Script event.
+    pub script_id: Option<Uuid>,
+    pub backup_policy_id: Option<Uuid>,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -150,6 +199,13 @@ pub struct WorkflowLastRunView {
     id: Uuid,
     started_at: DateTime<Utc>,
     status: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowTriggerRejectionView {
+    rejected_at: DateTime<Utc>,
+    reason: String,
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -168,6 +224,7 @@ pub struct WorkflowSummaryView {
     event: Option<citadel_workflows::ScriptEvent>,
     step_count: u32,
     last_run: Option<WorkflowLastRunView>,
+    last_trigger_rejection: Option<WorkflowTriggerRejectionView>,
 }
 
 impl From<citadel_workflows::WorkflowSummary> for WorkflowSummaryView {
@@ -183,6 +240,12 @@ impl From<citadel_workflows::WorkflowSummary> for WorkflowSummaryView {
             schedule: row.schedule,
             event: row.event,
             step_count: row.step_count,
+            last_trigger_rejection: row.last_trigger_rejection.map(|rejection| {
+                WorkflowTriggerRejectionView {
+                    rejected_at: rejection.rejected_at,
+                    reason: rejection.reason.message().to_owned(),
+                }
+            }),
             last_run: row.last_run.map(|run| WorkflowLastRunView {
                 id: run.id,
                 status: run.status.to_string(),
@@ -358,6 +421,12 @@ pub struct WorkflowRevision {
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowStepView {
+    #[schema(value_type=Option<WorkflowStepOutput>)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output: Option<citadel_workflows::StepOutput>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type=Option<WorkflowStepErrorCode>)]
+    error_code: Option<&'static str>,
     id: String,
     status: String,
     started_at: Option<DateTime<Utc>>,
@@ -369,6 +438,8 @@ pub struct WorkflowStepView {
 #[derive(utoipa::ToSchema)]
 #[allow(dead_code)]
 pub struct WorkflowLink {
+    #[schema(required = false)]
+    inputs: std::collections::BTreeMap<String, serde_json::Value>,
     id: String,
     needs: Vec<String>,
     condition: WorkflowCondition,
@@ -403,4 +474,62 @@ pub struct WorkflowScriptEvent {
 pub enum WorkflowEventOutcome {
     Succeeded,
     Failed,
+}
+
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+pub enum WorkflowStepErrorCode {
+    AdmissionRejected,
+    PermissionChanged,
+    NativeFailed,
+    Unconfirmed,
+    HealthCheckFailed,
+    EvidenceMissing,
+}
+
+/// Public fields are deliberately limited to typed results from the exact native attempt.
+#[derive(utoipa::ToSchema)]
+#[serde(tag = "kind")]
+#[allow(dead_code)]
+pub enum WorkflowStepOutput {
+    Script {
+        #[schema(required = false)]
+        outputs: std::collections::BTreeMap<String, serde_json::Value>,
+        #[serde(rename = "scriptRunId")]
+        script_run_id: Uuid,
+        #[serde(rename = "exitCode")]
+        exit_code: Option<i32>,
+    },
+    Deployment {
+        #[serde(rename = "deploymentId")]
+        deployment_id: Uuid,
+        #[serde(rename = "activityId")]
+        activity_id: Option<Uuid>,
+    },
+    StackAction {
+        #[serde(rename = "stackId")]
+        stack_id: Uuid,
+        action: WorkflowStackAction,
+    },
+    Backup {
+        #[serde(rename = "backupRunId")]
+        backup_run_id: Uuid,
+        #[serde(rename = "snapshotIds")]
+        snapshot_ids: Vec<String>,
+        #[serde(rename = "snapshotCount")]
+        snapshot_count: usize,
+    },
+    Deploy {
+        #[serde(rename = "releaseId")]
+        release_id: Uuid,
+    },
+    Health {
+        #[serde(rename = "releaseId")]
+        release_id: Uuid,
+        #[serde(rename = "verifiedAt")]
+        verified_at: DateTime<Utc>,
+    },
+    Delay {
+        seconds: u32,
+    },
 }

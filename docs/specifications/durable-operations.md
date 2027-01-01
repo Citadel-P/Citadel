@@ -151,6 +151,60 @@ Publish terminal progress after persistence.
 have additional recovery rules because retrying their external effects can
 overwrite data or replace a running installation.
 
+## Workflow targets and results
+
+The [workflow catalog](../../src/infrastructure/adapters/src/persistence/postgres/workflows/definitions.rs)
+can show affected personal workflows before changing a resource. Use one of
+`stackId`, `deploymentId`, `backupPolicyId` or `scriptId` with optional tags.
+A Stack matches either a backup target or a Stack action. A Script matches
+both event sources and actions. Repeated uses count once. This lookup checks
+the current owner's access to every target. It does not enumerate other
+users' workflows or block deletion.
+
+`workflowdefinitionreferences` and `workflowrunreferences` store distinct
+resource type and ID pairs per owning row. PostgreSQL triggers maintain them
+in the writing transaction. The Stack and policy columns cover one-time runs.
+Historical runs retain the targets from their own revision through later
+edits and deletion. The latest visible result is authorized against the
+run's references independently. Progress updates leave the references
+untouched, deleting a definition clears its current links and run retention
+removes the corresponding historical links. Adding an action with a new
+resource reference requires updating the SQL extractor and backfilling
+both projections.
+
+Each active run reserves every referenced Stack, including Stack actions
+and the protected backup target. The unique index on active references
+arbitrates competing starts across workflows and owners. The insert claims
+the Stacks in stable order. Settlement releases them atomically. Duplicate
+requests return the existing run only for an exact match.
+
+A Stack action uses the native Stack state service for Start, Stop,
+Restart, Pause and Resume. The action owns its target. It cannot change
+the Stack protected by a backup path in the same graph. Each Script,
+Deployment and Stack action claim inserts its exact operation ID, target,
+step index and reviewed version into `workflowstepclaims` in the same
+transaction as the native claim and parent link. Recovery observes that
+child. Missing evidence of completion leaves the outcome unconfirmed.
+Cancellation prevents new work and waits for accepted work to settle.
+
+A Stack state change or Deployment Apply advances later pins on the same
+target only when the exact claim settles with a known outcome and its two
+version increments account for the entire change. An intervening write
+leaves the later pin stale. A changed parent version forces a dispatcher
+with an older snapshot to reload.
+
+[Step results](../../src/features/workflows/src/results.rs) are stored with
+the graph step in the versioned run plan. The API exposes a tagged result
+and a separate error code. Results contain native identifiers and bounded
+metadata such as exit codes, delays or verification times. Both the run
+and backup step expose up to 64 snapshot IDs of at most 128 bytes each.
+The step always includes the total count. The run adds `snapshotCount`
+when the list is abbreviated. Native logs and Script inputs stay outside
+these results. The protected deployment still checks the complete backup
+evidence. Step errors distinguish a rejected admission, a failed native
+operation and missing evidence. On storage errors the dispatcher reloads
+persisted state on the next pass before deciding whether to admit work.
+
 ## Manual workflow runs
 
 The built-in Back up and deploy workflow accepts a request UUID and the
@@ -158,6 +212,9 @@ Stack and policy IDs, their selected row versions and optional rule IDs
 for success, failure, cancellation and unconfirmed outcomes. A
 repeated key for the same actor, targets and versions returns the existing
 record during retention, even after the native claim advanced a version.
+Manual retries require read access to a configured Script event source.
+Automatic retries require Execute on the source. Script steps always
+require Execute, including when a step uses the source Script.
 The [history query](../../src/infrastructure/adapters/src/persistence/postgres/workflows/runs.rs)
 returns up to 100 runs for one enabled owner. It reads active and completed
 runs separately, applying Stack, policy, Script, event source and Deployment
@@ -196,7 +253,7 @@ The history index orders runs by owner, definition, start time and run ID.
 A header patch requires the same owner and target visibility as a detail read.
 It validates metadata and compares the stored version without rechecking
 execution readiness. Graph saves and run admission check native targets.
-Stack workflows require enabled backup workers at admission and again before
+Only workflows containing a backup require enabled backup workers at admission and again before
 claiming a backup. Replaying a committed request still returns the original run.
 
 A partial unique index admits one active run per Stack. Core reloads the initiating identity and checks the
@@ -206,8 +263,8 @@ Personal definitions use an ordered [typed node list](../../src/features/workflo
 Manual start is implicit. [Graph validation](../../src/features/workflows/src/graph.rs)
 requires unique action IDs and dependencies on earlier actions. Empty
 dependencies indicate a root. An absent graph implies a sequential path.
-Parallelism defaults to four with a limit of eight. Each pair of identical
-Scripts must be ordered by dependency. A successful dependency chain
+Parallelism defaults to four with a limit of eight. Repeated actions on the same Script,
+Deployment or Stack must be ordered by dependency. A successful dependency chain
 must connect Stack backup, deployment and verification. Validation simulates
 the success path and rejects a join that would skip verification after a
 successful deployment by waiting for a skipped failure handler. The health delay
@@ -225,8 +282,8 @@ the verification path take priority over unrelated waiting work.
 a pending request atomically with the run insert. Optional coordinates include Start and one entry per action.
 Core validates the path and position bounds separately. Positions have
 no execution semantics. A definition needs 1–32 actions including at
-least one backup, Script or Deployment. Only a definition with a backup
-has a Stack and policy. Stack Apply still requires one preceding backup
+least one backup, Stack action, Script or Deployment. Only a definition with a backup
+has a shared Stack and policy. Stack Apply still requires one preceding backup
 and one subsequent health verification. Scripts, Deployments and delays
 can be interleaved. Admission locks the saved definition and checks for
 unfinished snapshots by definition ID across all revisions. Changing or
@@ -263,13 +320,14 @@ delays whose deadlines are still in the future. Read-only observations
 share the identity, Stack and trigger checks within one pass. Each native
 target still requires its own access check. One
 versioned save commits the visible changes together. Idle observations
-reserve one fallback check per run, without rewriting the plan or rotating
-the persisted cursor. The earliest pending delay can shorten the five-second
+reserve one fallback check per run. A cursor change alone requires a save
+only when a native step still needs admission, for example after worker
+capacity ran out. The earliest pending delay can shorten the five-second
 fallback. Committed Script notifications still wake the run immediately.
 [Dispatch](../../src/features/workflows/src/dispatch.rs) persists per-action
 state, timestamps and deadlines in the plan under the run revision.
-Only the step array changes on a dispatch save. The linked Script
-transaction owns advancement of any repeated Script revision. An early
+Only the step array changes on a dispatch save. The linked native
+transaction owns advancement of repeated target revisions. An early
 wake-up preserves a delay's original deadline. Native
 children execute independently. A join waits for every direct predecessor.
 Success requires all succeeded, Failure requires at least one failure,
@@ -291,8 +349,59 @@ and cancellation flag before commit. A busy Script rolls back workflow
 admission without creating an unrelated rejected run.
 Core observes already accepted children to completion, including after
 permission loss. Missing receipts stop the workflow as unconfirmed.
+Only a running Deployment or Stack Apply, or a queued or running Script,
+can wait without a finish timestamp. Contradictory status and completion
+evidence gives an unconfirmed outcome with no usable step output. An
+unconfirmed step takes priority over an ordinary failure in a parallel
+branch, both for the run outcome and the run sheet's default selection.
 New claims require the native Execute or Apply permission. Script code and
-arguments stay in Script storage. Each Deployment may occur once.
+resolved arguments stay in Script storage. Repeated Deployment steps must run in sequence.
+
+The [step output catalog](../../src/features/workflows/src/results.rs) defines
+the bindable metadata for each step. Admission and result resolution use
+this list. OpenAPI generation exports it to the visual designer and YAML
+completions. Each authorized target can contribute a step contract with
+input types, default names and additional output types. Scripts are currently
+the only steps accepting inputs. The visual designer and YAML use the same
+contract lookup. The server independently checks types and dependencies
+before admission and resolves references from the frozen run at dispatch.
+Once a child is admitted, recovery observes that child without resolving
+its inputs again.
+Preparation checks access to distinct targets before reading Script versions,
+enabled flags, executor selections, timeouts, contracts and default names in
+one batch. Dispatch rechecks the version and executor settings without
+loading Script code or run history. The queue checks the version again
+under lock and reads the saved code and defaults there. A workflow can
+only supply declared inputs. A Script with no declared inputs runs with
+its complete saved JSON defaults.
+
+`GET /api/v1/workflows/runs?summary=true` returns up to 100 visible active
+runs for conflict checks. With `definitionId` it returns recent runs for that
+workflow, including completed runs. The [summary query](../../src/infrastructure/adapters/src/persistence/postgres/workflows/summaries.sql)
+omits graph bindings, layout, step outputs and snapshot IDs. Realtime events
+preserve this projection in list caches. The active list drops finished
+runs and remembers up to 100 settled IDs until the next authoritative
+read to ignore late start events. The run sheet requests the full run
+by ID. Admission still enforces conflicts in the database.
+
+[Step inputs](../../src/features/workflows/src/bindings.rs) belong to the
+graph link with the stable step ID. When selecting a Script in the visual
+designer, an exact name and type match links a unique upstream result
+along a success path. Multiple matches require a choice. Explicit values,
+references and selected defaults take precedence. Reconnecting a saved
+step preserves its defaults. Matching is draft-only and uses the authorized
+catalog. Opening a saved definition or importing YAML never infers bindings.
+Definitions store only public literals
+and whole-value references to transitive dependencies. Save and admission
+check types against authorized Script definitions. Dispatch resolves from
+persisted step results and checks the producing step kind as well as the
+field type. It never parses logs or consults the latest native run. Missing results and partial snapshot lists prevent admission. Failed
+Scripts can supply only confirmed native run IDs and exit codes. The
+workflow claim and Script queue row commit together with resolved arguments
+and the Script contract. Script history omits these resolved typed arguments.
+Coverage includes graph validation and recovery in [workflow service
+tests](../../src/features/workflows/src/service/tests.rs) and versioned
+[PostgreSQL claims](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs).
 
 Repeated Script steps share one initial revision and have separate child
 IDs and logs. A native queue, start, deferral or release transaction can

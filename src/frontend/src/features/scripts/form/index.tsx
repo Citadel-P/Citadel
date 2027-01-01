@@ -1,3 +1,4 @@
+import { WorkflowMembership } from '@/features/workflows/definitions';
 import { historyTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
 import { History } from 'lucide-react';
 import { StateBadge } from '@/components/custom/state-badge';
@@ -47,6 +48,7 @@ export const ScriptFormComponents: RequiredFormComponents<ScriptFormResource> = 
       Tags: resourceTags('Script'),
       SecondaryActions: ({ resource }) => <ScriptInfoActions.duplicate resource={resource} />,
     },
+    TabActions: ({ resource }) => <WorkflowMembership scriptId={resource.id} />,
     Tabs: [
       configTab(ScriptForm),
       {

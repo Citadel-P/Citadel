@@ -1,5 +1,5 @@
 use super::execution::WorkflowService;
-use crate::{Definition, Node, ResultOf, Run, Schedule, WorkflowError as Error};
+use crate::{Definition, Node, ResultOf, Run, Schedule, TriggerRefusal, WorkflowError as Error};
 use chrono::{DateTime, Utc};
 use citadel_identity::ActorPrincipal;
 use citadel_primitives::{ActorId, schedule::CronSchedule};
@@ -11,6 +11,7 @@ pub struct PendingTrigger {
     pub revision: i64,
     pub request: Uuid,
     pub scheduled: bool,
+    pub has_rejection: bool,
     pub stack_version: Option<i64>,
     pub policy_version: Option<i64>,
 }
@@ -20,7 +21,25 @@ pub trait WorkflowTriggers: Send + Sync {
     /// Move the oldest eligible request's retry time forward atomically.
     /// This does not consume the request or authorize execution.
     fn claim_trigger(&self) -> ResultOf<'_, Option<PendingTrigger>>;
-    fn discard_trigger(&self, request: Uuid, revision: i64) -> ResultOf<'_, ()>;
+    /// Consume the exact unadmitted request and record its safe reason.
+    /// A concurrent edit or successful admission makes this a no-op.
+    fn reject_trigger(
+        &self,
+        request: Uuid,
+        revision: i64,
+        reason: TriggerRefusal,
+    ) -> ResultOf<'_, bool>;
+}
+
+fn refusal(error: Error) -> Result<TriggerRefusal, Error> {
+    match error {
+        Error::Storage(_) => Err(error),
+        Error::Forbidden => Ok(TriggerRefusal::Access),
+        Error::NotFound => Ok(TriggerRefusal::Unavailable),
+        Error::Changed => Ok(TriggerRefusal::Changed),
+        Error::Conflict => Ok(TriggerRefusal::Busy),
+        Error::Invalid(_) | Error::NotCancellable => Ok(TriggerRefusal::Configuration),
+    }
 }
 
 impl Schedule {
@@ -84,15 +103,17 @@ impl WorkflowService {
                 },
             )
             .await?;
-            match self.scripts.store().get(event.script_id).await {
-                Ok(source) if !source.enabled && d.enabled != Some(false) => {
-                    return Err(Error::Invalid(
-                        "Choose an enabled Script as the event source.",
-                    ));
-                }
-                Ok(_) => {}
-                Err(citadel_scripts::ScriptError::NotFound) => return Err(Error::NotFound),
-                Err(error) => return Err(Error::Storage(error.to_string())),
+            let specs = self
+                .scripts
+                .store()
+                .execution_specs(&[event.script_id])
+                .await
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            let source = specs.get(&event.script_id).ok_or(Error::NotFound)?;
+            if !source.enabled && d.enabled != Some(false) {
+                return Err(Error::Invalid(
+                    "Choose an enabled Script as the event source.",
+                ));
             }
         }
         if d.enabled != Some(false) && (d.schedule.is_some() || d.event.is_some()) {
@@ -147,10 +168,19 @@ impl WorkflowService {
         };
         let request = pending.request;
         let revision = pending.revision;
-        match self.admit_trigger(pending).await {
-            Ok(()) => (),
-            Err(e @ Error::Storage(_)) => return Err(e),
-            Err(_) => self.store.discard_trigger(request, revision).await?,
+        let owner = pending.actor;
+        let definition_id = pending.definition.id;
+        let has_rejection = pending.has_rejection;
+        let changed = match self.admit_trigger(pending).await {
+            Ok(()) => has_rejection,
+            Err(error) => {
+                self.store
+                    .reject_trigger(request, revision, refusal(error)?)
+                    .await?
+            }
+        };
+        if changed {
+            self.notifier.definition_changed(owner, definition_id);
         }
         Ok(true)
     }
@@ -190,6 +220,25 @@ impl WorkflowService {
 mod tests {
     use super::*;
     use crate::{EventOutcome, ScriptEvent, Targets};
+
+    #[test]
+    fn refusals_never_publish_native_messages_or_discard_retryable_failures() {
+        let detail = "private resource details";
+        assert!(matches!(
+            refusal(Error::Storage(detail.into())),
+            Err(Error::Storage(_))
+        ));
+        let reason = refusal(Error::Invalid(detail)).unwrap();
+        assert_eq!(reason, TriggerRefusal::Configuration);
+        assert!(!reason.message().contains(detail));
+        assert_eq!(refusal(Error::Forbidden).unwrap(), TriggerRefusal::Access);
+        assert_eq!(
+            refusal(Error::NotFound).unwrap(),
+            TriggerRefusal::Unavailable
+        );
+        assert_eq!(refusal(Error::Conflict).unwrap(), TriggerRefusal::Busy);
+        assert_eq!(refusal(Error::Changed).unwrap(), TriggerRefusal::Changed);
+    }
 
     #[test]
     fn trigger_validation_rejects_empty_sources_ambiguous_starts_and_impossible_calendars() {

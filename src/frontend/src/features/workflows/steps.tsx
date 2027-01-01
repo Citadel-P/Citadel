@@ -16,9 +16,10 @@ import { useRead } from '@/lib/hooks';
 import { Elapsed, RunStatus } from './runs';
 import { nodeState } from './graph';
 import { cn } from '@/lib/utils';
-import { defaultNodes, registry, progress, describe, type Labels, type Node } from './nodes';
+import { defaultNodes, nodeTitle, progress, describe, type Labels, type Node } from './nodes';
 
 export function operationId(run: WorkflowRunView, node: Node, index: number) {
+  if (node.kind === 'StackAction') return;
   if (node.kind === 'Backup') return run.backupRunId;
   if (node.kind === 'Deploy') return run.operationId;
   return run.nodeOperations?.[String(index)];
@@ -39,7 +40,10 @@ export function useStepSelection(run: WorkflowRunView, initial?: number) {
   const [picked, pick] = useState(initial);
   const states = nodes.map((node, i) => stepStatus(run, node, i));
   const active = states.findIndex((state) => state === 'Running' || state === 'Cancelling');
-  const failed = states.findIndex((state) => state === 'Failed' || state === 'Unconfirmed');
+  // Match the dispatcher's terminal priority. An uncertain mutation needs
+  // review before retrying, even if an earlier parallel branch failed.
+  const uncertain = states.indexOf('Unconfirmed');
+  const failed = uncertain >= 0 ? uncertain : states.indexOf('Failed');
   const last = states.reduce((index, state, i) => (state === 'Skipped' || state === 'Waiting' ? index : i), -1);
   const following = picked === undefined || !nodes[picked];
   const selected = following ? (active >= 0 ? active : failed >= 0 ? failed : Math.max(0, last)) : picked;
@@ -112,13 +116,17 @@ export function WorkflowExecution({
   if (!node) return null;
   const state = states[selected];
   const step = run.steps?.[selected];
+  const output = step?.output;
+  const snapshotCount =
+    output?.kind === 'Backup' ? output.snapshotCount : (run.snapshotCount ?? run.snapshotIds.length);
+  const verifiedAt = output?.kind === 'Health' ? output.verifiedAt : run.healthyAt;
   const log = operationId(run, node, selected);
   const issue =
     step?.reason ||
     ((state === 'Failed' || state === 'Unconfirmed') && (run.cursor == null || run.cursor === selected)
       ? run.reason
       : undefined);
-  const title = registry[node.kind].title;
+  const title = nodeTitle(node);
 
   return (
     <div className="grid min-w-0 text-sm md:min-h-64 md:grid-cols-[17rem_minmax(0,1fr)]">
@@ -141,7 +149,7 @@ export function WorkflowExecution({
                 <StepIcon status={states[index]} />
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium">
-                    {index + 1}. {registry[n.kind].title}
+                    {index + 1}. {nodeTitle(n)}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground" title={describe(n, labels)}>
                     {describe(n, labels)}
@@ -171,18 +179,19 @@ export function WorkflowExecution({
             </div>
             <p className="text-xs wrap-anywhere text-muted-foreground">
               {describe(node, labels)}
-              {node.kind === 'Backup' && run.snapshotIds.length > 0 && (
+              {node.kind === 'Backup' && snapshotCount > 0 && (
                 <>
                   {' '}
-                  · {run.snapshotIds.length} {run.snapshotIds.length === 1 ? 'snapshot' : 'snapshots'}
+                  · {snapshotCount} {snapshotCount === 1 ? 'snapshot' : 'snapshots'}
                 </>
               )}
-              {node.kind === 'Health' && state === 'Succeeded' && run.healthyAt && (
+              {node.kind === 'Health' && state === 'Succeeded' && verifiedAt && (
                 <>
                   {' '}
-                  · Verified <ProfileTimestamp value={run.healthyAt} className="text-xs text-muted-foreground" />
+                  · Verified <ProfileTimestamp value={verifiedAt} className="text-xs text-muted-foreground" />
                 </>
               )}
+              {output?.kind === 'Script' && output.exitCode != null && <> · Exit code {output.exitCode}</>}
             </p>
           </div>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -194,6 +203,19 @@ export function WorkflowExecution({
             )}
           </div>
         </div>
+        {output?.kind === 'Script' && output.outputs && Object.keys(output.outputs).length > 0 && (
+          <details className="text-sm" key={selected}>
+            <summary className="cursor-pointer font-medium">Outputs ({Object.keys(output.outputs).length})</summary>
+            <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-2 rounded-md border p-3 text-xs wrap-anywhere">
+              {Object.entries(output.outputs).map(([name, value]) => (
+                <div key={name} className="contents">
+                  <dt className="text-muted-foreground">{name}</dt>
+                  <dd className="font-mono whitespace-pre-wrap">{JSON.stringify(value)}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        )}
         {issue && (
           <AlertMessage
             type={state === 'Failed' ? 'error' : state === 'Unconfirmed' ? 'warning' : 'info'}
@@ -228,8 +250,8 @@ export function WorkflowExecution({
 
 type LineLink = LogViewerProps['lineLink'];
 
-// Delay and health checks have recorded state transitions, not a child
-// operation. Use only evidence in the authorized run, including on reload.
+// Delay, health checks and Stack actions expose lifecycle timestamps.
+// Use only evidence in the authorized run, including on reload.
 function StepEvidence({
   run,
   index,
@@ -270,26 +292,26 @@ function StepEvidence({
                 : 'This step was skipped.';
     return <p className="text-muted-foreground">{text}</p>;
   }
-  if (node.kind !== 'Health' && node.kind !== 'Delay')
+  if (node.kind !== 'Health' && node.kind !== 'Delay' && node.kind !== 'StackAction')
     return hasIssue ? null : (
       <p className="text-muted-foreground">
         {state === 'Running' ? 'Waiting for output…' : 'No saved output for this step.'}
       </p>
     );
-  const resume = step?.resumeAt ?? (run.cursor === index ? run.resumeAt : undefined);
+  const resume =
+    node.kind === 'Delay' ? (step?.resumeAt ?? (run.cursor === index ? run.resumeAt : undefined)) : undefined;
   const logs = [
     {
       timestamp: step?.startedAt ?? undefined,
       message:
-        node.kind === 'Delay'
-          ? 'Delay · ' + describe(node, labels)
-          : 'Check health · ' + labels.stack + ' · ' + describe(node, labels),
+        node.kind === 'Health'
+          ? 'Check health · ' + labels.stack + ' · ' + describe(node, labels)
+          : nodeTitle(node) + ' · ' + describe(node, labels),
     },
   ];
   if (node.kind === 'Health' && state === 'Succeeded' && run.healthyAt)
     logs.push({ timestamp: run.healthyAt, message: 'Fresh health checks verified.' });
-  else if (step?.finishedAt)
-    logs.push({ timestamp: step.finishedAt, message: registry[node.kind].title + ' · ' + state });
+  else if (step?.finishedAt) logs.push({ timestamp: step.finishedAt, message: nodeTitle(node) + ' · ' + state });
   return (
     <>
       {resume && state === 'Running' && (

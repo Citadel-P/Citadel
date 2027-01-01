@@ -14,15 +14,20 @@ import { useWorkflowTargets, useNodeTargets } from '../targets';
 import { useSettings } from '../settings';
 import { useWorkflowAlerts } from '../alerts';
 import { initialConfig, definitionConfig, configIssue, validateName, type WorkflowFields } from '../config';
-import { initialGraph, graphState } from '../designer';
+import { initialGraph, graphState, resolveDesignerInputs } from '../designer';
 import type { YamlTargets } from '../yaml-definition';
-import { stepIssues } from '../nodes';
+import { maxNameLength, stepIssues } from '../nodes';
+
+function copyName(name: string) {
+  const cleaned = name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^[^a-zA-Z0-9]+/, '');
+  return (cleaned || 'workflow').slice(0, maxNameLength - 5) + '-copy';
+}
 
 export function workflowFields(d?: WorkflowDefinitionView, copy = false): WorkflowFields {
   const backup = d?.stackId && d.backupPolicyId ? { stackId: d.stackId, backupPolicyId: d.backupPolicyId } : undefined;
   return {
     ...initialConfig(d, copy),
-    name: d ? (copy ? [...d.name].slice(0, 73).join('') + ' (copy)' : d.name) : '',
+    name: d ? (copy ? copyName(d.name) : d.name) : '',
     tagIds: d?.tagIds ?? [],
     steps: initialGraph(d?.nodes ?? [], d?.positions, backup, d?.graph),
     rules: {
@@ -55,11 +60,11 @@ export function useWorkflowForm(editId?: string) {
   if (!snapshot && source) pin(source);
   const original = useMemo(() => workflowFields(base, !!copyId), [base, copyId]);
   const config = { ...original, ...update };
-  const editor = graphState(config.steps);
-  const nodes = editor.nodes;
+  const layout = graphState(config.steps);
+  const nodes = layout.nodes;
   const needsStack = nodes.some((n) => n.kind === 'Backup');
   const readStacks = needsStack || !!yamlTargets?.stacks;
-  const targets = useWorkflowTargets(readStacks, readStacks);
+  const targets = useWorkflowTargets(readStacks || !!yamlTargets?.stackActions, readStacks, nodes);
   const { failed, pending } = targets;
   const [reviewed, setReviewed] = useState<WorkflowFields['reviewed']>();
   if (!reviewed && base?.stackId && !pending && !failed && needsStack) {
@@ -70,8 +75,8 @@ export function useWorkflowForm(editId?: string) {
     {
       ...config.rules,
       workflow: editId && base ? { id: editId, version: base.version } : undefined,
-      stackId: editor.backup?.stackId,
-      backupPolicyId: editor.backup?.backupPolicyId,
+      stackId: layout.backup?.stackId,
+      backupPolicyId: layout.backup?.backupPolicyId,
     },
     targets,
     activity,
@@ -80,13 +85,15 @@ export function useWorkflowForm(editId?: string) {
   const { unavailable, input } = details;
   const { hasCapability } = useLicenseEntitlements();
   const licensed = hasCapability(LicenseCapability.AutomatedOperations);
-  const nodeTargets = useNodeTargets(nodes, config.trigger === 'Event', yamlTargets);
+  const nodeTargets = useNodeTargets(nodes, targets, config.trigger === 'Event', yamlTargets);
+  const editor = resolveDesignerInputs(layout, nodeTargets.options);
   const alerts = useWorkflowAlerts(input, true, yamlTargets?.rules);
   const stale =
     !!editId &&
     !!base &&
     (source?.version !== base.version || (params.has('revision') && params.get('revision') !== String(base.version)));
   const dirty = JSON.stringify({ ...config, reviewed: undefined, yamlSource: undefined }) !== JSON.stringify(original);
+  const emptyDesigner = !editId && !copyId && !update.steps && !yamlDirty;
   const invalidConfig = !editId || dirty ? configIssue(config, licensed, nodeTargets) : undefined;
   const errors = new Map<string, string>();
   {
@@ -101,9 +108,13 @@ export function useWorkflowForm(editId?: string) {
       },
       editor.graph,
       config.parallelism,
+      editor.backup?.stackId,
+      nodeTargets.issue ? undefined : editor.contracts,
     );
     editor.actions.forEach((step, i) => {
+      const ambiguous = editor.ambiguous.get(step.id)?.[0];
       if (editor.detached.includes(step)) errors.set(step.id, 'Connect this path to Manual start or remove it.');
+      else if (ambiguous) errors.set(step.id, 'Multiple steps provide “' + ambiguous + '”. Choose a source in Inputs.');
       else if (issues[i]) errors.set(step.id, issues[i]);
     });
   }
@@ -113,7 +124,7 @@ export function useWorkflowForm(editId?: string) {
   const problem =
     (invalidConfig && 'Config · ' + invalidConfig) ||
     (definitions.isError && 'Refresh this workflow before saving or running.') ||
-    (!nodes.length && 'Add a backup, Script or Deployment.') ||
+    (!nodes.length && 'Add a Stack action, backup, Script or Deployment.') ||
     (invalidStep && stepLabel + ' · ' + errors.get(invalidStep.id)) ||
     nodeTargets.issue ||
     (needsStack && details.targetIssue) ||
@@ -127,7 +138,7 @@ export function useWorkflowForm(editId?: string) {
     ? 'Open the latest version before saving or running.'
     : yamlDirty
       ? 'Choose Apply YAML or Visual to review changes before saving.'
-      : problem || validateName(config.name) || undefined;
+      : problem || ((!editId || config.name !== original.name) && validateName(config.name)) || undefined;
   const runIssue =
     disabledReason ||
     (dirty
@@ -198,6 +209,7 @@ export function useWorkflowForm(editId?: string) {
     update,
     setUpdate,
     config,
+    editor,
     licensed,
     nodeTargets,
     alerts,
@@ -221,6 +233,7 @@ export function useWorkflowForm(editId?: string) {
     reviewed: config.reviewed ?? reviewed,
     errors,
     invalidStep,
+    emptyDesigner,
     stepNumber,
     problem: problem || undefined,
     loading: !!(editId || copyId) && !base && definitions.isPending,

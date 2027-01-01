@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+mod contract;
+mod outputs;
+pub use contract::{ScriptContract, ScriptValueType, ScriptValues, public_field_name};
+pub use outputs::{ScriptAnalysis, ScriptReference};
 pub mod definitions;
 mod error;
 pub mod options;
@@ -9,8 +13,8 @@ mod runtime;
 mod service;
 mod tasks;
 pub use definitions::{
-    Script, ScriptConfiguration, ScriptSummary, UpdateScriptInput, UpdateScriptMetadata,
-    changes_paid_configuration,
+    Script, ScriptConfiguration, ScriptExecutionSpec, ScriptSummary, UpdateScriptInput,
+    UpdateScriptMetadata, changes_paid_configuration,
 };
 pub use error::ScriptError;
 pub use options::ScriptOptions;

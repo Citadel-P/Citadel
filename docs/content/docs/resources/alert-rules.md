@@ -573,12 +573,16 @@ from run details. The run still records that Citadel created the alert.
 Each active channel receives a separate delivery job.
 Informational workflow events close immediately so they stay out of the
 unresolved count. Turn off **Unresolved only** in **Alerts** to see them.
-Warning and Critical events stay open for investigation. Events belong to
-the target Stack. If the workflow has no Stack, choose an unrestricted
-Workflow rule. The first Script or Deployment in the path supplies the
-target name, alert visibility and cooldown scope. Channel messages link to
-the alert so teammates with
-access to the event can open it. **View workflow run** appears in the
+Warning and Critical events stay open for investigation.
+
+For workflows with a backup, the protected Stack determines the alert
+scope. Otherwise, choose an unrestricted Workflow rule. If all actions
+target one Script, Deployment or Stack, the event belongs to that
+resource. With several independent targets, the event belongs to the
+workflow and shares its cooldown across runs. Access to just one of
+those resources does not grant access to the event.
+
+Channel messages link to the alert so teammates with access can open it. **View workflow run** appears in the
 alert for the initiating account while the run is retained and all
 referenced targets remain accessible.
 

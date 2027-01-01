@@ -19991,6 +19991,29 @@
         ],
         "type": "object"
       },
+      "PreviewScriptOutputsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "contract": {
+            "$ref": "#/components/schemas/ScriptInputContract"
+          },
+          "scriptId": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "contract"
+        ],
+        "type": "object"
+      },
       "ProblemDetails": {
         "properties": {
           "capability": {
@@ -27539,6 +27562,7 @@
           "code": {
             "type": "string"
           },
+          "contract": {},
           "defaultArgsJson": {
             "type": "string"
           },
@@ -27604,6 +27628,87 @@
           "executor"
         ],
         "type": "object"
+      },
+      "ScriptAnalysis": {
+        "properties": {
+          "inferredInputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Editor suggestions only. Conflicting or unknown input types are omitted.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "issue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/ScriptReference"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "references",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "ScriptContract": {
+        "properties": {
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Public input names mapped to string, boolean, number or string[].",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "outputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Public outputs derived from the Script code. A conditional output may be absent.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "inputs",
+          "outputs"
+        ],
+        "type": "object"
+      },
+      "ScriptContractSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ScriptContract"
+          },
+          {
+            "properties": {
+              "defaults": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        ]
       },
       "ScriptDuplicateDraftView": {
         "properties": {
@@ -27696,6 +27801,9 @@
           "code": {
             "type": "string"
           },
+          "contract": {
+            "$ref": "#/components/schemas/ScriptInputContract"
+          },
           "defaultArgsJson": {
             "type": [
               "string",
@@ -27780,6 +27888,24 @@
         ],
         "type": "object"
       },
+      "ScriptInputContract": {
+        "additionalProperties": false,
+        "properties": {
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "inputs"
+        ],
+        "type": "object"
+      },
       "ScriptList": {
         "properties": {
           "capabilities": {
@@ -27797,6 +27923,24 @@
           "capabilities"
         ],
         "type": "object"
+      },
+      "ScriptOutputPreview": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ScriptContract"
+          },
+          {
+            "properties": {
+              "analysis": {
+                "$ref": "#/components/schemas/ScriptAnalysis"
+              }
+            },
+            "required": [
+              "analysis"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "ScriptProgress": {
         "properties": {
@@ -27869,6 +28013,32 @@
         "required": [
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "ScriptReference": {
+        "properties": {
+          "column": {
+            "description": "One-based UTF-16 column of the name.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "line": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "output": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "output",
+          "line",
+          "column"
         ],
         "type": "object"
       },
@@ -27978,6 +28148,13 @@
               "null"
             ]
           },
+          "outputs": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "queuedAt": {
             "format": "date-time",
             "type": "string"
@@ -28048,8 +28225,22 @@
           "capabilities": {
             "$ref": "#/components/schemas/ResourceCapabilitiesView"
           },
+          "contract": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScriptContractSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "controlState": {
             "$ref": "#/components/schemas/ResourceControlState"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
           },
           "description": {
             "type": [
@@ -28094,6 +28285,7 @@
           }
         },
         "required": [
+          "createdAt",
           "id",
           "name",
           "description",
@@ -28112,8 +28304,21 @@
           "alertOnFailure": {
             "type": "boolean"
           },
+          "analysis": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScriptAnalysis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "code": {
             "type": "string"
+          },
+          "contract": {
+            "$ref": "#/components/schemas/ScriptContract"
           },
           "controlState": {
             "$ref": "#/components/schemas/ResourceControlState"
@@ -31239,7 +31444,7 @@
             ]
           },
           "backupPolicyVersion": {
-            "description": "Required for workflows with a Stack.",
+            "description": "Required only for a workflow with a backup step.",
             "format": "int64",
             "type": [
               "integer",
@@ -31273,7 +31478,7 @@
             ]
           },
           "stackVersion": {
-            "description": "Required for workflows with a Stack.",
+            "description": "Required only for a workflow with a backup step.",
             "format": "int64",
             "type": [
               "integer",
@@ -35041,6 +35246,9 @@
           "code": {
             "type": "string"
           },
+          "contract": {
+            "$ref": "#/components/schemas/ScriptInputContract"
+          },
           "defaultArgsJson": {
             "type": [
               "string",
@@ -36509,6 +36717,13 @@
           "id": {
             "type": "string"
           },
+          "inputs": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "needs": {
             "items": {
               "type": "string"
@@ -36525,6 +36740,29 @@
       },
       "WorkflowNodeSchema": {
         "oneOf": [
+          {
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "kind": {
+                "enum": [
+                  "StackAction"
+                ],
+                "type": "string"
+              },
+              "stackId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "stackId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "properties": {
               "kind": {
@@ -36756,7 +36994,16 @@
               "null"
             ]
           },
+          "snapshotCount": {
+            "description": "Total verified snapshots when the list is abbreviated.",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "snapshotIds": {
+            "description": "Up to 64 snapshot IDs, each at most 128 bytes.",
             "items": {
               "type": "string"
             },
@@ -36830,8 +37077,220 @@
         ],
         "type": "object"
       },
+      "WorkflowStackAction": {
+        "enum": [
+          "Start",
+          "Stop",
+          "Restart",
+          "Pause",
+          "Resume"
+        ],
+        "type": "string"
+      },
+      "WorkflowStepErrorCode": {
+        "enum": [
+          "AdmissionRejected",
+          "PermissionChanged",
+          "NativeFailed",
+          "Unconfirmed",
+          "HealthCheckFailed",
+          "EvidenceMissing"
+        ],
+        "type": "string"
+      },
+      "WorkflowStepOutput": {
+        "description": "Public fields are deliberately limited to typed results from the exact native attempt.",
+        "oneOf": [
+          {
+            "properties": {
+              "exitCode": {
+                "format": "int32",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "Script"
+                ],
+                "type": "string"
+              },
+              "outputs": {
+                "additionalProperties": {},
+                "propertyNames": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "scriptRunId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "scriptRunId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "activityId": {
+                "format": "uuid",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "deploymentId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "Deployment"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "deploymentId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "kind": {
+                "enum": [
+                  "StackAction"
+                ],
+                "type": "string"
+              },
+              "stackId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "stackId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "backupRunId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "Backup"
+                ],
+                "type": "string"
+              },
+              "snapshotCount": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "snapshotIds": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "backupRunId",
+              "snapshotIds",
+              "snapshotCount",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Deploy"
+                ],
+                "type": "string"
+              },
+              "releaseId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "releaseId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Health"
+                ],
+                "type": "string"
+              },
+              "releaseId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "verifiedAt": {
+                "format": "date-time",
+                "type": "string"
+              }
+            },
+            "required": [
+              "releaseId",
+              "verifiedAt",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "Delay"
+                ],
+                "type": "string"
+              },
+              "seconds": {
+                "format": "int32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "seconds",
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "WorkflowStepView": {
         "properties": {
+          "errorCode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowStepErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "finishedAt": {
             "format": "date-time",
             "type": [
@@ -36841,6 +37300,16 @@
           },
           "id": {
             "type": "string"
+          },
+          "output": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowStepOutput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reason": {
             "type": [
@@ -36910,6 +37379,16 @@
               }
             ]
           },
+          "lastTriggerRejection": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowTriggerRejectionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "type": "string"
           },
@@ -36953,6 +37432,22 @@
           "name",
           "tagIds",
           "stepCount"
+        ],
+        "type": "object"
+      },
+      "WorkflowTriggerRejectionView": {
+        "properties": {
+          "reason": {
+            "type": "string"
+          },
+          "rejectedAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rejectedAt",
+          "reason"
         ],
         "type": "object"
       },
@@ -79992,6 +80487,125 @@
         "x-citadel-setup-exempt": false
       }
     },
+    "/api/v1/scripts/preview-outputs": {
+      "post": {
+        "operationId": "previewScriptOutputs",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewScriptOutputsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScriptOutputPreview"
+                }
+              }
+            },
+            "description": "Detected fields"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Request failed"
+          }
+        },
+        "security": [
+          {
+            "Bearer": []
+          }
+        ],
+        "summary": "Detect Script outputs without running the code",
+        "tags": [
+          "Scripts"
+        ],
+        "x-citadel-principal": "actor",
+        "x-citadel-public": false,
+        "x-citadel-setup-exempt": false
+      }
+    },
     "/api/v1/scripts/rename": {
       "post": {
         "operationId": "renameScript",
@@ -95268,6 +95882,7 @@
         "operationId": "listWorkflowDefinitions",
         "parameters": [
           {
+            "description": "Match backup targets and Stack actions. Use one resource filter at a time.",
             "in": "query",
             "name": "stackId",
             "required": false,
@@ -95279,6 +95894,25 @@
           {
             "in": "query",
             "name": "deploymentId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Match both Script steps and the source of a Script event.",
+            "in": "query",
+            "name": "scriptId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "backupPolicyId",
             "required": false,
             "schema": {
               "format": "uuid",
@@ -95880,6 +96514,15 @@
       "get": {
         "operationId": "listWorkflowRuns",
         "parameters": [
+          {
+            "description": "Omit step outputs, graph, layout and snapshot IDs. Without definitionId, return only active runs.",
+            "in": "query",
+            "name": "summary",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
           {
             "description": "Retrieve one run even if it is outside recent history.",
             "in": "query",

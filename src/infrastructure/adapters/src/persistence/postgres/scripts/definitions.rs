@@ -2,6 +2,53 @@ use super::*;
 use crate::persistence::postgres::protected_fields::seal_webhook;
 
 impl PostgresScriptRepository {
+    pub(super) fn execution_specs_impl<'a>(
+        &'a self,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<
+        'a,
+        Result<std::collections::BTreeMap<Uuid, citadel_scripts::ScriptExecutionSpec>, ScriptError>,
+    > {
+        Box::pin(async move {
+            if ids.is_empty() {
+                return Ok(Default::default());
+            }
+            let rows = sqlx::query(
+                "SELECT id, enabled, rowversion, contract, executor, timeoutseconds,
+                        ARRAY(SELECT key FROM jsonb_object_keys(contract->'inputs') key
+                              WHERE defaultargsjson ? key) AS defaults
+                 FROM scripts WHERE id = ANY($1)",
+            )
+            .bind(ids)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(storage)?;
+            rows.into_iter()
+                .map(|row| {
+                    let spec = citadel_scripts::ScriptExecutionSpec {
+                        executor: row
+                            .try_get::<sqlx::types::Json<_>, _>("executor")
+                            .map_err(storage)?
+                            .0,
+                        timeout_seconds: row.try_get("timeoutseconds").map_err(storage)?,
+                        enabled: row.try_get("enabled").map_err(storage)?,
+                        row_version: row.try_get("rowversion").map_err(storage)?,
+                        contract: row
+                            .try_get::<sqlx::types::Json<_>, _>("contract")
+                            .map_err(storage)?
+                            .0,
+                        defaults: row
+                            .try_get::<Vec<String>, _>("defaults")
+                            .map_err(storage)?
+                            .into_iter()
+                            .collect(),
+                    };
+                    Ok((row.try_get("id").map_err(storage)?, spec))
+                })
+                .collect()
+        })
+    }
+
     pub(super) fn permissions_impl<'a>(
         &'a self,
         actor: ActorId,
@@ -73,9 +120,10 @@ impl PostgresScriptRepository {
                     storage(error)
                 }
             })?;
-            sqlx::query("UPDATE scripts SET executor=$2 WHERE id=$1")
+            sqlx::query("UPDATE scripts SET executor=$2,contract=$3 WHERE id=$1")
                 .bind(id)
                 .bind(sqlx::types::Json(&input.executor))
+                .bind(sqlx::types::Json(&input.contract))
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;
@@ -111,7 +159,8 @@ impl PostgresScriptRepository {
                 actor,
                 administrator,
                 citadel_tags::TaggableResourceType::Script,
-                "(SELECT id,name,description,enabled,controlstate,scheduleenabled,schedulecron FROM scripts) resource WHERE TRUE",
+                "(SELECT id,name,description,enabled,controlstate,scheduleenabled,schedulecron,contract,createdat,
+                  ARRAY(SELECT key FROM jsonb_object_keys(contract->'inputs') key WHERE defaultargsjson ? key ORDER BY key) AS defaults FROM scripts) resource WHERE TRUE",
                 tags,
                 owner,
             )
@@ -119,6 +168,9 @@ impl PostgresScriptRepository {
             .map_err(storage)?
             .into_iter()
             .map(|row| Ok(citadel_scripts::ScriptSummary {
+                contract: row.try_get::<sqlx::types::Json<_>,_>("contract").map_err(storage)?.0,
+                created_at: row.try_get("createdat").map_err(storage)?,
+                defaults: row.try_get("defaults").map_err(storage)?,
                 id:row.try_get("id").map_err(storage)?,name:row.try_get("name").map_err(storage)?,
                 description:row.try_get("description").map_err(storage)?,enabled:row.try_get("enabled").map_err(storage)?,
                 control_state:row.try_get::<String,_>("controlstate").map_err(storage)?.parse().map_err(storage)?,
@@ -176,9 +228,10 @@ impl PostgresScriptRepository {
                     "The Script has changed. Reload before saving.".into(),
                 ));
             }
-            sqlx::query("UPDATE scripts SET executor=$2 WHERE id=$1")
+            sqlx::query("UPDATE scripts SET executor=$2,contract=$3 WHERE id=$1")
                 .bind(current.id)
                 .bind(sqlx::types::Json(&input.executor))
+                .bind(sqlx::types::Json(&input.contract))
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;

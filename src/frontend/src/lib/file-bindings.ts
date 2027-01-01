@@ -84,6 +84,38 @@ export function fileReferences(text: string, environment: boolean) {
 export const bindingEditorClass =
   'm-0 md:mx-0 [&_.file-variable]:bg-status-success/15 [&_.file-secret]:bg-status-warning/15 [&_.file-env]:bg-foreground/10';
 
+export function goToReference(editor: Monaco.IStandaloneCodeEditor | undefined, line: number) {
+  editor?.setPosition({ lineNumber: line, column: 1 });
+  editor?.revealLineInCenter(line);
+  editor?.focus();
+}
+
+type Highlight = {
+  lineNumber: number;
+  startColumn: number;
+  endColumn: number;
+  inlineClassName: 'file-secret' | 'file-variable' | 'file-env';
+  message?: string;
+};
+
+export function highlightReferences<T>(
+  editor: Monaco.IStandaloneCodeEditor,
+  references: T[],
+  describe: (reference: T) => Highlight,
+) {
+  if (!references.length) return;
+  const highlights = editor.createDecorationsCollection(
+    references.map((reference) => {
+      const { lineNumber, startColumn, endColumn, inlineClassName, message } = describe(reference);
+      return {
+        range: { startLineNumber: lineNumber, endLineNumber: lineNumber, startColumn, endColumn },
+        options: { inlineClassName, hoverMessage: message ? { value: message } : undefined },
+      };
+    }),
+  );
+  return () => highlights.clear();
+}
+
 export type BindingHighlight = {
   lineNumber: number;
   startColumn: number;
@@ -97,21 +129,15 @@ export function highlightBindings(
   references: BindingHighlight[],
   automatic: boolean,
 ) {
-  if (!references.length) return;
-  const highlights = editor.createDecorationsCollection(
-    references.map(({ lineNumber, startColumn, endColumn, binding, sops }) => ({
-      range: { startLineNumber: lineNumber, endLineNumber: lineNumber, startColumn, endColumn },
-      options: {
-        inlineClassName: sops || binding?.kind === 'Secret' ? 'file-secret' : binding ? 'file-variable' : 'file-env',
-        hoverMessage: !automatic
-          ? undefined
-          : sops
-            ? { value: 'SOPS secret · Decrypted on deploy' }
-            : { value: (binding ? bindingLabel(binding) : 'Environment file') + ' · Automatically resolved' },
-      },
-    })),
-  );
-  return () => highlights.clear();
+  return highlightReferences(editor, references, ({ binding, sops, ...range }) => ({
+    ...range,
+    inlineClassName: sops || binding?.kind === 'Secret' ? 'file-secret' : binding ? 'file-variable' : 'file-env',
+    message: !automatic
+      ? undefined
+      : sops
+        ? 'SOPS secret · Decrypted on deploy'
+        : (binding ? bindingLabel(binding) : 'Environment file') + ' · Automatically resolved',
+  }));
 }
 
 export function bindingLabel(binding: Pick<FileBinding, 'kind' | 'scope'>) {

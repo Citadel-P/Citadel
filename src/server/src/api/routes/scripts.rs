@@ -73,6 +73,7 @@ fn definition_routes() -> utoipa_axum::router::OpenApiRouter<ScriptHttpState> {
 
 fn execution_routes() -> utoipa_axum::router::OpenApiRouter<ScriptHttpState> {
     utoipa_axum::router::OpenApiRouter::new()
+        .normalized_routes(utoipa_axum::routes!(preview_script_outputs))
         .normalized_routes(utoipa_axum::routes!(run_script))
         .normalized_routes(utoipa_axum::routes!(test_script))
         .normalized_routes(utoipa_axum::routes!(list_runs))
@@ -80,6 +81,39 @@ fn execution_routes() -> utoipa_axum::router::OpenApiRouter<ScriptHttpState> {
         .normalized_routes(utoipa_axum::routes!(run_logs))
         .normalized_routes(utoipa_axum::routes!(cancel_run))
         .normalized_routes(utoipa_axum::routes!(resolve_cleanup))
+}
+
+// A preview never modifies a Script or publishes a resource invalidation.
+#[utoipa::path(
+    post, path = "/api/v1/scripts/preview-outputs",
+    operation_id = "previewScriptOutputs", tag = "Scripts",
+    summary = "Detect Script outputs without running the code",
+    request_body = PreviewScriptOutputsInput,
+    responses(
+        (status = 200, description = "Detected fields", body = crate::api::resources::scripts::views::ScriptOutputPreview),
+        crate::openapi::errors::ResourceMutationErrors
+    ),
+    security(("Bearer" = [])),
+    extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
+)]
+async fn preview_script_outputs(
+    State(state): State<ScriptHttpState>,
+    principal: Option<Extension<ActorPrincipal>>,
+    headers: HeaderMap,
+    ValidatedJson(input): ValidatedJson<PreviewScriptOutputsInput>,
+) -> HttpResult {
+    let principal = actor(principal, &headers)?;
+    if let Some(id) = input.script_id {
+        authorize(&state, &principal, id, PermissionLevel::Write, &headers).await?;
+    } else {
+        authorize_global(&state, &principal, PermissionLevel::Write, &headers).await?;
+    }
+    let mut contract: citadel_scripts::ScriptContract = input.contract.into();
+    let analysis = contract.preview(&input.code).into();
+    Ok(no_store(
+        Json(crate::api::resources::scripts::views::ScriptOutputPreview { contract, analysis })
+            .into_response(),
+    ))
 }
 
 fn actor(

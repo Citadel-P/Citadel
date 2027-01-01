@@ -46,17 +46,22 @@ impl PostgresScriptRepository {
             let name: String = script.try_get("name").map_err(storage)?;
             let run_as: Uuid = script.try_get("runasactorid").map_err(storage)?;
             let args: serde_json::Value = script.try_get("defaultargsjson").map_err(storage)?;
+            let contract = script
+                .try_get::<sqlx::types::Json<citadel_scripts::ScriptContract>, _>("contract")
+                .map_err(storage)?;
+            contract.validate(&args, true)?;
             sqlx::query("INSERT INTO scriptruns(id,scriptid,scriptname,argsjson,codehash,codesnapshot,queuedat,runasactorid,status,timeoutseconds,trigger,triggeredbyactorid) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'Queued',$9,'Schedule',NULL)")
                 .bind(run_id).bind(script_id).bind(name).bind(args).bind(code_hash(&code)).bind(code)
                 .bind(Utc::now()).bind(run_as).bind(timeout)
                 .execute(&mut *tx).await.map_err(database)?;
-            sqlx::query("UPDATE scriptruns SET executor=$2 WHERE id=$1")
+            sqlx::query("UPDATE scriptruns SET executor=$2,contract=$3 WHERE id=$1")
                 .bind(run_id)
                 .bind(
                     script
                         .try_get::<serde_json::Value, _>("executor")
                         .map_err(storage)?,
                 )
+                .bind(contract)
                 .execute(&mut *tx)
                 .await
                 .map_err(storage)?;

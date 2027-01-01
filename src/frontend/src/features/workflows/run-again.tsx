@@ -16,7 +16,7 @@ import { useWorkflowHistory } from './hooks/useWorkflowRunsGroup';
 import { useWorkflowTargets, useNodeTargets, type ReviewedTargets } from './targets';
 import { useSettings } from './settings';
 import { useWorkflowAlerts } from './alerts';
-import { describe, registry } from './nodes';
+import { describe, nodeTitle, stepContracts, stepIssues } from './nodes';
 
 export function RunAgain({
   workflow,
@@ -35,8 +35,8 @@ export function RunAgain({
   const { id, version, stackId, backupPolicyId, successRuleId, failureRuleId, cancellationRuleId, unconfirmedRuleId } =
     saved;
   const needsStack = !!stackId;
-  const targets = useWorkflowTargets(needsStack, needsStack);
-  const nodes = useNodeTargets(saved.nodes);
+  const targets = useWorkflowTargets(needsStack, needsStack, saved.nodes);
+  const nodes = useNodeTargets(saved.nodes, targets);
   const [reviewed, setReviewed] = useState<ReviewedTargets>();
   if (needsStack && !reviewed && !targets.pending && !targets.failed)
     setReviewed(targets.review(stackId, backupPolicyId ?? ''));
@@ -66,7 +66,14 @@ export function RunAgain({
       ? 'The workflow changed. Close this dialog and review it again.'
       : settings.issue ||
         nodes.issue ||
-        saved.nodes.map(nodes.targetIssue).find(Boolean) ||
+        stepIssues(
+          saved.nodes,
+          nodes.targetIssue,
+          saved.graph,
+          saved.parallelism,
+          stackId,
+          stepContracts(saved.nodes, nodes.options),
+        ).find(Boolean) ||
         (history.history.isError
           ? 'Run history unavailable.'
           : !alerts.ready
@@ -92,7 +99,7 @@ export function RunAgain({
           <ol className="list-decimal space-y-1 pl-5 text-sm">
             {saved.nodes.map((node, index) => (
               <li key={index}>
-                {registry[node.kind].title} <span className="text-muted-foreground">· {describe(node, labels)}</span>
+                {nodeTitle(node)} <span className="text-muted-foreground">· {describe(node, labels)}</span>
               </li>
             ))}
           </ol>

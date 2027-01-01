@@ -102,6 +102,16 @@ it('groups run and result details and opens metadata from the colored play contr
   expect(within(sheet).queryByRole('button', { name: 'Wrap Lines' })).not.toBeInTheDocument();
 });
 
+it('displays public output values separately from run logs, including false and zero', async () => {
+  const { user } = setup([{ ...run, outputs: { changed: false, removed: 0, images: ['a', 'b'] } }]);
+  await user.click(await screen.findByRole('button', { name: 'View succeeded run details' }));
+  const outputs = within(await screen.findByRole('region', { name: 'Outputs' }));
+  for (const value of ['changed', 'false', 'removed', '0', 'images', '["a","b"]']) {
+    expect(outputs.getByText(value)).toBeVisible();
+  }
+  expect(await screen.findByText('Pruned 34 images.')).toBeVisible();
+});
+
 it.each([ScriptRunTrigger.Schedule, ScriptRunTrigger.Webhook])(
   'distinguishes an automatic %s trigger from the account used to run it',
   async (trigger) => {

@@ -19,6 +19,7 @@ const catalog = {
   policies: [],
   rules: [],
   stacks: [],
+  actionStacks: [],
 };
 const definition = { id: 'workflow-id', version: 7, name: 'Initial', nodes: [] };
 const valid = 'name: Edited\nsteps:\n  - script: Verify\n';
@@ -88,6 +89,14 @@ it('scopes editor hints to workflow YAML and follows the visual node registry an
     properties: {
       delay: { type: 'integer', minimum: 1, maximum: maxDelay },
       script: { type: 'string' },
+      stackAction: {
+        type: 'object',
+        required: ['stack', 'action'],
+        properties: {
+          stack: { type: 'string' },
+          action: { enum: expect.arrayContaining(['Start', 'Stop', 'Pause', 'Resume', 'Restart']) },
+        },
+      },
       backup: { enum: [true] },
       condition: { enum: ['Success', 'Failure', 'Always'] },
     },

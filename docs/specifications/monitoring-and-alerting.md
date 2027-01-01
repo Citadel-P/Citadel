@@ -38,8 +38,12 @@ initiator needs Execute on each selected rule at admission and on the
 applicable rule at evaluation. For a Stack backup the Stack and policy
 permissions remain required, and the Stack owns visibility, scope and
 cooldown. Other workflows accept only unscoped Workflow rules. Core
-rechecks the actor's action grants and uses the first Script or Deployment
-in the committed path for visibility and cooldown. The run ID identifies
+rechecks the actor's action grants. A single independent target owns
+visibility and cooldown even when used repeatedly. Runs with multiple
+independent targets use the Workflow as the owner. For access through the
+owner, a viewer must own the historical run and retain access to every
+referenced resource. Administrator and explicit Alert grants still apply.
+The run ID identifies
 the incident. Channel links open the shared alert and its resource link
 opens the target. The alert sheet offers a run link
 only when the actor's exact run query returns that event's ID. Deleting

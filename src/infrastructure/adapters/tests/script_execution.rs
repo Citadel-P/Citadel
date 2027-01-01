@@ -35,6 +35,7 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
         name: format!("execution-{}", Uuid::now_v7().simple()),
         description: None,
         code: "console.log('ok')".to_owned(),
+        contract: Default::default(),
         default_args_json: Some("{}".to_owned()),
         enabled: true,
         schedule_enabled: false,
@@ -97,6 +98,7 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
         .finish(
             &claim,
             &ScriptRunResult {
+                outputs: Default::default(),
                 status: citadel_scripts::ScriptRunStatus::Succeeded,
                 exit_code: Some(0),
                 logs: "done".to_owned(),
@@ -119,6 +121,7 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
         .finish(
             &claim,
             &ScriptRunResult {
+                outputs: Default::default(),
                 status: citadel_scripts::ScriptRunStatus::Failed,
                 exit_code: Some(1),
                 logs: "late".into(),
@@ -169,6 +172,7 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
         .finish(
             &cancel_claim,
             &ScriptRunResult {
+                outputs: Default::default(),
                 status: citadel_scripts::ScriptRunStatus::Cancelled,
                 exit_code: None,
                 logs: String::new(),
@@ -250,11 +254,15 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
             .unwrap()
             .is_none()
     );
-    sqlx::query("UPDATE scripts SET schedulecron='* * * * *' WHERE id=$1")
-        .bind(action.id)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE scripts SET schedulecron='* * * * *',contract=$2,defaultargsjson=$3 WHERE id=$1",
+    )
+    .bind(action.id)
+    .bind(json!({"inputs":{"dryRun":"boolean"}}))
+    .bind(json!({"dryRun":false}))
+    .execute(&pool)
+    .await
+    .unwrap();
     let (first, second) = tokio::join!(
         store.enqueue_scheduled(action.id, scheduled_minute, 1800),
         store.enqueue_scheduled(action.id, scheduled_minute, 1800)
@@ -271,6 +279,14 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
         .await
         .unwrap();
     assert_eq!(scheduled.trigger, "Schedule");
+    assert_eq!(
+        scheduled.contract.inputs["dryRun"],
+        citadel_scripts::ScriptValueType::Boolean
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&scheduled.args_json).unwrap(),
+        json!({"dryRun":false})
+    );
     store.cancel(action.id, scheduled.id).await.unwrap();
     let events: Vec<String> = sqlx::query_scalar(
         "SELECT eventtype FROM activityevents WHERE resourceid=$1 ORDER BY createdat,id",
@@ -309,6 +325,11 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
     .await
     .unwrap();
     assert_eq!(audit["NewScript"]["Webhook"]["secret"], "********");
+    assert_eq!(
+        audit["OldScript"]["Contract"]["inputs"]["dryRun"],
+        "boolean"
+    );
+    assert!(audit["NewScript"].get("Contract").is_none());
     assert!(!audit.to_string().contains("do-not-audit"));
     assert_eq!(
         updated.webhook.as_ref().unwrap().secret.as_deref(),

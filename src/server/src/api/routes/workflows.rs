@@ -86,6 +86,7 @@ async fn list_workflow_runs(
                 query.run_id,
                 query.active_stack_id,
                 query.definition_id,
+                query.summary.unwrap_or(false),
             )
             .await,
         &h,
@@ -202,7 +203,14 @@ async fn list_workflow_definitions(
     )?;
     let rows = result(
         s.workflows
-            .definitions(actor, &tags, scope.stack_id, scope.deployment_id)
+            .definitions(
+                actor,
+                &tags,
+                scope.stack_id,
+                scope.deployment_id,
+                scope.script_id,
+                scope.backup_policy_id,
+            )
             .await,
         &h,
     )?;

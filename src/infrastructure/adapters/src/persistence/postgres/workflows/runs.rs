@@ -1,10 +1,27 @@
 use citadel_activities::ActivityEventInfo;
-use citadel_primitives::{ActorId, ResourceType};
+use citadel_primitives::ActorId;
+use citadel_workflows::{Completion, StepOutput};
 use citadel_workflows::{
     Outcome, ResultOf, Run, Settlement, Targets, WorkflowError as Error, WorkflowRepository,
 };
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
+
+// A saved workflow can change after a run. Authorize the run against its own
+// references, including when projecting the last run in the workflow catalog.
+macro_rules! visible_runs {
+    ($filter:literal) => {
+        concat!(
+            include_str!("list.sql"),
+            " AND ($2 OR NOT EXISTS (SELECT FROM workflowrunreferences target
+                WHERE target.runid=w.id ",
+            include_str!("accessible.sql"),
+            ")) AND ",
+            $filter
+        )
+    };
+}
+pub(super) use visible_runs;
 
 pub struct PostgresWorkflows(pub PgPool);
 
@@ -81,56 +98,96 @@ fn read(r: PgRow) -> Result<Run, Error> {
     })
 }
 impl WorkflowRepository for PostgresWorkflows {
-    fn script_status(
-        &self,
-        actor: ActorId,
-        script: Uuid,
-        run: Uuid,
-    ) -> ResultOf<'_, Option<Outcome>> {
-        Box::pin(async move {
-            let row = sqlx::query_as::<_, (String,bool)>(
-                "SELECT status, outcomeuncertain OR EXISTS (
-                    SELECT FROM scriptexecutorreservations WHERE runid=$1 AND NOT cleanupconfirmed)
-                 FROM scriptruns WHERE id=$1 AND scriptid=$2 AND triggeredbyactorid=$3 AND trigger='Workflow'"
-            ).bind(run).bind(script).bind(actor.value()).fetch_optional(&self.0).await.map_err(storage)?;
-            Ok(
-                match row
-                    .as_ref()
-                    .map(|(status, uncertain)| (status.as_str(), *uncertain))
-                {
-                    Some(("Running" | "Queued", _)) => None,
-                    Some(("Succeeded", false)) => Some(Outcome::Succeeded),
-                    Some(("Failed" | "TimedOut" | "Cancelled" | "Rejected", false)) => {
-                        Some(Outcome::Failed)
-                    }
-                    _ => Some(Outcome::Unconfirmed),
-                },
-            )
-        })
-    }
-
-    fn deployment_status<'a>(
+    fn stack_state_status<'a>(
         &'a self,
         actor: ActorId,
+        run: Uuid,
+        index: i32,
         target: Uuid,
         operation: &'a str,
     ) -> ResultOf<'a, Option<Outcome>> {
         Box::pin(async move {
-            let row=sqlx::query("SELECT status,finishedat IS NOT NULL AS done FROM operationreceipts WHERE id=$1 AND actorid=$2 AND targetid=$3 AND kind='Deployment'")
-                .bind(operation).bind(actor.value()).bind(target).fetch_optional(&self.0).await.map_err(storage)?;
-            let Some(row) = row else {
-                return Ok(Some(Outcome::Unconfirmed));
+            let row = sqlx::query_scalar::<_, Option<String>>(
+                "SELECT CASE WHEN c.outcome IS NULL AND NOT EXISTS (
+                    SELECT FROM stacks s WHERE s.id=c.targetid AND s.controlstate='Processing'
+                        AND s.stateoperationid::text=c.operationid AND s.controltriggeredby=w.actorid
+                ) THEN 'Unconfirmed' ELSE c.outcome END
+                FROM workflowstepclaims c JOIN workflowruns w ON w.id=c.runid
+                 WHERE c.runid=$1 AND c.nodeindex=$2 AND c.operationid=$3 AND c.targetid=$4
+                   AND c.kind='StackAction' AND w.actorid=$5",
+            )
+            .bind(run)
+            .bind(index)
+            .bind(operation)
+            .bind(target)
+            .bind(actor.value())
+            .fetch_optional(&self.0)
+            .await
+            .map_err(storage)?;
+            Ok(match row {
+                Some(None) => None,
+                Some(Some(s)) if s == "Succeeded" => Some(Outcome::Succeeded),
+                Some(Some(s)) if s == "Failed" => Some(Outcome::Failed),
+                _ => Some(Outcome::Unconfirmed),
+            })
+        })
+    }
+
+    fn script_result(
+        &self,
+        actor: ActorId,
+        script: Uuid,
+        run: Uuid,
+    ) -> ResultOf<'_, Option<Completion>> {
+        Box::pin(async move {
+            let row = sqlx::query_as::<_, (String, bool, bool, Option<i32>, sqlx::types::Json<citadel_scripts::ScriptValues>)>(
+                "SELECT status, finishedat IS NOT NULL, outcomeuncertain OR EXISTS (
+                    SELECT FROM scriptexecutorreservations WHERE runid=$1 AND NOT cleanupconfirmed),exitcode,outputs
+                 FROM scriptruns WHERE id=$1 AND scriptid=$2 AND triggeredbyactorid=$3 AND trigger='Workflow'"
+            ).bind(run).bind(script).bind(actor.value()).fetch_optional(&self.0).await.map_err(storage)?;
+            let Some((status, finished, uncertain, exit_code, outputs)) = row else {
+                return Ok(Some(Completion::without_output(Outcome::Unconfirmed)));
             };
-            if !row.try_get::<bool, _>("done").map_err(storage)? {
-                return Ok(None);
-            }
-            Ok(Some(
-                match row.try_get::<&str, _>("status").map_err(storage)? {
-                    "Succeeded" => Outcome::Succeeded,
-                    "Failed" => Outcome::Failed,
-                    _ => Outcome::Unconfirmed,
-                },
-            ))
+            let outcome = match (status.as_str(), finished, uncertain) {
+                ("Running" | "Queued", false, _) => return Ok(None),
+                ("Succeeded", true, false) => Outcome::Succeeded,
+                ("Failed" | "TimedOut" | "Cancelled" | "Rejected", true, false) => Outcome::Failed,
+                _ => return Ok(Some(Completion::without_output(Outcome::Unconfirmed))),
+            };
+            Ok(Some(Completion {
+                outcome,
+                output: Some(StepOutput::Script {
+                    outputs: outputs.0,
+                    script_run_id: run,
+                    exit_code,
+                }),
+            }))
+        })
+    }
+
+    fn deployment_result<'a>(
+        &'a self,
+        actor: ActorId,
+        target: Uuid,
+        operation: &'a str,
+    ) -> ResultOf<'a, Option<Completion>> {
+        Box::pin(async move {
+            let row=sqlx::query_as::<_,(String,bool,Option<Uuid>)>("SELECT status,finishedat IS NOT NULL,activityid FROM operationreceipts WHERE id=$1 AND actorid=$2 AND targetid=$3 AND kind='Deployment'")
+                .bind(operation).bind(actor.value()).bind(target).fetch_optional(&self.0).await.map_err(storage)?;
+            Ok(match row {
+                Some((s, false, _)) if s == "Running" => None,
+                Some((s, true, activity_id)) if s == "Succeeded" => Some(Completion {
+                    outcome: Outcome::Succeeded,
+                    output: Some(StepOutput::Deployment {
+                        deployment_id: target,
+                        activity_id,
+                    }),
+                }),
+                Some((s, true, _)) if s == "Failed" => {
+                    Some(Completion::without_output(Outcome::Failed))
+                }
+                _ => Some(Completion::without_output(Outcome::Unconfirmed)),
+            })
         })
     }
     fn insert_plan(
@@ -193,7 +250,19 @@ impl WorkflowRepository for PostgresWorkflows {
                 .bind(id).bind(actor.value()).bind(t.stack).bind(t.policy).bind(sv).bind(pv)
                 .bind(t.rules.success).bind(t.rules.failure).bind(t.rules.cancellation).bind(t.rules.unconfirmed).bind(first.as_str()).bind(plan.as_ref().map(sqlx::types::Json))
                 .bind(plan.as_ref().and_then(|p|p.steps.first()?.started_at))
-                .fetch_optional(&mut *tx).await.map_err(storage)?;
+                .fetch_optional(&mut *tx).await;
+            // A Stack action or a protected backup can reserve the same Stack.
+            // A trigger conflict aborts the transaction, unlike ON CONFLICT on
+            // the run itself. Roll back before checking for an identical retry.
+            let inserted = match inserted {
+                Err(error)
+                    if error.as_database_error().and_then(|e| e.constraint())
+                        == Some("ix_workflowrunreferences_active_stack") =>
+                {
+                    None
+                }
+                other => other.map_err(storage)?,
+            };
             if let Some(row) = inserted {
                 sqlx::query("SELECT pg_notify('citadel_workflow_work','')")
                     .execute(&mut *tx)
@@ -235,16 +304,6 @@ impl WorkflowRepository for PostgresWorkflows {
         Box::pin(async move {
             // Keep owner and lookup predicates visible to generic plans. Apply
             // every read check before limiting either branch of recent history.
-            macro_rules! visible_runs {
-                ($filter:literal) => {
-                    concat!(
-                        include_str!("list.sql"),
-                        include_str!("accessible.sql"),
-                        " AND ",
-                        $filter
-                    )
-                };
-            }
             let sql = match (run_id, active_stack_id) {
                 (None, None) => concat!(
                     include_str!("../enabled_actor_scope.sql"),
@@ -258,26 +317,23 @@ impl WorkflowRepository for PostgresWorkflows {
                 (Some(_), None) => concat!(
                     include_str!("../enabled_actor_scope.sql"),
                     " ",
-                    visible_runs!("w.id=$7")
+                    visible_runs!("w.id=$3")
                 ),
                 (None, Some(_)) => concat!(
                     include_str!("../enabled_actor_scope.sql"),
                     " ",
-                    visible_runs!("w.stackid=$7 AND w.finishedat IS NULL")
+                    visible_runs!("w.finishedat IS NULL AND EXISTS (SELECT FROM workflowrunreferences ref
+                        WHERE ref.activestack AND ref.resourceid=$3 AND ref.runid=w.id)
+                        ORDER BY w.startedat DESC, w.id DESC LIMIT 1")
                 ),
                 (Some(_), Some(_)) => concat!(
                     include_str!("../enabled_actor_scope.sql"),
                     " ",
-                    visible_runs!("w.id=$7 AND w.stackid=$8 AND w.finishedat IS NULL")
+                    visible_runs!("w.id=$3 AND w.finishedat IS NULL AND EXISTS (SELECT FROM workflowrunreferences ref
+                        WHERE ref.activestack AND ref.resourceid=$4 AND ref.runid=w.id)")
                 ),
             };
-            let mut query = sqlx::query(sql)
-                .bind(actor.value())
-                .bind(admin)
-                .bind(ResourceType::Stack as i32)
-                .bind(ResourceType::BackupPolicy as i32)
-                .bind(ResourceType::Script as i32)
-                .bind(ResourceType::Deployment as i32);
+            let mut query = sqlx::query(sql).bind(actor.value()).bind(admin);
             if let Some(id) = run_id {
                 query = query.bind(id);
             }
@@ -293,22 +349,56 @@ impl WorkflowRepository for PostgresWorkflows {
                 .collect()
         })
     }
+    fn summaries(
+        &self,
+        actor: ActorId,
+        admin: bool,
+        definition: Option<Uuid>,
+    ) -> ResultOf<'_, Vec<Run>> {
+        Box::pin(async move {
+            // Apply grants and the window before projecting JSON. Never transfer
+            // retained outputs, bindings or the backup manifest for the table.
+            macro_rules! summaries {
+                ($filter:literal) => {
+                    concat!(
+                        include_str!("../enabled_actor_scope.sql"),
+                        " ",
+                        include_str!("summaries.sql"),
+                        " FROM (",
+                        visible_runs!($filter),
+                        " ORDER BY w.startedat DESC, w.id DESC LIMIT 100) w ORDER BY startedat DESC, id DESC"
+                    )
+                };
+            }
+            let sql = if definition.is_some() {
+                summaries!("w.plan IS NOT NULL AND w.plan->'definition'->>'id'=$3")
+            } else {
+                summaries!("w.finishedat IS NULL")
+            };
+            let mut query = sqlx::query(sql).bind(actor.value()).bind(admin);
+            if let Some(id) = definition {
+                query = query.bind(id.to_string());
+            }
+            query
+                .fetch_all(&self.0)
+                .await
+                .map_err(storage)?
+                .into_iter()
+                .map(read)
+                .collect()
+        })
+    }
+
     fn definition_runs(&self, actor: ActorId, admin: bool, id: Uuid) -> ResultOf<'_, Vec<Run>> {
         Box::pin(async move {
             sqlx::query(concat!(
                 include_str!("../enabled_actor_scope.sql"),
                 " ",
-                include_str!("list.sql"),
-                " AND w.plan IS NOT NULL AND w.plan->'definition'->>'id'=$7 ",
-                include_str!("accessible.sql"),
+                visible_runs!("w.plan IS NOT NULL AND w.plan->'definition'->>'id'=$3"),
                 " ORDER BY w.startedat DESC, w.id DESC LIMIT 100"
             ))
             .bind(actor.value())
             .bind(admin)
-            .bind(ResourceType::Stack as i32)
-            .bind(ResourceType::BackupPolicy as i32)
-            .bind(ResourceType::Script as i32)
-            .bind(ResourceType::Deployment as i32)
             .bind(id.to_string())
             .fetch_all(&self.0)
             .await
@@ -481,14 +571,16 @@ impl WorkflowRepository for PostgresWorkflows {
             let Some(row) = row else {
                 return Err(Error::NotFound);
             };
-            if row.try_get::<&str, _>("status").map_err(storage)? == "Unconfirmed" {
-                return Err(Error::NotFound);
-            }
-            let Some(finished_at) = row.try_get("finishedat").map_err(storage)? else {
-                return Ok(None);
+            let status = row.try_get::<&str, _>("status").map_err(storage)?;
+            let finished_at = match (status, row.try_get("finishedat").map_err(storage)?) {
+                ("Running", None) => return Ok(None),
+                ("Succeeded" | "Failed" | "Warning", Some(at)) => at,
+                // Incomplete or ambiguous evidence must stop the run, never
+                // leave it polling or permit a failure handler to mutate state.
+                _ => return Err(Error::NotFound),
             };
             Ok(Some(Settlement {
-                success: row.try_get::<&str, _>("status").map_err(storage)? == "Succeeded",
+                success: status == "Succeeded",
                 release: row.try_get("releaseid").map_err(storage)?,
                 finished_at,
                 version: row.try_get("version").map_err(storage)?,

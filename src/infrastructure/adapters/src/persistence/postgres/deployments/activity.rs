@@ -51,6 +51,21 @@ pub(super) async fn insert_apply_activity(
     insert_activity(tx, &activity)
         .await
         .map_err(|error| DeploymentError::Storage(error.to_string()))?;
+    // Wake the exact workflow step and advance only pins for this confirmed mutation.
+    super::super::workflows::settle_state(
+        tx,
+        citadel_workflows::Step::Deployment,
+        claim.id,
+        actor_id.value(),
+        &format!("deployment-{}-{}", claim.id, claim.row_version),
+        match status {
+            ActivityStatus::Failure => citadel_workflows::Outcome::Failed,
+            ActivityStatus::Warning => citadel_workflows::Outcome::Unconfirmed,
+            _ => citadel_workflows::Outcome::Succeeded,
+        },
+    )
+    .await
+    .map_err(storage)?;
     // Pre-upgrade claims may have no receipt.
     sqlx::query("UPDATE operationreceipts SET status=$2,activityid=$3,finishedat=clock_timestamp() WHERE id=$1")
         .bind(format!("deployment-{}-{}",claim.id,claim.row_version))

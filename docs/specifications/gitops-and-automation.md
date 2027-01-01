@@ -70,11 +70,69 @@ Manual, scheduled and webhook runs use saved code. The [execution service](../..
 rechecks Automated Operations for schedules, webhooks and automatic placement.
 Cancelling a run cannot undo calls it already made.
 
+The [Script contract](../../src/features/scripts/src/contract.rs) declares
+bounded public inputs and outputs. Scripts and workflows share the same
+[public parameter types and validation](../../src/features/primitives/src/parameters.rs)
+for text, numbers, booleans and lists of text. A typed input overrides its default by
+name. Admission validates the merged object while holding the Script lock.
+The run dialog prefills values from the Script detail or current draft. The
+table uses default names from the summary without fetching the Script. Reset
+removes the per-run override. Draft tests merge overrides with edited defaults.
+Scripts without declared inputs retain their original argument behavior.
+Scheduled executions require complete defaults.
+
+Script writes accept input definitions only. Core [parses TypeScript](../../src/features/scripts/src/outputs.rs)
+with Tree-sitter on preview, save and draft admission. The authenticated preview
+uses Script Write permission and causes no mutation or invalidation. Preview
+returns partial references and a diagnostic on invalid output calls. Save and
+draft admission still reject invalid output definitions. Preview and Script
+detail include up to 512 source locations for public literal input names and
+output calls in source order using one-based UTF-16 columns. These are transient
+editor hints, omitted from Script lists and persisted contracts. The optional
+`inferredInputs` map reports consistent hints from annotations, strict
+comparisons, `typeof` and `Array.isArray`. A syntax error, analysis limit or
+reference cap marks a preview as truncated. The form keeps the last input
+declarations until it receives a complete preview. A complete preview that
+loses its previous type hint asks for a type if there is no default or
+manual choice.
+The visual form seeds each new input from a source hint or, if absent, a
+valid JSON default. Editing a default never changes a declared type. An
+incomplete numeric default blocks saving. Ambiguous inputs require a type
+choice. Manual changes take precedence. Existing untyped Scripts require an
+explicit choice to enable typed inputs. Monaco uses the active form's input types for TypeScript
+diagnostics and completions, retaining JSON types for undeclared fields.
+The editor disposes the input declarations on unmount. HTTP and realtime
+detail views reuse up to 32 successful analyses keyed by code hash and contract.
+The cache holds neither source nor defaults. Preview, save and draft admission
+still parse independently.
+Core accepts only submitted declarations and never derives
+run requirements from preview metadata. The Script catalog and realtime updates
+carry saved types, defaulted names and creation time. The table defaults to
+newest first. The workflow inspector offers a link to configure missing inputs
+to users with Write access. The editor changes the same FormBuilder
+inputs and JSON defaults as manual configuration. The parser
+recognizes direct calls with literal names, common expressions, scoped variables
+and explicit types. Ambiguous values, including calls to shadowed conversions
+and library functions such as `JSON.stringify`, require annotations. Code is never run
+during detection. A save replaces the output map, including removals. Previously
+saved Scripts retain their stored contract until saved again. Draft tests derive
+outputs from the exact code queued under the existing version check. Conditional
+outputs may be absent. A binding to an absent value blocks the receiving step.
+Core validates each emitted value against the queued snapshot before settlement.
+Only a confirmed successful
+attempt persists outputs. No output is extracted from logs. See
+[workflow input resolution](durable-operations.md) for cross-step behavior.
+
 Check [schedule dispatch](../../src/server/src/workers/schedules/tests.rs)
 and [Script execution](../../src/infrastructure/adapters/tests/script_execution.rs)
 when changing trigger handling.
 
 ## Workflow triggers
+
+New workflows and renames follow Deployment naming rules (1–64 ASCII
+letters, digits, dots, hyphens or underscores, starting with a letter or digit).
+Unchanged saved names remain valid for execution. Empty new workflows cannot
+be saved and the designer waits for interaction before showing step errors.
 
 A saved personal workflow allows manual runs and at most one optional
 automatic trigger. Enabling automation requires Automated Operations.
@@ -114,6 +172,23 @@ Core checks the saved revision, permissions and native target preconditions befo
 consuming the request key in the run insert transaction. A refused start,
 including a busy target at admission, creates no run. A committed request
 survives a restart without creating a second run.
+
+### Blocked automatic starts
+
+If Core permanently refuses a queued request, it records a timestamp and
+one safe reason category while consuming the matching request and revision
+in the same transaction. The workflow list shows **Automatic start blocked**
+under **Trigger**. Opening it shows the time, a short explanation and a
+link to review the workflow. The last run and run history stay unchanged.
+The catalog applies the current owner's normal resource visibility checks.
+It never includes native error text, Script output or event payloads.
+
+Metadata edits and manual starts preserve the diagnostic. An execution
+change, pausing automation or deleting the workflow clears it. Accepting
+the next automatic run clears it in the admission transaction, even if a
+step later fails. Core invalidates the owner's catalog after commit.
+Duplicate requests, skipped occurrences during an active run, ineligible
+schedules and transient storage failures do not record a refusal.
 
 [Trigger validation](../../src/features/workflows/src/service/triggers.rs)
 covers invalid combinations and schedules. The [PostgreSQL regression](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs)

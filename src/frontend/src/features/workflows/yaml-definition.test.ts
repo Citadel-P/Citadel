@@ -1,13 +1,26 @@
+import { graphState, initialGraph } from './designer';
 import {
   AlertType,
   WorkflowCondition,
   WorkflowEventOutcome,
   type WorkflowDefinitionView,
 } from '@/api/generated/api.types';
-import { dependencyCompletions, earlierSteps, readWorkflowYaml, workflowYaml, type Catalog } from './yaml-definition';
+import {
+  dependencyCompletions,
+  earlierSteps,
+  inputCompletions,
+  readWorkflowYaml,
+  stackSuggestions,
+  workflowYaml,
+  type Catalog,
+} from './yaml-definition';
 
 const catalog: Catalog = {
   stacks: [{ label: 'Example', value: 'stack-id' }],
+  actionStacks: [
+    { label: 'Worker · Local', name: 'Worker', value: 'worker-id' },
+    { label: 'Example', value: 'stack-id' },
+  ],
   policies: [{ label: 'Files', value: 'policy-id' }],
   deployments: [{ label: 'Demo · Local', value: 'deployment-id' }],
   scripts: [{ label: 'Verify', value: 'script-id' }],
@@ -52,7 +65,7 @@ it('round trips the visual graph, layout and trigger without importing a workflo
 
 it('supports a concise chain with named targets and schedules', () => {
   const result = readWorkflowYaml(
-    `name: Stack rollout
+    `name: Stack-rollout
 stack: Example
 backupPolicy: Files
 schedule: {cron: "0 2 * * *", timeZone: UTC}
@@ -89,6 +102,9 @@ alerts: {failure: Oops}
 });
 
 it.each([
+  ['name: Two words', 'workflow name'],
+  ['name: -invalid', 'workflow name'],
+  ['name: ' + 'x'.repeat(65), 'workflow name'],
   ['name: "bad\\u0085name"', 'workflow name'],
   ['name: Valid\ndescription: "bad\\0value"', 'description'],
 ])('rejects invalid metadata at the affected YAML field (%s)', (metadata, field) => {
@@ -247,4 +263,153 @@ it('completes one dependency without replacing or repeating siblings', () => {
   expect(dependencyCompletions(previous, false, '["api", ', '')).toEqual([
     { offset: 8, label: 'worker', insertText: '"worker"]' },
   ]);
+});
+
+it('round trips Stack lifecycle steps without requiring a protected Stack or a policy', () => {
+  const source = `name: Maintenance
+steps:
+  - stackAction: {stack: Worker, action: Stop}
+  - delay: 30
+  - stackAction:
+      stack: Worker
+      action: Start`;
+  const result = readWorkflowYaml(source, draft, catalog);
+  expect(result.targets).toMatchObject({ stacks: false, stackActions: true });
+  const definition = result.definition!;
+  expect(definition.nodes).toEqual([
+    { kind: 'StackAction', stackId: 'worker-id', action: 'Stop' },
+    { kind: 'Delay', seconds: 30 },
+    { kind: 'StackAction', stackId: 'worker-id', action: 'Start' },
+  ]);
+  expect(definition.stackId).toBeUndefined();
+  expect(definition.backupPolicyId).toBeUndefined();
+  const yaml = workflowYaml(definition, catalog);
+  expect(yaml).toContain('stack: worker-id # Worker · Local');
+  expect(readWorkflowYaml(yaml, draft, catalog).definition).toEqual(definition);
+  expect(readWorkflowYaml(source.replace('action: Start', 'action: Delete'), draft, catalog).issue?.message).toMatch(
+    /Stack action/,
+  );
+  expect(readWorkflowYaml(source, draft, { ...catalog, actionStacks: [] }).issue?.message).toMatch(/available Stack/);
+});
+
+it('keeps lifecycle suggestions separate from the backup Stack and rejects conflicting targets', () => {
+  const source = `name: Maintenance
+stack: Example
+backupPolicy: Files
+steps:
+  - backup: true
+  - stackAction:
+      stack:
+      action: Restart`;
+  expect(stackSuggestions(source, 2, catalog)).toEqual(catalog.stacks);
+  expect(stackSuggestions(source, 7, catalog)).toEqual([catalog.actionStacks[0]]);
+  expect(readWorkflowYaml(source.replace('stack:\n', 'stack: Example\n'), draft, catalog).issue).toMatchObject({
+    lineNumber: 6,
+    message: expect.stringMatching(/different Stack/),
+  });
+  expect(readWorkflowYaml(source.replace('stack:\n', 'stack: Worker\n'), draft, catalog).definition).toBeDefined();
+});
+
+const scriptCatalog: Catalog = {
+  ...catalog,
+  scripts: [
+    { value: 'source', label: 'Collect', contract: { inputs: {}, outputs: { tag: 'string' } } },
+    {
+      value: 'sink',
+      label: 'Publish',
+      contract: {
+        inputs: { tag: 'string', enabled: 'boolean', count: 'number', names: 'string[]' },
+        outputs: {},
+        defaults: ['enabled', 'count', 'names'],
+      },
+    },
+  ],
+};
+const boundYaml = [
+  'name: Publish',
+  'steps:',
+  '  - id: collect',
+  '    script: Collect',
+  '  - id: other',
+  '    deployment: deployment-id',
+  '    needs: []',
+  '  - id: wait',
+  '    delay: 1',
+  '    needs: [collect]',
+  '  - script: Publish',
+  '    needs: [wait]',
+  '    inputs:',
+  '      tag: ${{steps.collect.outputs.tag}}',
+  '      count: ${{ steps.wait.outputs.seconds }}',
+  '      enabled: false',
+  '      names: [one, two]',
+].join('\n');
+
+it('preserves public inputs through the visual graph, YAML and workflow activity', () => {
+  const { definition } = readWorkflowYaml(boundYaml, draft, scriptCatalog);
+  expect(definition?.graph?.[3].inputs).toEqual({
+    tag: '${{steps.collect.outputs.tag}}',
+    count: '${{ steps.wait.outputs.seconds }}',
+    enabled: false,
+    names: ['one', 'two'],
+  });
+  const graph = graphState(initialGraph(definition!.nodes, undefined, undefined, definition!.graph!)).graph;
+  expect(graph).toEqual(definition?.graph);
+  expect(workflowYaml(definition!, scriptCatalog, 'activity')).toContain('${{steps.collect.outputs.tag}}');
+  const yaml = workflowYaml(definition!, scriptCatalog);
+  expect(readWorkflowYaml(yaml, draft, scriptCatalog).definition).toEqual(definition);
+});
+
+it.each([
+  ['${{steps.collect.outputs.tag}}', '${{ steps.other.outputs.deploymentId }}', /upstream/],
+  ['${{steps.collect.outputs.tag}}', '${{ steps.collect.outputs.logs }}', /upstream/],
+  ['${{steps.collect.outputs.tag}}', '${{ steps.wait.outputs.seconds }}', /requires string/],
+  ['${{steps.collect.outputs.tag}}', 'v-${{ steps.collect.outputs.tag }}', /entire value/],
+  ['${{steps.collect.outputs.tag}}', 'password=example', /public/],
+  ['tag: ${{steps.collect.outputs.tag}}', '', /Provide a value/],
+  ['tag:', 'unknown:', /does not declare/],
+  ['[one, two]', '[one, 2]', /list/],
+  ['[one, two]', '["' + 'a'.repeat(4097) + '"]', /4 KiB/],
+  ['delay: 1', 'delay: 1\n    inputs: {x: 2}', /does not accept inputs/],
+])('rejects invalid Script bindings in case %#', (from, to, reason) => {
+  const result = readWorkflowYaml(boundYaml.replace(from, to), draft, scriptCatalog);
+  expect(result.issue?.message).toMatch(reason);
+});
+
+it('offers only unused Script input names and type-compatible upstream outputs', () => {
+  const keys = inputCompletions(boundYaml, 14, '      t', scriptCatalog);
+  expect(keys?.map((k) => k.label)).toEqual(['tag']);
+  const sources = inputCompletions(boundYaml, 14, '      tag: ', scriptCatalog);
+  expect(sources?.map((s) => s.insertText)).toEqual([
+    '${{ steps.collect.outputs.scriptRunId }}',
+    '${{ steps.collect.outputs.tag }}',
+  ]);
+  expect(inputCompletions(boundYaml, 11, '    script: ', scriptCatalog)).toBeUndefined();
+});
+
+it('accepts a backup snapshot list and omits Script inputs that have defaults', () => {
+  const source = [
+    'name: Backup',
+    'stack: Example',
+    'backupPolicy: Files',
+    'steps:',
+    '  - id: snapshot',
+    '    backup: true',
+    '  - script: Publish',
+    '    inputs:',
+    '      tag: nightly',
+    '      names: ${{ steps.snapshot.outputs.snapshotIds }}',
+  ].join('\n');
+  expect(readWorkflowYaml(source, draft, scriptCatalog).definition?.graph?.[1].inputs).toEqual({
+    tag: 'nightly',
+    names: '${{ steps.snapshot.outputs.snapshotIds }}',
+  });
+});
+
+it('bounds encoded input maps per step and across the full workflow', () => {
+  const block = '  - script: Publish\n    inputs:\n      tag: ' + 'é'.repeat(2048) + '\n';
+  const base = 'name: Publish\nsteps:\n';
+  const large = block + '      names: [' + 'a'.repeat(4096) + ']';
+  expect(readWorkflowYaml(base + large, draft, scriptCatalog).issue?.message).toContain('8 KiB');
+  expect(readWorkflowYaml(base + block.repeat(8), draft, scriptCatalog).issue?.message).toContain('32 KiB');
 });

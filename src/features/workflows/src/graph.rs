@@ -12,6 +12,8 @@ pub enum Condition {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowLink {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub inputs: citadel_primitives::parameters::ParameterValues,
     pub id: String,
     pub needs: Vec<String>,
     pub condition: Condition,
@@ -49,6 +51,10 @@ pub struct StepState {
     pub resume_at: Option<DateTime<Utc>>,
     pub next_check: Option<DateTime<Utc>>,
     pub within_health_window: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<crate::StepOutput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<crate::StepErrorCode>,
 }
 
 impl Definition {
@@ -56,6 +62,7 @@ impl Definition {
         if self.graph.is_empty() {
             return (0..self.nodes.len())
                 .map(|i| WorkflowLink {
+                    inputs: Default::default(),
                     id: format!("step-{}", i + 1),
                     needs: if i == 0 {
                         vec![]
@@ -86,6 +93,7 @@ impl Definition {
         let mut waits = [None::<u32>; 32];
         let mut stack_parent = None;
         let mut window = 0;
+        let mut input_bytes = 0;
         let mut skipped_on_success = 0_u32;
         for (i, link) in links.iter().enumerate() {
             if !(1..=64).contains(&link.id.len())
@@ -120,6 +128,10 @@ impl Definition {
                 }
                 waits[i] = waits[i].max(waits[j]);
             }
+            input_bytes += link.validate_inputs(self.nodes[i], &links[..i], ancestors[i])?;
+            if input_bytes > 32 * 1024 {
+                return Err(Invalid("Limit input settings to 32 KiB per workflow."));
+            }
             // A join can have a successful deployment path but also depend
             // on a failure handler that is skipped when every action succeeds.
             if link.condition == Condition::Failure
@@ -128,14 +140,20 @@ impl Definition {
                 skipped_on_success |= 1 << i;
             }
             match self.nodes[i] {
-                Node::Script { .. } => {
+                Node::Script { .. } | Node::StackAction { .. } | Node::Deployment { .. } => {
                     if self.nodes[..i]
                         .iter()
                         .enumerate()
-                        .any(|(j, n)| *n == self.nodes[i] && ancestors[i] & (1 << j) == 0)
+                        .any(|(j, n)| n.same_target(self.nodes[i]) && ancestors[i] & (1 << j) == 0)
                     {
                         return Err(Invalid(
-                            "Connect repeated uses of the same Script in sequence.",
+                            if matches!(self.nodes[i], Node::StackAction { .. }) {
+                                "Connect changes to the same Stack in sequence."
+                            } else if matches!(self.nodes[i], Node::Deployment { .. }) {
+                                "Connect repeated changes to the same Deployment in sequence."
+                            } else {
+                                "Connect repeated uses of the same Script in sequence."
+                            },
                         ));
                     }
                 }
@@ -194,7 +212,6 @@ impl Definition {
                     }
                     stack_parent = Some(i);
                 }
-                _ => {}
             }
         }
         Ok(window)
@@ -221,6 +238,8 @@ impl Definition {
                 reason: None,
                 resume_at: None,
                 next_check: None,
+                output: None,
+                error_code: None,
                 within_health_window: window & (1 << i) != 0,
             })
             .collect())

@@ -201,6 +201,7 @@ async fn real_script_execution_persists_results_and_retries_failure_notification
             name: format!("real-deno-{}", Uuid::now_v7()),
             description: None,
             code: code.into(),
+            contract: Default::default(),
             default_args_json: Some("{}".into()),
             enabled: true,
             schedule_enabled: false,
@@ -434,4 +435,123 @@ async fn real_script_execution_persists_results_and_retries_failure_notification
     script_tasks.drain(Duration::from_secs(10)).await.unwrap();
     http.await.unwrap();
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_EXECUTION_DATABASE_URL and CITADEL_DENO_PATH"]
+async fn real_script_outputs_are_validated_separately_from_logs() {
+    let url = std::env::var("CITADEL_EXECUTION_DATABASE_URL").unwrap();
+    MigrationRunner::migrate(&url).await.unwrap();
+    let pool = PgPoolOptions::new()
+        .max_connections(4)
+        .connect(&url)
+        .await
+        .unwrap();
+    let actor = ActorId::new(Uuid::now_v7());
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'System')")
+        .bind(actor.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let store = Arc::new(PostgresScriptRepository::new(pool));
+    let directory = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let tasks = citadel_runtime::DynamicTasks::new(shutdown.clone());
+    let service = ScriptService::new(
+        Arc::new(citadel_processes::SystemProcess),
+        Arc::new(
+            citadel_adapters::filesystem::script_workspace::LocalScriptWorkspace::new(
+                tasks.clone(),
+            ),
+        ),
+        Arc::new(script_support::Tasks(tasks)),
+        shutdown.clone(),
+        store.clone(),
+        Arc::new(Tokens(actor)),
+        ScriptRuntimeConfig {
+            deno_path: std::env::var_os("CITADEL_DENO_PATH").unwrap(),
+            work_root: directory.path().into(),
+            internal_base_url: "http://127.0.0.1:1".into(),
+            maximum_log_bytes: 4096,
+            stale_after: Duration::from_secs(600),
+        },
+    );
+    for (code, expected) in [
+        (
+            "const URL = 'local'; run.setOutput('labels', [args.message, args.prefix]);",
+            "Succeeded",
+        ),
+        (
+            "run.setOutput('labels', args.message as unknown as string[]);",
+            "Failed",
+        ),
+        (
+            "run.setOutput('labels', [__citadelToken as string]);",
+            "Failed",
+        ),
+        (
+            "if (false) run.setOutput('labels', ['unused']);",
+            "Succeeded",
+        ),
+    ] {
+        let mut input: ScriptConfiguration = serde_json::from_value(json!({
+            "name":format!("outputs-{}",Uuid::now_v7()), "code":code,
+            "contract":{"inputs":{"message":"string","prefix":"string"}},
+            "defaultArgsJson":r#"{"prefix":"default"}"#,
+            "enabled":true,"scheduleEnabled":false,"alertOnFailure":false,"timeoutSeconds":10
+        }))
+        .unwrap();
+        input.validate(actor).unwrap();
+        let script = store.create(actor, &input).await.unwrap();
+        let queued = store
+            .enqueue(
+                actor,
+                script.id,
+                "Manual",
+                &json!({"message":"published"}),
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(service.process_one(&shutdown).await.unwrap());
+        let run = store.get_run(script.id, queued.id).await.unwrap();
+        assert_eq!(run.status.as_str(), expected, "{:?}", run.error_message);
+        assert_eq!(
+            run.contract.outputs["labels"],
+            citadel_scripts::ScriptValueType::Strings
+        );
+        if expected == "Succeeded" && !code.contains("if (false)") {
+            assert_eq!(run.outputs["labels"], json!(["published", "default"]));
+            let current = store.get(script.id).await.unwrap();
+            let draft = citadel_scripts::ScriptDraft {
+                code: "run.setOutput('verified', true)".into(),
+                expected_row_version: current.row_version,
+            };
+            let test = store
+                .enqueue_with_draft(
+                    actor,
+                    script.id,
+                    "Test",
+                    &json!({"message":"draft"}),
+                    None,
+                    Some(&draft),
+                )
+                .await
+                .unwrap();
+            assert!(service.process_one(&shutdown).await.unwrap());
+            let result = store.get_run(script.id, test.id).await.unwrap();
+            assert_eq!(result.outputs["verified"], json!(true));
+            assert!(!result.contract.outputs.contains_key("labels"));
+            assert_eq!(
+                store.get(script.id).await.unwrap().contract,
+                current.contract
+            );
+        } else {
+            assert!(run.outputs.is_empty());
+        }
+        let logs = run.logs.unwrap_or_default();
+        assert!(!logs.contains("published"));
+        assert!(!logs.contains(RUN_TOKEN));
+        assert!(!directory.path().join(run.id.to_string()).exists());
+    }
 }

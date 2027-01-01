@@ -27,6 +27,11 @@ pub trait ScriptRepository: Send + Sync {
         tags: &'a [String],
         owner: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Vec<crate::ScriptSummary>, ScriptError>>;
+    /// The caller authorizes every distinct target before this read.
+    fn execution_specs<'a>(
+        &'a self,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<std::collections::BTreeMap<Uuid, ScriptExecutionSpec>, ScriptError>>;
     fn get<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<Script, ScriptError>>;
     fn update<'a>(
         &'a self,

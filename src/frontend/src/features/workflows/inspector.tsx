@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Copy, Ellipsis, Play, Trash2, Unlink, X } from 'lucide-react';
+import { Link } from 'react-router';
+import { ExternalLink, ArrowLeft, ArrowRight, Copy, Ellipsis, Play, Trash2, Unlink, X } from 'lucide-react';
 import { WorkflowCondition } from '@/api/generated/api.types';
 import {
   DropdownMenu,
@@ -12,8 +13,47 @@ import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Input } from '@/components/ui/input';
 import { type Designer, canConnect, connect, disconnect, isLinear, remove, reorder, startId } from './designer';
-import { registry, singleton, describe, nodeTarget, maxDelay, maxSteps, type Labels } from './nodes';
+import {
+  registry,
+  singleton,
+  describe,
+  nodeTarget,
+  inputOption,
+  type ScriptOption,
+  nodeTitle,
+  stackActions,
+  isStackAction,
+  maxDelay,
+  maxSteps,
+  type Labels,
+} from './nodes';
 import { StepPicker } from './step-picker';
+import { StepInputs } from './step-inputs';
+
+function ScriptInputsHelp({ script }: { script: ScriptOption }) {
+  return (
+    <div className="space-y-1.5">
+      <span className="font-medium">Inputs</span>
+      <p className="text-xs text-muted-foreground">
+        This Script has no configured inputs.{' '}
+        {script.canWrite ? (
+          <>Configure and save inputs in the Script to use values from earlier steps.</>
+        ) : (
+          'Ask a Script editor to configure inputs before linking step outputs.'
+        )}
+      </p>
+      {script.canWrite && (
+        <Link
+          className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+          to={'/scripts/edit/' + script.value + '/?section=script#config'}
+          target="_blank"
+          rel="noopener noreferrer">
+          Configure Script inputs <ExternalLink className="size-3" />
+        </Link>
+      )}
+    </div>
+  );
+}
 
 export function Inspector({
   editor,
@@ -32,15 +72,21 @@ export function Inspector({
   const startTitle = labels.trigger ?? 'Manual start';
   const spec = node && registry[node.kind];
   const target = node && nodeTarget(node);
+  const option = node && !targets.issue && inputOption(node, targets.options);
   const backup = steps.find((s) => s.node?.kind === 'Backup');
-  const { Icon, title } = spec ?? { Icon: Play, title: startTitle };
+  const actionStacks =
+    node?.kind === 'StackAction'
+      ? targets.options.actionStacks.filter((s) => s.value !== backup?.backup?.stackId)
+      : undefined;
+  const Icon = spec?.Icon ?? Play;
+  const title = node ? nodeTitle(node) : startTitle;
   const index = ordered.indexOf(selected);
   const previous = steps.filter((s) => selected.inputs.includes(s.id));
 
   const dependency = (step: typeof selected) => {
     const number = ordered.indexOf(step);
     return step.node
-      ? (number > 0 ? number + '. ' : '') + registry[step.node.kind].title + ' · ' + describe(step.node, labels)
+      ? (number > 0 ? number + '. ' : '') + nodeTitle(step.node) + ' · ' + describe(step.node, labels)
       : startTitle;
   };
   const available = steps.filter((s) => canConnect(steps, s.id, id));
@@ -106,20 +152,52 @@ export function Inspector({
           </span>
         </div>
       )}
+      {node?.kind === 'StackAction' && (
+        <div className="space-y-1.5">
+          <span>Action</span>
+          <SelectField
+            aria-label="Action"
+            value={node.action}
+            placeholder="Choose an action"
+            selectableLabel={false}
+            allLabel="Stack actions"
+            options={stackActions}
+            onChange={(action) => {
+              if (isStackAction(action)) configure({ ...node, action });
+            }}
+          />
+        </div>
+      )}
       {target && (
         <div className="space-y-1.5">
           <span>{target.spec.label}</span>
           <SelectField
             aria-label={target.spec.label}
             value={target.id}
-            options={targets.options[target.spec.catalog]}
+            options={actionStacks ?? targets.options[target.spec.catalog]}
+            disabled={actionStacks?.length === 0}
             selectableLabel={false}
             placeholder={'Choose a ' + target.spec.label}
             allLabel={target.spec.allLabel}
-            onChange={(id) => configure(target.spec.select(id))}
+            onChange={(id) => configure(target.select(id))}
           />
-          <p className="text-xs text-muted-foreground">{target.spec.help}</p>
+          {!option && (
+            <p className="text-xs text-muted-foreground">
+              {actionStacks?.length === 0 && !targets.issue
+                ? backup?.backup?.stackId
+                  ? 'No other Stacks available. The backup Stack is reserved for protected steps.'
+                  : 'No eligible Stacks. You need Execute access to a deployed Standalone Stack.'
+                : target.spec.help}
+            </p>
+          )}
         </div>
+      )}
+      {option && target && (
+        <StepInputs
+          editor={editor}
+          defaultLabel={'Use ' + target.spec.label + ' default'}
+          empty={node?.kind === 'Script' && <ScriptInputsHelp script={option} />}
+        />
       )}
       {node && (
         <>
@@ -220,7 +298,7 @@ export function StepActions({
 }) {
   const { ordered, steps, update } = editor;
   if (!step.node) return null;
-  const title = registry[step.node.kind].title;
+  const title = nodeTitle(step.node);
   const index = ordered.indexOf(step);
   return (
     <>

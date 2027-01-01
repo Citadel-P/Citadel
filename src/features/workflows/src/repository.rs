@@ -32,18 +32,26 @@ pub trait WorkflowDefinitions: Send + Sync {
     fn remove(&self, actor: ActorId, id: Uuid, version: i64) -> ResultOf<'_, ()>;
 }
 pub trait WorkflowRepository: WorkflowDefinitions + crate::WorkflowTriggers {
-    fn script_status(
+    fn stack_state_status<'a>(
+        &'a self,
+        actor: ActorId,
+        run: Uuid,
+        index: i32,
+        target: Uuid,
+        operation: &'a str,
+    ) -> ResultOf<'a, Option<crate::Outcome>>;
+    fn script_result(
         &self,
         actor: ActorId,
         script: Uuid,
         run: Uuid,
-    ) -> ResultOf<'_, Option<crate::Outcome>>;
-    fn deployment_status<'a>(
+    ) -> ResultOf<'_, Option<crate::Completion>>;
+    fn deployment_result<'a>(
         &'a self,
         actor: ActorId,
         target: Uuid,
         operation: &'a str,
-    ) -> ResultOf<'a, Option<crate::Outcome>>;
+    ) -> ResultOf<'a, Option<crate::Completion>>;
     fn insert_plan(
         &self,
         id: Uuid,
@@ -70,6 +78,13 @@ pub trait WorkflowRepository: WorkflowDefinitions + crate::WorkflowTriggers {
         admin: bool,
         run_id: Option<Uuid>,
         active_stack_id: Option<Uuid>,
+    ) -> ResultOf<'_, Vec<Run>>;
+    /// Read-only summaries omit graph, step outputs and snapshot evidence.
+    fn summaries(
+        &self,
+        actor: ActorId,
+        admin: bool,
+        definition: Option<Uuid>,
     ) -> ResultOf<'_, Vec<Run>>;
     fn definition_runs(&self, actor: ActorId, admin: bool, id: Uuid) -> ResultOf<'_, Vec<Run>>;
     fn cancel(&self, actor: ActorId, id: Uuid) -> ResultOf<'_, Run>;

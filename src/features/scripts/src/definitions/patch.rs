@@ -15,6 +15,8 @@ pub struct UpdateScriptInput {
     #[serde(default)]
     pub code: FieldUpdate<String>,
     #[serde(default)]
+    pub contract: FieldUpdate<crate::ScriptContract>,
+    #[serde(default)]
     pub default_args_json: FieldUpdate<Option<String>>,
     #[serde(default)]
     pub enabled: FieldUpdate<bool>,
@@ -98,6 +100,7 @@ impl UpdateScriptInput {
             name: current.name,
             description: self.description.apply(current.description),
             code: self.code.apply(current.code),
+            contract: self.contract.apply(current.contract),
             default_args_json: self
                 .default_args_json
                 .apply(Some(current.default_args_json)),
@@ -134,6 +137,7 @@ mod tests {
             name: "script".into(),
             description: Some("description".into()),
             code: "original".into(),
+            contract: Default::default(),
             default_args_json: "{}".into(),
             enabled: true,
             schedule_enabled: true,

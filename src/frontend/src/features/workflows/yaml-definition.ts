@@ -1,4 +1,4 @@
-import { Document, LineCounter, Scalar, isMap, isNode, isSeq, parseDocument } from 'yaml';
+import { Document, LineCounter, Scalar, isMap, isNode, isScalar, isSeq, parseDocument } from 'yaml';
 import {
   AlertType,
   WorkflowCondition,
@@ -7,13 +7,19 @@ import {
 } from '@/api/generated/api.types';
 import { checkCron, checkParallelism, validateName, validateDescription } from './config';
 import { coordinateLimit, initialGraph } from './designer';
+import { upstreamOutputs } from './bindings';
 import {
   linearGraph,
+  isStackAction,
   stepIssues,
   type Node,
   type WorkflowLink,
   registry,
   nodeTarget,
+  inputTarget,
+  inputOption,
+  stepContracts,
+  type ScriptOption,
   maxSteps,
   defaultParallelism,
 } from './nodes';
@@ -21,7 +27,9 @@ import {
 export const maxYamlBytes = 64 * 1024;
 const parseOptions = { prettyErrors: false, stringKeys: true, resolveKnownTags: false };
 type Option = { label: string; value: string; name?: string; type?: AlertType; stackId?: string; stackIds?: string[] };
-export type Catalog = Record<'scripts' | 'deployments' | 'stacks' | 'policies' | 'rules', Option[]>;
+export type Catalog = Record<'deployments' | 'stacks' | 'actionStacks' | 'policies' | 'rules', Option[]> & {
+  scripts: (ScriptOption & Option)[];
+};
 const alertTypes = {
   success: AlertType.WorkflowSucceeded,
   failure: AlertType.WorkflowFailed,
@@ -50,6 +58,31 @@ export function activeStack(source: string, catalog: Catalog) {
     return resolve(stack, 'stack', catalog.stacks);
   } catch {
     return;
+  }
+}
+
+// Root stack and stackAction.stack use different permissions. Check the
+// actual key location so indentation and partially edited values are safe.
+export function stackSuggestions(source: string, line: number, catalog: Catalog) {
+  if (source.length > maxYamlBytes) return [];
+  try {
+    const lines = new LineCounter();
+    const doc = parseDocument(source, { ...parseOptions, lineCounter: lines });
+    const steps = doc.get('steps', true);
+    if (isSeq(steps)) {
+      for (const step of steps.items.slice(0, maxSteps)) {
+        const action = isMap(step) && step.get(registry.StackAction.yaml, true);
+        if (!isMap(action)) continue;
+        const key = action.items.find((item) => isScalar(item.key) && item.key.value === 'stack')?.key;
+        if (isNode(key) && key.range && lines.linePos(key.range[0]).line === line) {
+          const protectedId = activeStack(source, catalog);
+          return catalog.actionStacks.filter((s) => s.value !== protectedId);
+        }
+      }
+    }
+    return catalog.stacks;
+  } catch {
+    return [];
   }
 }
 
@@ -120,6 +153,14 @@ export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog, mode
     return value;
   }
   function action(node: Node) {
+    if (node.kind === 'StackAction') {
+      return {
+        [registry.StackAction.yaml]: {
+          stack: reference(node.stackId, catalog.actionStacks) ?? '',
+          action: node.action,
+        },
+      };
+    }
     const target = nodeTarget(node);
     if (target) return { [target.spec.yaml]: reference(target.id, catalog[target.spec.catalog]) ?? '' };
     return { [registry[node.kind].yaml]: node.kind === 'Delay' ? node.seconds : true };
@@ -142,6 +183,7 @@ export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog, mode
       steps: def.nodes.map((node, i) => ({
         id: graph[i].id,
         ...action(node),
+        inputs: graph[i].inputs,
         needs: graph[i].needs,
         condition: graph[i].condition === WorkflowCondition.Success ? undefined : graph[i].condition,
         at: positions?.[i + 1],
@@ -203,6 +245,11 @@ function readAction(step: Record<string, unknown>, catalog: Catalog): Node {
   if (present.length !== 1) throw new Error('Choose exactly one action per step.');
   const spec = present[0];
   const value = step[spec.yaml];
+  if (spec.input === 'lifecycle') {
+    const { stack, action } = object(value, ['stack', 'action']);
+    if (!isStackAction(action)) throw new Error('Choose Start, Stop, Restart, Pause or Resume for the Stack action.');
+    return { kind: 'StackAction', stackId: resolve(stack, 'Stack', catalog.actionStacks), action };
+  }
   if (spec.input === 'target') return spec.select(resolve(value, spec.yaml, catalog[spec.catalog]));
   if (spec.input === 'seconds') {
     if (typeof value !== 'number') throw new Error('Specify a delay in seconds.');
@@ -212,7 +259,82 @@ function readAction(step: Record<string, unknown>, catalog: Catalog): Node {
   return { ...spec.initial };
 }
 
-export type YamlTargets = { stacks: boolean; scripts: boolean; deployments: boolean; rules: boolean };
+function readLink(step: Record<string, unknown>, graph: WorkflowLink[]): WorkflowLink {
+  const i = graph.length;
+  const id = step.id === undefined ? 'step-' + (i + 1) : text(step.id, 'id');
+  const needs = step.needs === undefined ? (i ? [graph[i - 1].id] : []) : step.needs;
+  if (!Array.isArray(needs) || !needs.every((v) => typeof v === 'string'))
+    throw new Error('Use a list of step IDs for needs.');
+  const condition = step.condition === undefined ? WorkflowCondition.Success : step.condition;
+  if (
+    condition !== WorkflowCondition.Success &&
+    condition !== WorkflowCondition.Failure &&
+    condition !== WorkflowCondition.Always
+  )
+    throw new Error('Choose Success, Failure or Always for condition.');
+  return { id, needs, condition };
+}
+
+// Probe the exact mapping under the cursor. An input may have the same name
+// as a resource key (for example "stack") and must take precedence there.
+export function inputCompletions(source: string, line: number, prefix: string, catalog: Catalog) {
+  const match = /^(\s+)(\w*)(?:(:[ \t]*)(.*))?$/.exec(prefix);
+  if (!match || source.length > maxYamlBytes || !source.includes('inputs:')) return;
+  const [, indent, key, separator] = match;
+  const lines = source.split(/\r?\n/);
+  const marker = '__citadel_input_cursor__';
+  lines[line - 1] = indent + marker + ': null';
+  try {
+    const doc = parseDocument(lines.join('\n'), parseOptions);
+    const steps = doc.get('steps', true);
+    if (!isSeq(steps) || steps.items.length > maxSteps) return;
+    const index = steps.items.findIndex((step) => {
+      const inputs = isMap(step) && step.get('inputs', true);
+      return isMap(inputs) && inputs.has(marker);
+    });
+    if (index < 0) return;
+    const rows = doc.toJS({ maxAliasCount: 0 }).steps.slice(0, index + 1) as Record<string, unknown>[];
+    const current = rows[index];
+    const node = readAction(current, catalog);
+    const declared = inputOption(node, catalog)?.contract?.inputs;
+    if (!declared) return [];
+    if (!separator) {
+      return Object.entries(declared)
+        .filter(([name]) => !Object.hasOwn(current.inputs as object, name))
+        .map(([name, type]) => ({
+          start: indent.length + 1,
+          label: name,
+          insertText: name + ': ',
+          detail: registry[node.kind].title + ' input · ' + type,
+        }));
+    }
+    if (!Object.hasOwn(declared, key)) return [];
+    const graph: WorkflowLink[] = [];
+    const nodes = rows.map((row) => {
+      graph.push(readLink(row, graph));
+      return readAction(row, catalog);
+    });
+    return upstreamOutputs(nodes, graph, index, stepContracts(nodes, catalog))
+      .filter((source) => source.type === declared[key])
+      .map(({ value, id, field, type }) => ({
+        start: indent.length + key.length + separator.length + 1,
+        label: id + ' · ' + field,
+        insertText: value,
+        filterText: value,
+        detail: 'Step output · ' + type,
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export type YamlTargets = {
+  stacks: boolean;
+  stackActions?: boolean;
+  scripts: boolean;
+  deployments: boolean;
+  rules: boolean;
+};
 
 export function yamlDocument(draft: WorkflowDefinitionView, catalog: Catalog, edits?: string) {
   const initial = workflowYaml(draft, catalog);
@@ -249,13 +371,14 @@ export function readWorkflowYaml(
     const includes = (key: string) => steps.some((step) => step && Object.hasOwn(step, key));
     targets = {
       stacks: root.stack !== undefined || root.backupPolicy !== undefined || includes(registry.Backup.yaml),
+      ...(includes(registry.StackAction.yaml) && { stackActions: true }),
       scripts: root.event !== undefined || includes(registry.Script.yaml),
       deployments: includes(registry.Deployment.yaml),
       rules: root.alerts !== undefined,
     };
     mark('name');
     const name = text(root.name, 'name');
-    const nameError = validateName(name);
+    const nameError = draft.version > 0 && name === draft.name ? null : validateName(name);
     if (nameError) throw new Error(nameError);
     const def: WorkflowDefinitionView = { id: draft.id, version: draft.version, name, nodes: [] };
     mark('description');
@@ -307,27 +430,19 @@ export function readWorkflowYaml(
     const points = [point(root.start)];
     for (const [i, value] of root.steps.entries()) {
       mark('steps', i);
-      const step = object(value, ['id', 'needs', 'condition', 'at', ...actions]);
-      const id = step.id === undefined ? 'step-' + (i + 1) : text(step.id, 'id');
-      const needs = step.needs === undefined ? (i ? [graph[i - 1].id] : []) : step.needs;
-      if (!Array.isArray(needs) || !needs.every((v) => typeof v === 'string'))
-        throw new Error('Use a list of step IDs for needs.');
-      const condition = step.condition === undefined ? WorkflowCondition.Success : step.condition;
-      if (
-        condition !== WorkflowCondition.Success &&
-        condition !== WorkflowCondition.Failure &&
-        condition !== WorkflowCondition.Always
-      )
-        throw new Error('Choose Success, Failure or Always for condition.');
-      graph.push({ id, needs, condition });
+      const step = object(value, ['id', 'needs', 'condition', 'at', 'inputs', ...actions]);
+      const link = readLink(step, graph);
+      const node = readAction(step, catalog);
+      if (step.inputs !== undefined) {
+        mark('steps', i, 'inputs');
+        if (!inputTarget(node)) throw new Error('This step does not accept inputs.');
+        if (!isMap(doc.getIn(['steps', i, 'inputs'], true))) throw new Error('Provide a mapping of step inputs.');
+        const inputs = step.inputs as Record<string, unknown>;
+        if (Object.keys(inputs).length) link.inputs = inputs;
+      }
+      graph.push(link);
       points.push(point(step.at));
-      def.nodes.push(readAction(step, catalog));
-    }
-    const issues = stepIssues(def.nodes, undefined, graph, def.parallelism);
-    const index = issues.findIndex(Boolean);
-    if (index >= 0) {
-      mark('steps', index);
-      throw new Error(issues[index]);
+      def.nodes.push(node);
     }
     if (def.nodes.some((node) => node.kind === 'Backup')) {
       mark('stack');
@@ -337,6 +452,20 @@ export function readWorkflowYaml(
     } else if (root.stack !== undefined || root.backupPolicy !== undefined) {
       mark('stack');
       throw new Error('Add a backup step or remove stack and backupPolicy.');
+    }
+    const issues = stepIssues(
+      def.nodes,
+      undefined,
+      graph,
+      def.parallelism,
+      def.stackId,
+      stepContracts(def.nodes, catalog),
+    );
+    const index = issues.findIndex(Boolean);
+    if (index >= 0) {
+      if (graph[index].inputs) mark('steps', index, 'inputs');
+      else mark('steps', index);
+      throw new Error(issues[index]);
     }
     if (root.alerts !== undefined) {
       mark('alerts');

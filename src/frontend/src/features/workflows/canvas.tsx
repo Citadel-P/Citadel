@@ -34,7 +34,7 @@ import {
   Unlink,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { stepMime, stepKinds, Palette, StepPicker } from './step-picker';
+import { stepMime, actionMime, stepKinds, Palette, StepPicker } from './step-picker';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import {
@@ -52,7 +52,7 @@ import {
   remove,
   width,
 } from './designer';
-import { describe, type Labels, progress, registry, type Kind } from './nodes';
+import { describe, type Labels, progress, registry, type Kind, nodeTitle, isStackAction } from './nodes';
 import '@xyflow/react/dist/style.css';
 import './canvas.css';
 import { StepActions } from './inspector';
@@ -78,7 +78,8 @@ function Action({
   data: { step, label, active, detached, status, timing, startTitle, error, editor, leaf },
 }: NodeProps<Card>) {
   const [menu, setMenu] = useState(false);
-  const { Icon, title } = step.node ? registry[step.node.kind] : { Icon: Play, title: startTitle ?? 'Manual start' };
+  const Icon = step.node ? registry[step.node.kind].Icon : Play;
+  const title = step.node ? nodeTitle(step.node) : (startTitle ?? 'Manual start');
   return (
     <div
       title={error}
@@ -327,7 +328,7 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
     height,
     measured: { width, height },
     ariaLabel: step.node
-      ? ['Configure ' + registry[step.node.kind].title, errors.get(step.id)].filter(Boolean).join(' · ')
+      ? ['Configure ' + nodeTitle(step.node), errors.get(step.id)].filter(Boolean).join(' · ')
       : [startTitle, labels.trigger].filter(Boolean).join(' · '),
     data: {
       step,
@@ -350,7 +351,10 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
     const after = target?.dataset.after ?? edge?.source ?? target?.dataset.id;
     const before = target?.dataset.before ?? edge?.target ?? null;
     const { x, y } = flow.current.screenToFlowPosition({ x: event.clientX, y: event.clientY });
-    editor.add(registry[type].initial, after, { x: x - width / 2, y: y - height / 2 }, before);
+    const { initial } = registry[type];
+    const action = event.dataTransfer.getData(actionMime);
+    const node = initial.kind === 'StackAction' && isStackAction(action) ? { ...initial, action } : initial;
+    editor.add(node, after, { x: x - width / 2, y: y - height / 2 }, before);
   }
   function shortcut(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
@@ -415,7 +419,7 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
                 <span className="w-5 text-xs text-muted-foreground">{detached.includes(s) ? '–' : i || ''}</span>
                 {errors.has(s.id) && <CircleAlert className="size-4 text-destructive" aria-label="Needs attention" />}
                 <span className="min-w-0">
-                  <span className="block truncate">{s.node ? registry[s.node.kind].title : startTitle}</span>
+                  <span className="block truncate">{s.node ? nodeTitle(s.node) : startTitle}</span>
                   {s.node && (
                     <span className="block truncate text-xs font-normal text-muted-foreground">
                       {describe(s.node, labels)}
@@ -586,7 +590,7 @@ export function RunCanvas({
     const status =
       i === 0 ? 'Succeeded' : !definition ? nodeState(defaultNodes[i - 1].kind, run) : progress(i - 1, run);
     const startTitle = run.trigger && run.trigger !== 'Manual' ? run.trigger : 'Manual start';
-    const title = step.node ? registry[step.node.kind].title : startTitle;
+    const title = step.node ? nodeTitle(step.node) : startTitle;
     const label = step.node ? describe(step.node, labels) : '';
     return {
       id: step.id,

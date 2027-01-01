@@ -1,19 +1,41 @@
 import { Activity, Timer } from 'lucide-react';
-import { WorkflowCondition, type WorkflowDefinitionView, type WorkflowRunView } from '@/api/generated/api.types';
+import {
+  WorkflowCondition,
+  WorkflowStackAction,
+  type ScriptSummaryView,
+  type WorkflowDefinitionView,
+  type WorkflowRunView,
+} from '@/api/generated/api.types';
 import type { useNodeTargets } from './targets';
+import { bindingIssue, inputBytes, type StepContracts } from './bindings';
 import { resourceColor, categoryColors, type CategoryHue } from '@/components/custom/category-colors';
 import { CitadelIcons } from '@/lib/icons';
 
 export type Node = WorkflowDefinitionView['nodes'][number];
 export type Kind = Node['kind'];
 
-export const maxNameLength = 80;
+export function stackTargets(nodes: Node[] = [], protectedStackId?: string | null) {
+  const ids = new Set<string>();
+  if (protectedStackId) ids.add(protectedStackId);
+  for (const node of nodes) {
+    if (node.kind === 'StackAction' && node.stackId) ids.add(node.stackId);
+  }
+  return ids;
+}
+
+export const maxNameLength = 64;
+export const workflowNamePattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/;
 export const maxDescriptionLength = 1024;
 export const stepIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 export const maxSteps = 32;
 export const maxDelay = 86_400;
 export const defaultParallelism = 4;
 export const maxParallelism = 8;
+
+export const stackActions = Object.values(WorkflowStackAction);
+export function isStackAction(value: unknown): value is WorkflowStackAction {
+  return stackActions.some((action) => action === value);
+}
 
 export const stepGroups = ['Workloads', 'Data protection', 'Automation', 'Verification'] as const;
 
@@ -23,13 +45,23 @@ type NodeSpec<K extends Kind> = {
   title: string;
   Icon: typeof CitadelIcons.Stack;
   initial: Extract<Node, { kind: K }>;
-  yaml: Lowercase<K>;
+  yaml: K extends 'StackAction' ? 'stackAction' : Lowercase<K>;
   help: string;
 } & (
   | { input: 'backup' | 'seconds' | 'stack' }
   | {
+      input: 'lifecycle';
+      conflict: string;
+      catalog: 'actionStacks';
+      label: string;
+      allLabel: string;
+      unavailable: string;
+    }
+  | {
       input: 'target';
+      conflict: string;
       catalog: 'scripts' | 'deployments';
+      bindings?: true;
       label: string;
       allLabel: string;
       unavailable: string;
@@ -58,6 +90,21 @@ export const registry = {
     yaml: 'deploy',
     help: 'Apply the saved Stack configuration after a verified backup.',
   },
+  StackAction: {
+    group: 'Workloads',
+    color: resourceColor('stacks'),
+    title: 'Stack action',
+    Icon: CitadelIcons.Stack,
+    initial: { kind: 'StackAction', stackId: '', action: WorkflowStackAction.Start },
+    input: 'lifecycle',
+    yaml: 'stackAction',
+    catalog: 'actionStacks',
+    label: 'Stack',
+    conflict: 'controls this Stack',
+    allLabel: 'Deployed Standalone Stacks',
+    help: 'Control a deployed Standalone Stack without a backup or redeployment.',
+    unavailable: 'Choose a deployed Standalone Stack you have permission to control.',
+  },
   Health: {
     group: 'Verification',
     color: categoryColors.emerald,
@@ -77,9 +124,11 @@ export const registry = {
     input: 'target',
     yaml: 'script',
     catalog: 'scripts',
+    bindings: true,
     label: 'Script',
+    conflict: 'runs this Script',
     allLabel: 'Enabled Scripts',
-    help: 'Uses the saved code and default arguments.',
+    help: 'Uses the saved code and default arguments unless inputs are provided.',
     unavailable: 'This Script is unavailable. Choose an enabled Script you can execute.',
     select: (scriptId) => ({ kind: 'Script', scriptId }),
   },
@@ -93,6 +142,7 @@ export const registry = {
     yaml: 'deployment',
     catalog: 'deployments',
     label: 'Deployment',
+    conflict: 'already applies this Deployment',
     allLabel: 'Deployments',
     help: 'Applies the saved configuration. This action does not back up the Deployment.',
     unavailable: 'This Deployment is unavailable. Choose a Deployment you can apply.',
@@ -113,9 +163,37 @@ export const registry = {
 export const defaultNodes = [registry.Backup.initial, registry.Deploy.initial, registry.Health.initial];
 export const singleton = (kind: Kind) => registry[kind].input === 'backup' || registry[kind].input === 'stack';
 
+export function nodeTitle(node: Node) {
+  return node.kind === 'StackAction' ? node.action + ' Stack' : registry[node.kind].title;
+}
+
 export function nodeTarget(node: Node) {
-  if (node.kind === 'Script') return { spec: registry.Script, id: node.scriptId };
-  if (node.kind === 'Deployment') return { spec: registry.Deployment, id: node.deploymentId };
+  if (node.kind === 'StackAction')
+    return {
+      spec: registry.StackAction,
+      id: node.stackId,
+      select: (stackId: string) => ({ ...node, stackId }),
+    };
+  if (node.kind === 'Script') return { spec: registry.Script, id: node.scriptId, select: registry.Script.select };
+  if (node.kind === 'Deployment')
+    return { spec: registry.Deployment, id: node.deploymentId, select: registry.Deployment.select };
+}
+
+export type ScriptOption = { value: string; contract?: ScriptSummaryView['contract']; canWrite?: boolean };
+export type InputCatalog = { scripts: ScriptOption[] };
+
+export function inputTarget(node: Node) {
+  const target = nodeTarget(node);
+  if (target && 'bindings' in target.spec) return { id: target.id, catalog: target.spec.catalog };
+}
+
+export function inputOption(node: Node, catalog: InputCatalog) {
+  const target = inputTarget(node);
+  return target && catalog[target.catalog].find((option) => option.value === target.id);
+}
+
+export function stepContracts(nodes: Node[], catalog: InputCatalog): StepContracts {
+  return nodes.map((node) => inputOption(node, catalog)?.contract);
 }
 
 export type Labels = {
@@ -152,6 +230,8 @@ export function stepIssues(
   targetIssue?: (node: Node) => string | undefined,
   graph?: WorkflowLink[],
   parallelism?: number | null,
+  protectedStackId?: string | null,
+  contracts?: StepContracts,
 ) {
   const links = graph?.length ? graph : linearGraph(nodes);
   const stack = nodes
@@ -160,8 +240,7 @@ export function stepIssues(
     .join(',');
   const invalidStack = stack !== 'Backup' && stack !== 'Backup,Deploy,Health';
   const onlyDelays = nodes.every((n) => n.kind === 'Delay');
-  const deployments = new Map<string, number>();
-  const scripts = new Map<string, number[]>();
+  const repeated = new Map<string, number[]>();
   const indexes = new Map<string, number>();
   const ancestors: Set<number>[] = [];
   const successful: Set<number>[] = [];
@@ -171,6 +250,7 @@ export function stepIssues(
   const deploy = nodes.findIndex((n) => n.kind === 'Deploy');
   const health = nodes.findIndex((n) => n.kind === 'Health');
 
+  let totalInputBytes = 0;
   const issues = nodes.map((node, index) => {
     const link = links[index];
     const parents = new Set<number>();
@@ -204,23 +284,25 @@ export function stepIssues(
     if (node.kind === 'Delay') {
       if (!Number.isInteger(node.seconds) || node.seconds < 1 || node.seconds > maxDelay)
         return 'Enter a whole number between 1 and 86,400 seconds.';
-      if (onlyDelays) return 'Add a backup, Script or Deployment.';
+      if (onlyDelays) return 'Add a Stack action, backup, Script or Deployment.';
     }
-    if (node.kind === 'Script') {
-      if (!node.scriptId) return 'Choose a Script.';
-      const previous = scripts.get(node.scriptId) ?? [];
+    const target = nodeTarget(node);
+    if (target) {
+      const {
+        id,
+        spec: { label: resource, conflict },
+      } = target;
+      if (!id) return 'Choose a ' + resource + '.';
+      if (node.kind === 'StackAction' && !isStackAction(node.action)) return 'Choose a Stack action.';
+      if (node.kind === 'StackAction' && id === protectedStackId)
+        return 'Back up already protects this Stack. Choose a different Stack for this action.';
+      const key = node.kind + ':' + id;
+      const previous = repeated.get(key) ?? [];
       const concurrent = previous.find((i) => !parents.has(i));
-      scripts.set(node.scriptId, [...previous, index]);
-      if (concurrent !== undefined)
-        return (
-          'Step ' + (concurrent + 1) + ' runs this Script. Connect the steps in sequence or choose another Script.'
-        );
-    }
-    if (node.kind === 'Deployment') {
-      if (!node.deploymentId) return 'Choose a Deployment.';
-      const first = deployments.get(node.deploymentId);
-      if (first) return 'Step ' + first + ' already applies this Deployment. Choose a different Deployment.';
-      deployments.set(node.deploymentId, index + 1);
+      repeated.set(key, [...previous, index]);
+      if (concurrent !== undefined) {
+        return `Step ${concurrent + 1} ${conflict}. Connect the steps in sequence or choose another ${resource}.`;
+      }
     }
     if (singleton(node.kind)) {
       if (invalidStack || (index === deploy && !parents.has(backup)) || (index === health && !parents.has(deploy)))
@@ -230,11 +312,18 @@ export function stepIssues(
         (index === deploy && !success.has(backup)) ||
         (index === health && !success.has(deploy))
       )
-        return 'Connect the Stack actions with an unbroken path of On success steps.';
+        return 'Connect Back up, Deploy Stack and Check health with an unbroken path of On success steps.';
       if (index === health && skippedOnSuccess.has(link.id) && !skippedOnSuccess.has(links[deploy].id))
         return 'Check health would be skipped after a successful deployment. Remove the failure-only dependency.';
     }
-    return targetIssue?.(node);
+    if (link.inputs) {
+      if (!inputTarget(node)) return 'This step does not accept inputs.';
+      const bytes = inputBytes(link);
+      totalInputBytes += bytes;
+      if (bytes > 8192) return 'Inputs cannot exceed 8 KiB per step.';
+      if (totalInputBytes > 32768) return 'Inputs cannot exceed 32 KiB across the workflow.';
+    }
+    return targetIssue?.(node) ?? (contracts && bindingIssue(nodes, links, index, contracts));
   });
   // A critical path can be short while all mandatory waits together still
   // exhaust every execution slot before health verification can begin.

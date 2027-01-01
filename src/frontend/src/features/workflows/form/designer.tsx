@@ -45,7 +45,7 @@ export function DesignerField({
     stale,
   } = state;
   const { stack, policy, review } = details;
-  const editor = useDesigner(config.steps, (steps) => set({ steps }));
+  const editor = useDesigner(state.editor, (steps) => set({ steps }));
   const [expanded, setExpanded] = useState(false);
   const save = useContext(FormSaveControl);
   const expandButton = useRef<HTMLButtonElement>(null);
@@ -83,7 +83,8 @@ export function DesignerField({
     stack: stack?.name ?? 'Choose a Stack',
     policy: policy?.name ?? 'Choose a policy',
   };
-  const message = !yamlDirty && (state.disabledReason ?? details.issue);
+  const message =
+    !yamlDirty && !state.emptyDesigner && (stale ? state.disabledReason : (state.problem ?? details.issue));
   const content = (
     <div className={cn('flex min-w-0 flex-col gap-2 text-sm', expanded && 'h-full min-h-0')}>
       <div className="flex shrink-0 flex-wrap items-center gap-2">

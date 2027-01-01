@@ -25,11 +25,12 @@ fn protocol_sources_preserve_the_accepted_wire_contract() {
     // Stack Apply field 29 carries the optional Registry namespace for rendered image checks.
     // Host project operations use StackService.HostFiles and Edge 135.
     // Captured Host selections travel with ordinary Apply in optional field 30.
+    // ScriptEvent adds outputs JSON to successful terminal frames (8) without changing log fields.
     let sources = [
         (
             "script_service.proto",
             include_str!("../proto/script_service.proto"),
-            "4fffd0e3ec41c89921749d525ecabd3c3a452561dd1ce72b710f0ae85788e0e6",
+            "fe7c5a134f1523850f344bee580de570496402aa677b62c0c3b47a97bfd4c653",
         ),
         (
             "edge_agent_service.proto",

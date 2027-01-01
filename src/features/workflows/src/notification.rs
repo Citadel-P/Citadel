@@ -4,21 +4,28 @@ use citadel_alerts::{AlertObservation, AlertType};
 use uuid::Uuid;
 
 impl Run {
-    /// Use a real resource for alert visibility and cooldown, even without a Stack.
+    /// Keep Stack-scoped rules and single-resource alert history. A run with
+    /// multiple independent targets must not inherit the first step's scope.
     pub fn alert_target(&self) -> Option<(&'static str, Uuid)> {
         if let Some(id) = self.targets.stack {
             return Some(("Stack", id));
         }
-        self.plan
-            .as_ref()?
-            .definition
+        let definition = &self.plan.as_ref()?.definition;
+        let mut targets = definition
             .nodes
             .iter()
-            .find_map(|node| node.target())
+            .filter_map(|node| node.target())
             .map(|target| match target {
+                NodeTarget::StackAction(id, _) => ("Stack", id),
                 NodeTarget::Script(id) => ("Script", id),
                 NodeTarget::Deployment(id) => ("Deployment", id),
-            })
+            });
+        let first = targets.next()?;
+        Some(if targets.any(|target| target != first) {
+            ("Workflow", definition.id)
+        } else {
+            first
+        })
     }
 
     pub fn observation(
@@ -35,7 +42,11 @@ impl Run {
             .plan
             .as_ref()
             .map_or("Back up and deploy", |p| p.definition.name.as_str());
-        let message = format!("{workflow} · {name} · {}\n{detail}", self.outcome);
+        let message = if resource_type == "Workflow" {
+            format!("{workflow} · {}\n{detail}", self.outcome)
+        } else {
+            format!("{workflow} · {name} · {}\n{detail}", self.outcome)
+        };
         Some(AlertObservation {
             alert_type: kind.to_string(),
             info: serde_json::json!({

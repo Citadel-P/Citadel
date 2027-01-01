@@ -81,10 +81,85 @@ After verifying the manual operation, configure a [schedule](#schedule) or
 Save reviewed code and arguments before enabling them; webhook payloads must
 supply the fields the script expects.
 
+## Declare inputs and publish outputs
+
+In **Config**, paste this code to publish an image name and a readiness flag.
+
+```ts
+const tag: string = args.tag;
+const image = `example/app:${tag}`;
+run.setOutput("image", image);
+run.setOutput("ready", true);
+```
+
+On a new Script, **Inputs** shows `tag` as **Text**. Choose **Use default**,
+then enter `stable`. The same value appears in **Default Args**
+as `{"tag":"stable"}`. Choose **Required** to remove a default. Once you
+configure an input, runs can supply only the names you declare. Leave all
+inputs unconfigured for free-form JSON or nested webhook payloads. Choose
+**Use free-form JSON** to remove automatically detected inputs.
+
+Citadel suggests input types from TypeScript annotations, strict comparisons
+and `typeof` checks. For example, `args.version !== 42` suggests **Number**.
+`Array.isArray(args.tags)` suggests **List of text**, the only supported
+list type. Check that your array contains strings. Logging a value or testing
+`!args.timestamp` leaves its type open. Select **Choose type** or add an
+annotation. A saved default can supply an initial type when the code gives
+no hint. Changing the default keeps the declared type. If you clear a numeric
+default, enter another number or choose **Required** before saving.
+Your manual selections take priority over later code changes. If a code
+edit removes the only clue to an input’s type, choose its type before
+saving. An incomplete preview keeps your current inputs while you edit.
+
+For an existing Script with no declared inputs, choose **Use detected inputs**
+to configure the detected names together. If the code suggests different
+types for existing inputs, review the suggestions and select **Apply
+suggested types** to accept them together. Save before using the updated
+types in a workflow.
+
+The editor finds direct references such as `args.tag` and `args["tag"]`.
+Use **Add input** for names accessed dynamically. Type `args.` to see configured
+names and types. The editor checks assignments against the current input
+types as you edit. **Outputs** shows `image` as Text and `ready` as Boolean. Select a line
+number to jump to the code. Use the arrows to visit other lines for the same
+name. The editor shows up to 512 references.
+
+After a pause in typing, Citadel sends edited code containing `args` or
+`setOutput` to your Core for analysis. Preview and save never run the code.
+Saving makes detected outputs available to later
+[workflow steps](/resources/#pass-results-to-a-script).
+
+Save the Script, choose **Test Draft** and enter `preview` for `tag`. In
+**Runs**, open **Outputs** to see `example/app:preview` and `true`. Code
+changes can be tested before saving. Save input changes first. Test runs
+use the draft's outputs without changing the saved workflow options.
+
+- Write direct `run.setOutput` calls with literal names. If Citadel cannot
+  infer a value's type, give it a TypeScript annotation. For example, when
+  publishing the result of a function call, use
+  `const image: string = await resolveImage();`. Supported types are
+  `string`, `number`, `boolean` and `string[]`. An annotation does not
+  convert the runtime value. Incorrect types fail the run.
+- A conditional call publishes a value only when that branch runs. If a
+  later step requires a missing value, it cannot start. Review connected
+  workflow inputs when renaming, retyping or removing an output.
+- Inputs without defaults are required. Run values override individual
+  defaults. A schedule needs defaults for every input.
+- Use up to 16 inputs and 16 output names. Names start with a letter and
+  contain up to 64 letters, digits or underscores. The output names
+  `scriptRunId`, `exitCode` and `kind` are reserved. Each string can use up to
+  4 KiB and each list up to 64 strings. Combined arguments can use up to
+  64 KiB and the output object up to 8 KiB in JSON.
+
+**Use public values only.** Configuration, history and run details can expose
+these values to other readers. Never pass passwords, tokens or private keys
+through inputs, outputs or logs.
+
 ## Open Scripts
 
 Open **Scripts** to see each Script's enabled state, triggers, latest run,
-and available operations. Open a Script for its configuration and run history.
+and available operations. Newly created Scripts appear first by default.
+Click a sortable column header to change the order. Open a Script for its configuration and run history.
 
 ## Create A Script
 
@@ -198,7 +273,9 @@ an accepted request may queue work that must be checked separately.
 
 ## Test Run
 
-Use `Test` on the script edit page to queue a test run.
+Use **Test Draft** on the Script edit page to queue a test run. For declared
+inputs, the dialog shows current defaults, including unsaved edits. Choose
+**Reset** beside an edited input to restore its draft default.
 
 Test runs:
 
@@ -219,7 +296,11 @@ changes while a draft is being authorized, reload it and retry the test.
 
 ## Manual Run
 
-Use `Run` to queue a normal manual run.
+Use **Run** to queue a normal manual run. If the Script declares inputs,
+review the values in the dialog and choose **Run Script**. The Script page
+shows saved default values. From the Scripts table, **Saved default** means
+Citadel will use the saved value without displaying it. Choose **Reset** to
+remove an override. Your edits apply to this run only.
 
 Manual runs require the script to be enabled.
 
@@ -282,7 +363,10 @@ https://citadel.example.com/listener/github/script/<script-id>/run
 
 For GitLab, use `/listener/gitlab/script/<script-id>/run`.
 
-If the request body is a JSON object, Citadel passes it to the script as `args`. Push event metadata remains available in the payload, and the branch filter applies to the `ref` branch.
+If the request body is a JSON object, Citadel uses it as Script arguments.
+With declared inputs, each field must match an input and missing fields use
+their configured defaults. Leave inputs undeclared to receive the full nested
+push payload. The branch filter applies to the `ref` branch.
 
 Example webhook body:
 

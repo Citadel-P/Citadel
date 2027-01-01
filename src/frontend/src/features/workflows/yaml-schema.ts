@@ -1,14 +1,17 @@
 import type { JSONSchema, SchemasSettings } from 'monaco-yaml';
 import { WorkflowCondition, WorkflowEventOutcome } from '@/api/generated/api.types';
+import { parameterLimit } from '@/features/scripts/contract';
 import { coordinateLimit } from './designer';
 import {
   registry,
+  stackActions,
   stepIdPattern,
   maxDelay,
   maxSteps,
   maxParallelism,
   defaultParallelism,
   maxNameLength,
+  workflowNamePattern,
   maxDescriptionLength,
 } from './nodes';
 import { fields, outcomes } from './yaml-definition';
@@ -24,6 +27,17 @@ const position: JSONSchema = {
 
 function actionSchema(spec: (typeof registry)[keyof typeof registry]): JSONSchema {
   const description = spec.help;
+  if (spec.input === 'lifecycle')
+    return {
+      type: 'object',
+      description,
+      additionalProperties: false,
+      required: ['stack', 'action'],
+      properties: {
+        stack: reference('Deployed Standalone Stack ID or unique name. Use a different Stack from the backup.'),
+        action: { type: 'string', enum: stackActions, description: 'Lifecycle action for this Stack.' },
+      },
+    };
   if (spec.input === 'target') return reference(spec.label + ' ID or unique name. ' + description);
   if (spec.input === 'seconds')
     return { type: 'integer', minimum: 1, maximum: maxDelay, default: spec.initial.seconds, description };
@@ -45,6 +59,20 @@ const step: JSONSchema = {
       description: 'Unique step ID for dependencies. The default is step-1, step-2 and so on.',
     },
     ...actions,
+    inputs: {
+      type: 'object',
+      description:
+        'Public step inputs. Use literal values or a connected step output such as ${{ steps.backup.outputs.snapshotIds }}.',
+      maxProperties: parameterLimit,
+      additionalProperties: {
+        anyOf: [
+          { type: 'string' },
+          { type: 'boolean' },
+          { type: 'number', minimum: -Number.MAX_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER },
+          { type: 'array', maxItems: 64, items: { type: 'string' } },
+        ],
+      },
+    },
     needs: {
       type: 'array',
       uniqueItems: true,
@@ -67,7 +95,8 @@ const properties = {
     type: 'string',
     minLength: 1,
     maxLength: maxNameLength,
-    description: 'Workflow name shown in Workflows and History.',
+    pattern: workflowNamePattern.source,
+    description: 'Start with a letter or digit. Use letters, digits, dots, hyphens or underscores.',
   },
   description: {
     type: 'string',

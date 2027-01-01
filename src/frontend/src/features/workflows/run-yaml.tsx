@@ -6,7 +6,8 @@ import { workflowYaml } from './yaml-definition';
 export default function RunYaml({ definition, expanded }: { definition: WorkflowDefinitionView; expanded: boolean }) {
   // Current catalog names and draft text may have changed since this run.
   const source = useMemo(
-    () => workflowYaml(definition, { stacks: [], scripts: [], deployments: [], policies: [], rules: [] }),
+    () =>
+      workflowYaml(definition, { stacks: [], actionStacks: [], scripts: [], deployments: [], policies: [], rules: [] }),
     [definition],
   );
   return (

@@ -140,6 +140,53 @@ impl StackService {
             .store
             .claim_state(actor, administrator, ids, action)
             .await?;
+        self.execute_state(actor, action, claims).await
+    }
+
+    /// The native worker owns an accepted mutation even after the workflow stops waiting.
+    /// No available slot leaves the step unclaimed for the next dispatch turn.
+    pub async fn change_state_workflow(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        action: StackAction,
+        version: i64,
+        node: (Uuid, i32),
+    ) -> Result<bool, StackError> {
+        if self.shutdown.is_cancelled() {
+            return Ok(false);
+        }
+        let Ok(permit) = self.operations.clone().try_acquire_owned() else {
+            return Ok(false);
+        };
+        let claims = self
+            .store
+            .claim_workflow_state(actor, administrator, id, action, version, node)
+            .await?;
+        let service = self.clone();
+        let fallback = claims.clone();
+        if !self.tasks.spawn(
+            "stack.state",
+            Box::pin(async move {
+                let _permit = permit;
+                service
+                    .execute_state(actor, action, claims)
+                    .await
+                    .map(|_| ())
+            }),
+        ) {
+            self.release_state(&fallback, None).await?;
+        }
+        Ok(true)
+    }
+
+    async fn execute_state(
+        &self,
+        actor: ActorId,
+        action: StackAction,
+        claims: Vec<crate::StackStateClaim>,
+    ) -> Result<citadel_platforms::containers::ContainerActionOutcome, StackError> {
         for claim in &claims {
             self.notifier.changed(claim.stack_id, "processing");
         }

@@ -27,7 +27,11 @@ export function ScriptsTable({
   const formatDateTime = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(actions ?? {}, formatDateTime), [actions, formatDateTime]);
 
-  return <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelectedResources} />;
+  const newestFirst = useMemo(
+    () => [...items].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id)),
+    [items],
+  );
+  return <DataTable columns={cols} data={newestFirst} isLoading={isLoading} onSelectionChange={setSelectedResources} />;
 }
 
 const columns = (

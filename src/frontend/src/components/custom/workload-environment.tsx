@@ -6,7 +6,7 @@ import { invokeResource } from '@/api/dispatch';
 import type { LookupResourceInfo, WorkloadSops } from '@/api/generated/api.types';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { bindingEditorClass, highlightBindings, type BindingHighlight } from '@/lib/file-bindings';
+import { goToReference, bindingEditorClass, highlightBindings, type BindingHighlight } from '@/lib/file-bindings';
 import { MonacoEditor, MonacoToArrayEditor } from '@/lib/monaco';
 import { requestErrorMessage } from '@/lib/request-error';
 import { createEnvironmentParser } from '@/lib/utils';
@@ -323,11 +323,7 @@ function EnvironmentReferences({
       defaultExpanded={rows.length <= 4}
       rows={rows}
       missingHint="You can save now. Check capitalization or add missing names in Bindings before deploying."
-      goTo={(line) => {
-        editor?.setPosition({ lineNumber: line, column: 1 });
-        editor?.revealLineInCenter(line);
-        editor?.focus();
-      }}
+      goTo={(line) => goToReference(editor, line)}
     />
   );
 }

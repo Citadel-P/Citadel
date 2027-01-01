@@ -20806,6 +20806,7 @@
           "code": {
             "type": "string"
           },
+          "contract": {},
           "defaultArgsJson": {
             "type": "string"
           },
@@ -20871,6 +20872,87 @@
           "executor"
         ],
         "type": "object"
+      },
+      "ScriptAnalysis": {
+        "properties": {
+          "inferredInputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Editor suggestions only. Conflicting or unknown input types are omitted.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "issue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/ScriptReference"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "references",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "ScriptContract": {
+        "properties": {
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Public input names mapped to string, boolean, number or string[].",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "outputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Public outputs derived from the Script code. A conditional output may be absent.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "inputs",
+          "outputs"
+        ],
+        "type": "object"
+      },
+      "ScriptContractSummary": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ScriptContract"
+          },
+          {
+            "properties": {
+              "defaults": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          }
+        ]
       },
       "ScriptDuplicateDraftView": {
         "properties": {
@@ -20945,6 +21027,9 @@
           },
           "code": {
             "type": "string"
+          },
+          "contract": {
+            "$ref": "#/components/schemas/ScriptInputContract"
           },
           "defaultArgsJson": {
             "type": [
@@ -21027,6 +21112,24 @@
           "enabled",
           "scheduleEnabled",
           "alertOnFailure"
+        ],
+        "type": "object"
+      },
+      "ScriptInputContract": {
+        "additionalProperties": false,
+        "properties": {
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "inputs"
         ],
         "type": "object"
       },
@@ -21119,6 +21222,32 @@
         "required": [
           "code",
           "message"
+        ],
+        "type": "object"
+      },
+      "ScriptReference": {
+        "properties": {
+          "column": {
+            "description": "One-based UTF-16 column of the name.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "line": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "output": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "output",
+          "line",
+          "column"
         ],
         "type": "object"
       },
@@ -21228,6 +21357,13 @@
               "null"
             ]
           },
+          "outputs": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "queuedAt": {
             "format": "date-time",
             "type": "string"
@@ -21298,8 +21434,22 @@
           "capabilities": {
             "$ref": "#/components/schemas/ResourceCapabilitiesView"
           },
+          "contract": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScriptContractSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "controlState": {
             "$ref": "#/components/schemas/ResourceControlState"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
           },
           "description": {
             "type": [
@@ -21344,6 +21494,7 @@
           }
         },
         "required": [
+          "createdAt",
           "id",
           "name",
           "description",
@@ -21362,8 +21513,21 @@
           "alertOnFailure": {
             "type": "boolean"
           },
+          "analysis": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScriptAnalysis"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "code": {
             "type": "string"
+          },
+          "contract": {
+            "$ref": "#/components/schemas/ScriptContract"
           },
           "controlState": {
             "$ref": "#/components/schemas/ResourceControlState"
@@ -27376,6 +27540,9 @@
           "code": {
             "type": "string"
           },
+          "contract": {
+            "$ref": "#/components/schemas/ScriptInputContract"
+          },
           "defaultArgsJson": {
             "type": [
               "string",
@@ -28388,6 +28555,13 @@
           "id": {
             "type": "string"
           },
+          "inputs": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "needs": {
             "items": {
               "type": "string"
@@ -28404,6 +28578,29 @@
       },
       "WorkflowNodeSchema": {
         "oneOf": [
+          {
+            "properties": {
+              "action": {
+                "$ref": "#/components/schemas/WorkflowStackAction"
+              },
+              "kind": {
+                "enum": [
+                  "StackAction"
+                ],
+                "type": "string"
+              },
+              "stackId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "stackId",
+              "action",
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "properties": {
               "kind": {
@@ -28536,6 +28733,16 @@
           "outcome"
         ],
         "type": "object"
+      },
+      "WorkflowStackAction": {
+        "enum": [
+          "Start",
+          "Stop",
+          "Restart",
+          "Pause",
+          "Resume"
+        ],
+        "type": "string"
       },
       "WorkloadHealth": {
         "properties": {

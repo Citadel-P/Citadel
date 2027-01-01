@@ -12,7 +12,7 @@ import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import SortableCell from '@/components/custom/sortable-cell';
 import { useRead } from '@/lib/hooks';
-import { progress, registry } from '../nodes';
+import { progress, nodeTitle } from '../nodes';
 import { Elapsed } from '../runs';
 
 function runRow(run: WorkflowRunView) {
@@ -28,7 +28,7 @@ function runRow(run: WorkflowRunView) {
       ? undefined
       : matches > 1
         ? `${matches} steps ${status.toLowerCase()}`
-        : `Step ${index + 1} · ${registry[nodes[index].kind].title}`;
+        : `Step ${index + 1} · ${nodeTitle(nodes[index])}`;
   return {
     id: run.id,
     status,
@@ -95,7 +95,7 @@ const columns = (format: DateTimeFormatter): ColumnDef<StockFeatures, RunRow>[] 
 
 // The editor's workflow-runs subscription also patches this page on each committed change.
 export function WorkflowRunsTab({ id }: { id: string }) {
-  const history = useRead('listWorkflowRuns', { query: { definitionId: id } });
+  const history = useRead('listWorkflowRuns', { query: { definitionId: id, summary: true } });
   const format = useProfileDateTimeFormatter();
   const cols = useMemo(() => columns(format), [format]);
   const runs = useMemo(

@@ -148,6 +148,10 @@ pub(super) fn map_action(
     row: sqlx::postgres::PgRow,
 ) -> Result<Script, ScriptError> {
     Ok(Script {
+        contract: row
+            .try_get::<sqlx::types::Json<_>, _>("contract")
+            .map_err(storage)?
+            .0,
         executor: row
             .try_get::<sqlx::types::Json<citadel_scripts::ScriptExecutor>, _>("executor")
             .map_err(storage)?
@@ -198,6 +202,14 @@ pub(super) fn map_action(
 
 pub(super) fn map_run(row: sqlx::postgres::PgRow) -> Result<ScriptRun, ScriptError> {
     Ok(ScriptRun {
+        contract: row
+            .try_get::<sqlx::types::Json<_>, _>("contract")
+            .map_err(storage)?
+            .0,
+        outputs: row
+            .try_get::<sqlx::types::Json<_>, _>("outputs")
+            .map_err(storage)?
+            .0,
         attempt_id: row.try_get("attemptid").map_err(storage)?,
         executor_id: row.try_get("executorid").map_err(storage)?,
         cleanup_pending: row.try_get("cleanuppending").map_err(storage)?,

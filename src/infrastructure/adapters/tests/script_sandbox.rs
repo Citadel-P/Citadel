@@ -97,6 +97,12 @@ impl ProcessRunner for CacheWriter {
             tokio::fs::write(cache.join("gen/module.js"), "cached generated module")
                 .await
                 .unwrap();
+            tokio::fs::write(
+                directory.join(citadel_scripts::workspace::OUTPUT_FILE),
+                br#"{"ready":true}"#,
+            )
+            .await
+            .unwrap();
             self.started.notify_one();
             if self.wait {
                 cancellation.cancelled().await;
@@ -141,8 +147,36 @@ async fn cache_is_removed_after_success_failure_timeout_and_cancellation() {
             .execute(input("fixture source"), &CancellationToken::new(), None)
             .await;
         assert_eq!(result.status, status);
+        if status == ScriptRunStatus::Succeeded {
+            assert_eq!(result.outputs["ready"], true);
+            assert!(!result.logs.contains("ready"));
+        } else {
+            assert!(result.outputs.is_empty());
+        }
         fixture.assert_empty();
     }
+}
+
+#[tokio::test]
+async fn script_output_reads_are_bounded_and_keep_the_original_file_handle() {
+    use citadel_scripts::workspace::{MAX_OUTPUT_BYTES, OUTPUT_FILE};
+    let fixture = Fixture::new();
+    let sandbox = fixture.sandbox(Arc::new(citadel_processes::SystemProcess), "unused");
+    let mut workspace = sandbox
+        .workspace
+        .prepare(&sandbox.work_root.join("outputs"), "")
+        .await
+        .unwrap();
+    let path = workspace.directory().join(OUTPUT_FILE);
+    std::fs::write(&path, vec![b'x'; MAX_OUTPUT_BYTES * 2]).unwrap();
+    std::fs::rename(&path, path.with_extension("moved")).unwrap();
+    std::fs::write(&path, b"{}").unwrap();
+    assert_eq!(
+        workspace.read_outputs().await.unwrap(),
+        vec![b'x'; MAX_OUTPUT_BYTES + 1]
+    );
+    workspace.cleanup().await.unwrap();
+    fixture.assert_empty();
 }
 
 #[tokio::test]

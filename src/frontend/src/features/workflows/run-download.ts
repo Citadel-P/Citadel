@@ -4,7 +4,7 @@ import type { WorkflowRunView } from '@/api/generated/api.types';
 import { useApiClientContext } from '@/api/api-client-context';
 import { invokeResource } from '@/api/dispatch';
 import { downloadText } from '@/components/custom/workload-file-editor';
-import { defaultNodes, registry } from './nodes';
+import { defaultNodes, nodeTitle } from './nodes';
 import { operationId, stepStatus } from './steps';
 
 // Fetch saved output only on request, one authorized child at a time.
@@ -25,9 +25,12 @@ export function useRunDownload(run: WorkflowRunView) {
         signal.throwIfAborted();
         const step = run.steps?.[index];
         const id = operationId(run, node, index);
-        const lines = [`=== ${index + 1}. ${registry[node.kind].title} · ${stepStatus(run, node, index)} ===`];
+        const lines = [`=== ${index + 1}. ${nodeTitle(node)} · ${stepStatus(run, node, index)} ===`];
+        if (node.kind === 'StackAction') lines.push('Stack ID ' + node.stackId);
         if (step?.startedAt) lines.push('Started ' + step.startedAt);
         if (step?.finishedAt) lines.push('Finished ' + step.finishedAt);
+        if (step?.output) lines.push('Result ' + JSON.stringify(step.output));
+        if (step?.errorCode) lines.push('Error code ' + step.errorCode);
         if (step?.reason) lines.push(step.reason);
         if (id && (node.kind === 'Backup' || node.kind === 'Script')) {
           const { data } =

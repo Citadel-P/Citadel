@@ -53,6 +53,16 @@ impl ScriptRepository for PostgresScriptRepository {
         self.list_impl(actor, administrator, tags, owner)
     }
 
+    fn execution_specs<'a>(
+        &'a self,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<
+        'a,
+        Result<std::collections::BTreeMap<Uuid, citadel_scripts::ScriptExecutionSpec>, ScriptError>,
+    > {
+        self.execution_specs_impl(ids)
+    }
+
     fn get<'a>(&'a self, id: Uuid) -> BoxFuture<'a, Result<Script, ScriptError>> {
         self.get_impl(id)
     }

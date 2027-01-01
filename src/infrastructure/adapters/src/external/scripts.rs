@@ -173,6 +173,7 @@ fn attempt(value: &Reservation) -> ScriptAttempt {
 }
 fn result(status: ScriptRunStatus, error: &str) -> RemoteScriptOutcome {
     RemoteScriptOutcome::Completed(ScriptRunResult {
+        outputs: Default::default(),
         status,
         exit_code: None,
         logs: String::new(),
@@ -345,6 +346,7 @@ impl RemoteScriptExecutor for AgentScriptExecutor {
                                 if event.not_started
                                     && !event.completed
                                     && !saw_output
+                                    && event.outputs_json.is_empty()
                                     && event.stream.is_empty()
                                     && event.logs.is_empty() =>
                             {
@@ -367,7 +369,23 @@ impl RemoteScriptExecutor for AgentScriptExecutor {
                                     "TimedOut" => ScriptRunStatus::TimedOut,
                                     _ => break,
                                 };
+                                if status != ScriptRunStatus::Succeeded
+                                    && !event.outputs_json.is_empty()
+                                {
+                                    break;
+                                }
+                                let Some(outputs) = ScriptRunResult::decode_outputs(
+                                    event.outputs_json.as_bytes(),
+                                    &script.token,
+                                ) else {
+                                    outcome = result(
+                                        ScriptRunStatus::Failed,
+                                        "Invalid or oversized Script outputs.",
+                                    );
+                                    break;
+                                };
                                 outcome = RemoteScriptOutcome::Completed(ScriptRunResult {
+                                    outputs,
                                     status,
                                     exit_code: event.exit_code,
                                     logs: event.logs.replace(&script.token, "[redacted]"),
@@ -380,6 +398,7 @@ impl RemoteScriptExecutor for AgentScriptExecutor {
                             Some(Ok(event))
                                 if !event.not_started
                                     && !event.completed
+                                    && event.outputs_json.is_empty()
                                     && event.stream.len() <= maximum =>
                             {
                                 saw_output = true;

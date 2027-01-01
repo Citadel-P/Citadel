@@ -6,6 +6,8 @@ pub struct ScriptActivitySnapshot {
     pub name: String,
     pub description: Option<String>,
     pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract: Option<serde_json::Value>,
     pub default_args_json: String,
     pub enabled: bool,
     pub schedule_enabled: bool,

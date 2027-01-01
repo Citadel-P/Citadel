@@ -3,6 +3,12 @@ import { maskFormSecrets, sanitizeDraft, scopedDraftKey } from './form-drafts';
 const token = (sub: string) => `header.${btoa(JSON.stringify({ sub, iss: 'citadel' }))}.signature`;
 
 describe('safe form drafts', () => {
+  it('omits embedded bearer credentials from public values', () => {
+    const args = { message: 'Authorization: Bearer example', count: 2 };
+    expect(sanitizeDraft(args)).toEqual({ count: 2 });
+    expect(maskFormSecrets(args)).toEqual({ message: '******', count: 2 });
+  });
+
   it('preserves nested settings, lists, scripts, false, zero, null and intentional empty values', () => {
     const settings = {
       platformId: 'platform',

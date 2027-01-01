@@ -76,12 +76,24 @@ impl WorkflowService {
         run_id: Option<Uuid>,
         active_stack_id: Option<Uuid>,
         definition_id: Option<Uuid>,
+        summary: bool,
     ) -> Result<Vec<Run>, Error> {
         let p = self
             .identity
             .execution_principal(actor)
             .await
             .map_err(access)?;
+        if summary {
+            if run_id.is_some() || active_stack_id.is_some() {
+                return Err(Error::Invalid(
+                    "Use summaries with a workflow filter or no other filters.",
+                ));
+            }
+            return self
+                .store
+                .summaries(actor, p.is_administrator(), definition_id)
+                .await;
+        }
         if let Some(id) = definition_id {
             if run_id.is_some() || active_stack_id.is_some() {
                 return Err(Error::Invalid("Use the workflow filter on its own."));
@@ -151,15 +163,22 @@ impl WorkflowService {
             {
                 if let Some(plan) = &run.plan {
                     if let Some(source) = plan.definition.event {
-                        self.authorize_node(
-                            &p,
-                            crate::Node::Script {
-                                script_id: source.script_id,
-                            },
-                        )
-                        .await?;
+                        let script_id = source.script_id;
+                        if trigger.is_some() {
+                            self.authorize_node(&p, crate::Node::Script { script_id })
+                                .await?;
+                        } else {
+                            // A manual start only reads the event source through
+                            // the definition. Script actions are checked below.
+                            self.identity
+                                .require_resource::<citadel_scripts::permissions::ReadScript>(
+                                    &p, script_id,
+                                )
+                                .await
+                                .map_err(access)?;
+                        }
                     }
-                    for &node in &plan.definition.nodes {
+                    for node in plan.definition.action_targets() {
                         self.authorize_node(&p, node).await?;
                     }
                 }
@@ -190,7 +209,7 @@ impl WorkflowService {
         if let Some((stack_id, policy_id)) = t.stack_pair()? {
             if !self.backups.scheduling_available() {
                 return Err(Error::Invalid(
-                    "Enable backup workers before starting a Stack workflow.",
+                    "Enable backup workers before starting a workflow with a backup step.",
                 ));
             }
             let policy = self
@@ -261,7 +280,7 @@ impl WorkflowService {
 
     pub async fn cancel(&self, actor: ActorId, id: Uuid) -> Result<Run, Error> {
         let run = self
-            .list(actor, Some(id), None, None)
+            .list(actor, Some(id), None, None, false)
             .await?
             .pop()
             .ok_or(Error::NotFound)?;
@@ -280,10 +299,8 @@ impl WorkflowService {
             if let Some(rule) = run.selected_rule() {
                 let allowed = async {
                     let p = self.authorize(actor, run.targets).await?;
-                    if run.targets.stack.is_none()
-                        && let Some(plan) = &run.plan
-                    {
-                        for &node in &plan.definition.nodes {
+                    if let Some(plan) = &run.plan {
+                        for node in plan.definition.action_targets() {
                             self.authorize_node(&p, node).await?;
                         }
                     }
@@ -327,7 +344,7 @@ impl WorkflowService {
                 run.record_graph(step, observation == Transition::Revoked, Utc::now());
             }
             run.schedule_graph(Utc::now());
-            previous != run.visible_steps()
+            previous != run.visible_steps() || (before.2 != run.cursor && run.needs_admission())
         } else {
             run.advance_node(before.0);
             if revoked && run.outcome == Outcome::Running && !run.awaiting_child() {
@@ -335,7 +352,7 @@ impl WorkflowService {
             }
             before != (run.step, run.outcome, run.cursor, run.resume_at)
         };
-        // A rotating observation cursor is not a durable change. due()
+        // Only rotate an otherwise unchanged cursor for a pending admission. due()
         // already reserved the fallback check, including the earliest delay.
         if changed && self.store.save(&run).await? {
             self.notifier.run_changed(
@@ -374,7 +391,9 @@ impl WorkflowService {
                         Step::Deploy => {
                             self.observe_release(run, false).await?;
                         }
-                        Step::Script | Step::Deployment => self.observe_node(run).await?,
+                        Step::Script | Step::StackAction | Step::Deployment => {
+                            self.observe_node(run).await?
+                        }
                         _ => unreachable!(),
                     }
                 }
@@ -432,26 +451,27 @@ impl WorkflowService {
             Step::Backup => self.backup(run, admin).await,
             Step::Deploy if run.operation.is_none() => self.deploy(run, admin, stop).await,
             Step::Deploy | Step::Health => self.observe_release(run, admin).await,
-            Step::Script | Step::Deployment | Step::Delay => self.execute_node(run, admin).await,
+            Step::Script | Step::StackAction | Step::Deployment | Step::Delay => {
+                self.execute_node(run, admin).await
+            }
             Step::Notify | Step::Delivering => {
                 unreachable!("migration settles direct notifications")
             }
         }
     }
 
-    async fn stack_ready(&self, run: &Run, admin: bool) -> bool {
+    async fn stack_ready(&self, run: &Run, admin: bool) -> Result<bool, Error> {
         let Some(stack) = run.targets.stack else {
-            return false;
+            return Ok(false);
         };
-        self.stacks
-            .get(run.actor, admin, stack)
-            .await
-            .is_ok_and(|s| {
-                s.row_version == run.stack_version
-                    && s.control_state.is_idle()
-                    && s.status == StackReleaseStatus::Healthy
-                    && evidence::ready(&s.probe_health, Utc::now().timestamp_millis())
-            })
+        match self.stacks.get(run.actor, admin, stack).await {
+            Err(citadel_stacks::StackError::Storage(e)) => Err(Error::Storage(e)),
+            Err(_) => Ok(false),
+            Ok(s) => Ok(s.row_version == run.stack_version
+                && s.control_state.is_idle()
+                && s.status == StackReleaseStatus::Healthy
+                && evidence::ready(&s.probe_health, Utc::now().timestamp_millis())),
+        }
     }
 
     async fn backup(&self, run: &mut Run, admin: bool) -> Result<Transition, Error> {
@@ -460,7 +480,7 @@ impl WorkflowService {
             run.block("Backup workers are disabled. No backup was queued.");
             return Ok(Transition::Local);
         }
-        if !self.stack_ready(run, admin).await {
+        if !self.stack_ready(run, admin).await? {
             run.block("The Stack changed or is no longer healthy. Backup blocked.");
             return Ok(Transition::Local);
         }
@@ -475,6 +495,7 @@ impl WorkflowService {
             .await
         {
             Ok(()) => Ok(Transition::Committed),
+            Err(citadel_backups::BackupError::Storage(e)) => Err(Error::Storage(e)),
             Err(_) => {
                 run.block("Backup could not start. Check the policy, repository and Stack.");
                 Ok(Transition::Local)
@@ -513,8 +534,14 @@ impl WorkflowService {
         } else if let Some(ids) = snapshots(&backup, run) {
             run.snapshots = ids;
             run.step = Step::Deploy;
+        } else if matches!(
+            backup.status,
+            citadel_backups::BackupRunStatus::Succeeded
+                | citadel_backups::BackupRunStatus::SucceededWithWarnings
+        ) {
+            run.block_evidence("Backup did not produce a verified available snapshot for every item. Check the backup logs.");
         } else {
-            run.block("Backup did not produce a verified available snapshot for every item. Deployment blocked.");
+            run.block("Backup did not complete successfully. Check the backup logs.");
         }
         Ok(Transition::Local)
     }
@@ -560,13 +587,19 @@ impl WorkflowService {
             (Ok(b), Ok(Ok(p))) => {
                 snapshots(&b, run).as_ref() == Some(&run.snapshots) && evidence::covers(&b, &p)
             }
+            (Err(citadel_backups::BackupError::Storage(e)), _)
+            | (_, Ok(Err(citadel_backups::BackupError::Storage(e)))) => {
+                return Err(Error::Storage(e));
+            }
             _ => false,
         };
         if !covered {
-            run.block("Backup coverage changed or could not be verified. Deployment blocked.");
+            run.block_evidence(
+                "Backup coverage changed or could not be verified. Deployment blocked.",
+            );
             return Ok(Transition::Local);
         }
-        if !self.stack_ready(run, admin).await {
+        if !self.stack_ready(run, admin).await? {
             run.block("The Stack changed or is no longer healthy. Deployment blocked.");
             return Ok(Transition::Local);
         }
@@ -588,6 +621,7 @@ impl WorkflowService {
         {
             Ok(_) => return Ok(Transition::Committed),
             Err(citadel_stacks::StackError::Forbidden) => return Ok(Transition::Revoked),
+            Err(citadel_stacks::StackError::Storage(e)) => return Err(Error::Storage(e)),
             Err(_) => {}
         }
         run.block("Stack Apply was not admitted. Check for configuration, snapshot or permission changes.");
@@ -617,7 +651,9 @@ impl WorkflowService {
             run.step = Step::Health;
         } else if receipt.containers.is_empty() {
             run.step = Step::Health;
-            run.block("The deployment did not capture container IDs. Health cannot be verified.");
+            run.block_evidence(
+                "The deployment did not capture container IDs. Health cannot be verified.",
+            );
         } else {
             let stack = self
                 .stacks
@@ -626,6 +662,7 @@ impl WorkflowService {
             let now = Utc::now();
             let after = receipt.finished_at;
             match stack {
+                Err(citadel_stacks::StackError::Storage(e)) => return Err(Error::Storage(e)),
                 Ok(s) if Some(s.current_stack_release_id) != receipt.release => run.block(
                     "A different Stack release is now active. Check Releases before running again.",
                 ),

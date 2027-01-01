@@ -14,6 +14,8 @@ pub struct ScriptConfiguration {
     pub name: String,
     pub description: Option<String>,
     pub code: String,
+    #[serde(default)]
+    pub contract: ScriptContract,
     pub default_args_json: Option<String>,
     pub enabled: bool,
     pub schedule_enabled: bool,
@@ -68,11 +70,13 @@ impl ScriptConfiguration {
                 "Script default arguments cannot exceed 64 KiB.".to_owned(),
             ));
         }
-        if !serde_json::from_str::<Value>(args).is_ok_and(|value| value.is_object()) {
+        let Ok(defaults) = serde_json::from_str::<Value>(args) else {
             return Err(ScriptError::Validation(
                 "Default arguments must be a JSON object.".to_owned(),
             ));
-        }
+        };
+        self.contract.detect_outputs(&self.code)?;
+        self.contract.validate(&defaults, self.schedule_enabled)?;
         let timeout = self.timeout_seconds.unwrap_or(300);
         if !(1..=86_400).contains(&timeout) {
             return Err(ScriptError::Validation(

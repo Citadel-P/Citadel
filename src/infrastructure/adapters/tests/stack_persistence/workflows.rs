@@ -438,17 +438,18 @@ async fn workflow_reconnects_to_exact_native_claims_and_fences_stale_evidence() 
                 .containers,
             expected
         );
-        sqlx::query(
-            "UPDATE operationreceipts SET status='Unconfirmed',finishedat=NULL WHERE id=$1",
-        )
-        .bind(&run.operation)
-        .execute(&pool)
-        .await
-        .unwrap();
-        assert!(matches!(
-            workflows.settlement(&run).await,
-            Err(WorkflowError::NotFound)
-        ));
+        for status in ["Succeeded", "Unconfirmed"] {
+            sqlx::query("UPDATE operationreceipts SET status=$2,finishedat=NULL WHERE id=$1")
+                .bind(&run.operation)
+                .bind(status)
+                .execute(&pool)
+                .await
+                .unwrap();
+            assert!(matches!(
+                workflows.settlement(&run).await,
+                Err(WorkflowError::NotFound)
+            ));
+        }
         let cancelled = workflows.cancel(actor, id).await.unwrap();
         assert!(cancelled.cancel_requested);
         assert!(!workflows.save(&run).await.unwrap());
@@ -805,6 +806,8 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
     for target in [
         WorkflowTarget::Stack(stack.id),
         WorkflowTarget::Deployment(deployment),
+        WorkflowTarget::BackupPolicy(t.policy.unwrap()),
+        WorkflowTarget::Script(script),
     ] {
         let linked = workflows
             .catalog(actor, true, Some(target), &[])
@@ -984,15 +987,27 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
             .unwrap()
             .awaiting_child()
     );
-    sqlx::query("UPDATE scripts SET controlstate='Idle' WHERE id=$1")
+    let defaults = serde_json::json!({"config": {"version": 42}});
+    sqlx::query("UPDATE scripts SET controlstate='Idle', defaultargsjson=$2 WHERE id=$1")
         .bind(script)
+        .bind(&defaults)
         .execute(&pool)
         .await
         .unwrap();
+    assert!(matches!(
+        scripts
+            .enqueue_workflow(actor, script, 0, (id, 0), &defaults)
+            .await,
+        Err(citadel_scripts::ScriptError::Validation(_))
+    ));
     let child = scripts
         .enqueue_workflow(actor, script, 0, (id, 0), &args)
         .await
         .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&child.args_json).unwrap(),
+        defaults
+    );
     assert!(!workflows.save(&run).await.unwrap());
     let mut reloaded = workflows
         .list(actor, true, Some(id), None)
@@ -1012,17 +1027,34 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
     assert_eq!(child.trigger, "Workflow");
     assert_eq!(
         workflows
-            .script_status(actor, script, child.id)
+            .script_result(actor, script, child.id)
             .await
             .unwrap(),
         None
     );
     assert_eq!(
         workflows
-            .script_status(other, script, child.id)
+            .script_result(other, script, child.id)
             .await
             .unwrap(),
-        Some(citadel_workflows::Outcome::Unconfirmed)
+        Some(citadel_workflows::Completion::without_output(
+            Outcome::Unconfirmed
+        ))
+    );
+    // A status without a committed finish time is not a usable Script result.
+    sqlx::query("UPDATE scriptruns SET status='Succeeded',exitcode=0 WHERE id=$1")
+        .bind(child.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        workflows
+            .script_result(actor, script, child.id)
+            .await
+            .unwrap(),
+        Some(citadel_workflows::Completion::without_output(
+            Outcome::Unconfirmed
+        ))
     );
     sqlx::query(
         "UPDATE scriptruns SET status='Failed',finishedat=now(),outcomeuncertain=true WHERE id=$1",
@@ -1033,10 +1065,12 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
     .unwrap();
     assert_eq!(
         workflows
-            .script_status(actor, script, child.id)
+            .script_result(actor, script, child.id)
             .await
             .unwrap(),
-        Some(citadel_workflows::Outcome::Unconfirmed)
+        Some(citadel_workflows::Completion::without_output(
+            Outcome::Unconfirmed
+        ))
     );
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM scriptruns WHERE scriptid=$1")
@@ -1082,23 +1116,64 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
     assert_eq!(resumed.children[&1], operation);
     assert_eq!(
         workflows
-            .deployment_status(actor, deployment, &operation)
+            .deployment_result(actor, deployment, &operation)
             .await
             .unwrap(),
         None
     );
-    sqlx::query(
-        "UPDATE operationreceipts SET status='Succeeded',finishedat=clock_timestamp() WHERE id=$1",
-    )
-    .bind(&operation)
-    .execute(&pool)
-    .await
-    .unwrap();
-    resumed.outcome = workflows
-        .deployment_status(actor, deployment, &operation)
+    // Recovery may record uncertainty without a finish timestamp. Only the
+    // original Running receipt can still be polled.
+    for status in ["Unconfirmed", "Succeeded"] {
+        sqlx::query("UPDATE operationreceipts SET status=$2 WHERE id=$1")
+            .bind(&operation)
+            .bind(status)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            workflows
+                .deployment_result(actor, deployment, &operation)
+                .await
+                .unwrap(),
+            Some(citadel_workflows::Completion::without_output(
+                Outcome::Unconfirmed
+            ))
+        );
+    }
+    sqlx::query("UPDATE operationreceipts SET status='Running' WHERE id=$1")
+        .bind(&operation)
+        .execute(&pool)
+        .await
+        .unwrap();
+    deployments
+        .complete_apply(
+            actor,
+            &receipt,
+            &citadel_deployments::RuntimeDeploymentResult {
+                docker_container_id: Uuid::now_v7().simple().to_string().repeat(2),
+                docker_image_id: format!(
+                    "sha256:{}",
+                    Uuid::now_v7().simple().to_string().repeat(2)
+                ),
+                state: citadel_deployments::RuntimeContainerState::Running,
+                start_error: None,
+            },
+            None,
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(!workflows.save(&resumed).await.unwrap());
+    resumed = workflows.find(actor, id).await.unwrap().unwrap();
+    let result = workflows
+        .deployment_result(actor, deployment, &operation)
         .await
         .unwrap()
         .unwrap();
+    assert!(
+        matches!(result.output,Some(citadel_workflows::StepOutput::Deployment{deployment_id,activity_id:Some(_)}) if deployment_id==deployment)
+    );
+    resumed.outcome = result.outcome;
     resumed.advance_node(citadel_workflows::Step::Deployment);
     assert_eq!(resumed.step, citadel_workflows::Step::Delay);
     resumed.resume_at = Some(chrono::Utc::now() + chrono::Duration::minutes(1));
@@ -1261,7 +1336,44 @@ async fn workflow_repeated_script_only_accepts_its_own_version_changes() {
     sqlx::query(r#"INSERT INTO scripts(id,name,createdbyactorid,runasactorid,alertonfailure,code,enabled,scheduleenabled,scheduletimezone,timeoutseconds,executor)
         VALUES($1,$2,$3,$3,false,'',true,false,'UTC',60,'{"kind":"Automatic"}')"#)
         .bind(script).bind(script.to_string()).bind(actor.value()).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE scripts SET contract=$2,defaultargsjson=$3 WHERE id=$1")
+        .bind(script).bind(serde_json::json!({"inputs":{"dryRun":"boolean","threshold":"number"},"outputs":{"passed":"boolean"}}))
+        .bind(serde_json::json!({"dryRun":true})).execute(&pool).await.unwrap();
     grant_script(&pool, actor, script).await;
+    let specs = scripts
+        .execution_specs(&[script, script, Uuid::now_v7()])
+        .await
+        .unwrap();
+    assert_eq!(specs.len(), 1);
+    let spec = &specs[&script];
+    assert!(spec.enabled);
+    assert_eq!(spec.timeout_seconds, 60);
+    assert_eq!(spec.executor, citadel_scripts::ScriptExecutor::Automatic);
+    assert_eq!(spec.defaults, ["dryRun".into()].into());
+    assert_eq!(
+        spec.contract.inputs["threshold"],
+        citadel_scripts::ScriptValueType::Number
+    );
+    assert_eq!(
+        spec.contract.outputs["passed"],
+        citadel_scripts::ScriptValueType::Boolean
+    );
+    assert_eq!(
+        spec.row_version,
+        scripts.get(script).await.unwrap().row_version
+    );
+    let summary = scripts
+        .list(actor, true, &[], None)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == script)
+        .unwrap();
+    assert_eq!(summary.defaults, ["dryRun"]);
+    assert_eq!(
+        summary.contract.inputs["threshold"],
+        citadel_scripts::ScriptValueType::Number
+    );
     let targets = Targets {
         stack: None,
         policy: None,
@@ -1288,7 +1400,19 @@ async fn workflow_repeated_script_only_accepts_its_own_version_changes() {
         .insert_plan(id, actor, targets, 0, 0, Some(plan))
         .await
         .unwrap();
-    let args = serde_json::json!({});
+    let args = serde_json::json!({"threshold":3});
+    assert!(matches!(
+        scripts
+            .enqueue_workflow(
+                actor,
+                script,
+                0,
+                (id, 0),
+                &serde_json::json!({"threshold":"bad"})
+            )
+            .await,
+        Err(citadel_scripts::ScriptError::Validation(_))
+    ));
     let claim = async || {
         scripts
             .claim_next(chrono::Utc::now() - chrono::Duration::minutes(10), true)
@@ -1335,13 +1459,19 @@ async fn workflow_repeated_script_only_accepts_its_own_version_changes() {
             assert_eq!(active.run.id, child.id);
         } else {
             // An edit during execution must not be hidden by the final Idle transition.
-            sqlx::query("UPDATE scripts SET code='changed',rowversion=rowversion+1 WHERE id=$1")
+            sqlx::query("UPDATE scripts SET code='changed',contract='{}',rowversion=rowversion+1 WHERE id=$1")
                 .bind(script)
                 .execute(&pool)
                 .await
                 .unwrap();
         }
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&active.run.args_json).unwrap(),
+            serde_json::json!({"dryRun": true, "threshold":3})
+        );
+        assert_eq!(active.run.contract, summary.contract);
         let result = ScriptRunResult {
+            outputs: [("passed".into(), serde_json::json!(true))].into(),
             status: ScriptRunStatus::Succeeded,
             exit_code: Some(0),
             logs: String::new(),
@@ -1349,6 +1479,19 @@ async fn workflow_repeated_script_only_accepts_its_own_version_changes() {
         };
         assert!(scripts.finish(&active, &result).await.unwrap());
         assert!(!scripts.finish(&active, &result).await.unwrap());
+        let completion = workflows
+            .script_result(actor, script, child.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            completion.output,
+            Some(citadel_workflows::StepOutput::Script {
+                script_run_id: child.id,
+                exit_code: Some(0),
+                outputs: result.outputs,
+            })
+        );
         let mut run = workflows.find(actor, id).await.unwrap().unwrap();
         assert_eq!(run.children[&index], child.id.to_string());
         assert_eq!(run.plan.as_ref().unwrap().revisions[&index], version);
@@ -1377,6 +1520,7 @@ async fn workflow_repeated_script_only_accepts_its_own_version_changes() {
 async fn workflow_trigger_admission_is_private_durable_and_fenced_by_definition_revision() {
     use citadel_adapters::persistence::postgres::instance::PostgresSchedules;
     use citadel_instance::{SchedulePurpose, ScheduleReader};
+    use citadel_workflows::TriggerRefusal;
     let (pool, _, actor, _) = concurrency_fixture().await;
     let workflows = PostgresWorkflows(pool.clone());
     let source = insert_script(&pool, actor).await;
@@ -1468,10 +1612,21 @@ async fn workflow_trigger_admission_is_private_durable_and_fenced_by_definition_
     assert_eq!(pending_key().await, Some(pending.request));
     definition.name = "Renamed".into();
     definition = workflows.put(actor, definition).await.unwrap();
-    workflows
-        .discard_trigger(pending.request, pending.revision)
-        .await
-        .unwrap();
+    let summary = async || {
+        workflows
+            .catalog(actor, false, None, &[])
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == id)
+    };
+    assert!(
+        !workflows
+            .reject_trigger(pending.request, pending.revision, TriggerRefusal::Changed)
+            .await
+            .unwrap()
+    );
+    assert!(summary().await.unwrap().last_trigger_rejection.is_none());
     assert_eq!(pending_key().await, Some(pending.request));
     // A failed attempt defers the same key across a restart. Another
     // workflow can progress even if the first request keeps failing.
@@ -1497,8 +1652,83 @@ async fn workflow_trigger_admission_is_private_durable_and_fenced_by_definition_
         restarted.claim_trigger().await.unwrap().unwrap().request,
         pending.request
     );
+    // A definitive refusal consumes only this request. A replay cannot
+    // change the reason, create a run or change the workflow revision.
+    assert!(
+        workflows
+            .reject_trigger(pending.request, definition.version, TriggerRefusal::Changed)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !workflows
+            .reject_trigger(pending.request, definition.version, TriggerRefusal::Busy)
+            .await
+            .unwrap()
+    );
+    assert!(pending_key().await.is_none());
+    let rejected = summary().await.unwrap();
+    assert_eq!(rejected.version, definition.version);
+    assert!(rejected.last_run.is_none());
+    let rejection = rejected.last_trigger_rejection.unwrap();
+    assert_eq!(rejection.reason, TriggerRefusal::Changed);
+    definition.description = Some("Metadata only".into());
+    definition = workflows.put(actor, definition).await.unwrap();
+    assert_eq!(
+        summary()
+            .await
+            .unwrap()
+            .last_trigger_rejection
+            .unwrap()
+            .rejected_at,
+        rejection.rejected_at
+    );
+    sqlx::query("DELETE FROM resourceaccesses WHERE actorid=$1 AND resourceid=$2")
+        .bind(actor.value())
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(summary().await.is_none());
+    grant_script(&pool, actor, source).await;
+
+    // A manual run cannot clear a diagnostic about automation.
+    let mut plan = Plan {
+        definition: definition.clone(),
+        trigger: None,
+        steps: vec![],
+        revisions: [(0, 0)].into(),
+    };
+    let mut manual = workflows
+        .insert_plan(Uuid::now_v7(), actor, targets, 0, 0, Some(plan.clone()))
+        .await
+        .unwrap();
+    manual.stop_remaining();
+    assert!(workflows.save(&manual).await.unwrap());
+    assert!(summary().await.unwrap().last_trigger_rejection.is_some());
+    finish("Manual", "Failed", false).await;
+    let valid = workflows.claim_trigger().await.unwrap().unwrap();
+    assert!(valid.has_rejection);
+    plan.trigger = Some("Event".into());
+    let mut accepted = workflows
+        .insert_plan(valid.request, actor, targets, 0, 0, Some(plan))
+        .await
+        .unwrap();
+    assert!(summary().await.unwrap().last_trigger_rejection.is_none());
+    accepted.stop_remaining();
+    assert!(workflows.save(&accepted).await.unwrap());
+    finish("Manual", "Failed", false).await;
+    let refused = workflows.claim_trigger().await.unwrap().unwrap();
+    assert!(
+        workflows
+            .reject_trigger(refused.request, refused.revision, TriggerRefusal::Access)
+            .await
+            .unwrap()
+    );
+    assert!(summary().await.unwrap().last_trigger_rejection.is_some());
     definition.enabled = Some(false);
     definition = workflows.put(actor, definition).await.unwrap();
+    assert!(summary().await.unwrap().last_trigger_rejection.is_none());
     finish("Manual", "Failed", false).await;
     assert!(pending_key().await.is_none());
 
@@ -1650,6 +1880,30 @@ async fn workflow_history_limits_visible_runs_after_authorization_and_keeps_old_
     let active = insert(2, 3, true, script).await;
     let visible = insert(110, 2, false, script).await;
     let hidden = insert(105, 1, false, restricted).await;
+    // The conflict check excludes historical and inaccessible runs, and
+    // summary reads must not copy bindings or outputs into the table.
+    sqlx::query("UPDATE workflowruns SET plan=jsonb_set(plan,'{definition,graph}', $2) || $3::jsonb WHERE id=$1")
+        .bind(active[0])
+        .bind(json!([{"id":"a","needs":[],"condition":"Success","inputs":{"version":42}}]))
+        .bind(json!({"steps":[{"id":"a","status":"Succeeded","withinHealthWindow":false,
+          "output":{"kind":"Script","scriptRunId": Uuid::now_v7(),"exitCode":0,"outputs":{"ready":true}}}]}))
+        .execute(&pool).await.unwrap();
+    let compact = store.summaries(owner, false, None).await.unwrap();
+    assert_eq!(compact.iter().map(|r| r.id).collect::<Vec<_>>(), active);
+    let plan = compact[0].plan.as_ref().unwrap();
+    assert!(plan.definition.graph.is_empty());
+    assert!(plan.steps[0].output.is_none());
+    assert_eq!(
+        plan.steps[0].status,
+        citadel_workflows::StepStatus::Succeeded
+    );
+    let exact = store
+        .list(owner, false, Some(active[0]), None)
+        .await
+        .unwrap();
+    let plan = exact[0].plan.as_ref().unwrap();
+    assert!(plan.steps[0].output.is_some());
+    assert_eq!(plan.definition.graph[0].inputs["version"], 42);
     let recent = async |admin| {
         store
             .list(owner, admin, None, None)
@@ -1685,6 +1939,14 @@ async fn workflow_history_limits_visible_runs_after_authorization_and_keeps_old_
         .fetch_one(&pool)
         .await
         .unwrap();
+        let summaries = store
+            .summaries(owner, false, Some(definition))
+            .await
+            .unwrap();
+        assert_eq!(
+            summaries.into_iter().map(|r| r.id).collect::<Vec<_>>(),
+            allowed.then_some(run_id).into_iter().collect::<Vec<_>>()
+        );
         let runs = store
             .definition_runs(owner, false, definition)
             .await
@@ -1869,11 +2131,13 @@ async fn workflow_activity_retains_authorized_revisions_without_exposing_other_t
     let second = insert_script(&pool, actor).await;
     grant_script(&pool, actor, first).await;
     grant_script(&pool, actor, second).await;
-    sqlx::query("UPDATE scripts SET name='Original label',code='private script body' WHERE id=$1")
-        .bind(first)
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE scripts SET name='Original '||id::text,code='private script body' WHERE id=$1",
+    )
+    .bind(first)
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut def = definition_fixture(
         "Before",
         Targets {
@@ -1900,7 +2164,7 @@ async fn workflow_activity_retains_authorized_revisions_without_exposing_other_t
         .remove(actor, saved.id, saved.version)
         .await
         .unwrap();
-    sqlx::query("UPDATE scripts SET name='Renamed' WHERE id=$1")
+    sqlx::query("UPDATE scripts SET name='Renamed '||id::text WHERE id=$1")
         .bind(first)
         .execute(&pool)
         .await
@@ -1959,7 +2223,7 @@ async fn workflow_activity_retains_authorized_revisions_without_exposing_other_t
             .as_array()
             .unwrap()
             .iter()
-            .any(|r| r["name"] == "Original label")
+            .any(|r| r["name"] == format!("Original {first}"))
     );
     sqlx::query("DELETE FROM resourceaccesses WHERE actorid=$1 AND resourceid=$2")
         .bind(actor.value())
@@ -1983,4 +2247,491 @@ async fn workflow_activity_retains_authorized_revisions_without_exposing_other_t
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_references_follow_edits_but_history_keeps_its_own_grants() {
+    let (pool, _, _, stack) = concurrency_fixture().await;
+    let owner = ActorId::new(Uuid::now_v7());
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(owner.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let workflows = PostgresWorkflows(pool.clone());
+    let source = insert_script(&pool, owner).await;
+    let script = insert_script(&pool, owner).await;
+    let targets = Targets {
+        stack: None,
+        policy: None,
+        rules: Default::default(),
+    };
+    let action = Node::StackAction {
+        stack_id: stack.id,
+        action: citadel_stacks::StackAction::Restart,
+    };
+    let definition = workflows
+        .put(
+            owner,
+            Definition {
+                event: Some(ScriptEvent {
+                    script_id: source,
+                    outcome: EventOutcome::Failed,
+                }),
+                nodes: vec![action, Node::Script { script_id: script }, action],
+                ..definition_fixture("Restart", targets)
+            },
+        )
+        .await
+        .unwrap();
+    let id = Uuid::now_v7();
+    let plan = Plan {
+        definition: definition.clone(),
+        steps: vec![],
+        trigger: None,
+        revisions: [(0, stack.row_version), (1, 0), (2, stack.row_version)].into(),
+    };
+    let mut run = workflows
+        .insert_plan(id, owner, targets, 0, 0, Some(plan))
+        .await
+        .unwrap();
+    let catalog = async |filter| workflows.catalog(owner, false, filter, &[]).await.unwrap();
+    let history = async || {
+        workflows
+            .definition_runs(owner, false, definition.id)
+            .await
+            .unwrap()
+    };
+    grant_script(&pool, owner, script).await;
+    assert!(history().await.is_empty());
+    assert!(catalog(None).await.is_empty());
+    grant_script(&pool, owner, source).await;
+    assert!(history().await.is_empty());
+    assert!(catalog(None).await.is_empty());
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+        VALUES(uuidv7(),$1,1,$2,$3,0)")
+        .bind(owner.value()).bind(stack.id).bind(ResourceType::Stack as i32).execute(&pool).await.unwrap();
+    assert_eq!(history().await[0].id, id);
+    for filter in [
+        WorkflowTarget::Stack(stack.id),
+        WorkflowTarget::Script(source),
+        WorkflowTarget::Script(script),
+    ] {
+        let linked = catalog(Some(filter)).await;
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].last_run.as_ref().unwrap().id, id);
+    }
+    assert!(
+        catalog(Some(WorkflowTarget::Deployment(stack.id)))
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        workflows
+            .list(owner, false, Some(id), Some(stack.id))
+            .await
+            .unwrap()[0]
+            .id,
+        id
+    );
+
+    let mut edit = definition.clone();
+    edit.event = None;
+    edit.nodes = vec![Node::Script { script_id: script }];
+    let updated = workflows.put(owner, edit).await.unwrap();
+    assert!(
+        catalog(Some(WorkflowTarget::Stack(stack.id)))
+            .await
+            .is_empty()
+    );
+    assert!(
+        catalog(Some(WorkflowTarget::Script(source)))
+            .await
+            .is_empty()
+    );
+    assert_eq!(catalog(None).await[0].last_run.as_ref().unwrap().id, id);
+    sqlx::query("DELETE FROM resourceaccesses WHERE actorid=$1 AND resourceid=$2")
+        .bind(owner.value())
+        .bind(source)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(catalog(None).await[0].last_run.is_none());
+    assert!(history().await.is_empty());
+    grant_script(&pool, owner, source).await;
+    workflows
+        .remove(owner, updated.id, updated.version)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM workflowdefinitionreferences WHERE definitionid=$1"
+        )
+        .bind(updated.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
+    );
+    run.outcome = Outcome::Succeeded;
+    assert!(workflows.save(&run).await.unwrap());
+    assert_eq!(history().await[0].outcome, Outcome::Succeeded);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM workflowrunreferences WHERE runid=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        3
+    );
+    sqlx::query("DELETE FROM workflowruns WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM workflowrunreferences WHERE runid=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_stack_actions_and_protected_backups_reserve_the_same_stack_until_settlement() {
+    let (pool, _, owner, stack) = concurrency_fixture().await;
+    let (_, _, _, second_stack) = concurrency_fixture().await;
+    let workflows = PostgresWorkflows(pool.clone());
+    let (protected, _) = stack_targets(&pool, owner, stack.id).await;
+    let targets = Targets {
+        stack: None,
+        policy: None,
+        rules: Default::default(),
+    };
+    let definition = workflows
+        .put(
+            owner,
+            Definition {
+                nodes: vec![
+                    Node::StackAction {
+                        stack_id: second_stack.id,
+                        action: citadel_stacks::StackAction::Stop,
+                    },
+                    Node::StackAction {
+                        stack_id: stack.id,
+                        action: citadel_stacks::StackAction::Stop,
+                    },
+                ],
+                ..definition_fixture("Stop", targets)
+            },
+        )
+        .await
+        .unwrap();
+    let plan = Plan {
+        definition,
+        steps: vec![],
+        trigger: None,
+        revisions: [(0, second_stack.row_version), (1, stack.row_version)].into(),
+    };
+    let action = async |id| {
+        workflows
+            .insert_plan(id, owner, targets, 0, 0, Some(plan.clone()))
+            .await
+    };
+    let backup = async |id| {
+        workflows
+            .insert(id, owner, protected, stack.row_version, 0)
+            .await
+    };
+    let active = async |target| {
+        workflows
+            .list(owner, true, None, Some(target))
+            .await
+            .unwrap()
+    };
+    let action_id = Uuid::now_v7();
+    let backup_id = Uuid::now_v7();
+    // A one-time backup and a workflow action contend for the same Stack,
+    // even though only the backup uses the run's stackid column.
+    let (first, second) = tokio::join!(action(action_id), backup(backup_id));
+    let mut winner = match (first, second) {
+        (Ok(run), Err(WorkflowError::Conflict)) | (Err(WorkflowError::Conflict), Ok(run)) => run,
+        _ => panic!("expected exactly one Stack reservation"),
+    };
+    assert_eq!(active(stack.id).await[0].id, winner.id);
+    let winner_is_action = winner.id == action_id;
+    assert_eq!(!active(second_stack.id).await.is_empty(), winner_is_action);
+    let retry = if winner_is_action {
+        action(action_id).await
+    } else {
+        backup(backup_id).await
+    };
+    assert_eq!(retry.unwrap().id, winner.id);
+    winner.outcome = Outcome::Cancelled;
+    assert!(workflows.save(&winner).await.unwrap());
+    assert!(active(stack.id).await.is_empty());
+    assert!(active(second_stack.id).await.is_empty());
+    let mut second = if winner_is_action {
+        backup(backup_id).await
+    } else {
+        action(action_id).await
+    }
+    .unwrap();
+    assert_eq!(active(stack.id).await[0].id, second.id);
+    let conflict = if winner_is_action {
+        action(Uuid::now_v7()).await
+    } else {
+        backup(Uuid::now_v7()).await
+    };
+    assert!(matches!(conflict, Err(WorkflowError::Conflict)));
+    assert_eq!(active(second_stack.id).await.is_empty(), winner_is_action);
+    second.outcome = Outcome::Failed;
+    assert!(workflows.save(&second).await.unwrap());
+    assert!(active(second_stack.id).await.is_empty());
+    assert!(active(stack.id).await.is_empty());
+    assert_eq!(
+        workflows
+            .list(owner, true, Some(action_id), None)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_state_claim_reloads_exact_result_and_advances_only_its_own_revision() {
+    use citadel_stacks::{StackAction, StackStateOutcome};
+    let (pool, store, owner, stack) = concurrency_fixture().await;
+    let workflows = PostgresWorkflows(pool.clone());
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
+        VALUES(uuidv7(),$1,4,$2,$3,0)")
+        .bind(owner.value()).bind(stack.id).bind(ResourceType::Stack as i32).execute(&pool).await.unwrap();
+    let targets = Targets {
+        policy: None,
+        stack: None,
+        rules: Default::default(),
+    };
+    let definition = workflows
+        .put(
+            owner,
+            Definition {
+                nodes: vec![
+                    Node::StackAction {
+                        stack_id: stack.id,
+                        action: StackAction::Stop,
+                    },
+                    Node::StackAction {
+                        stack_id: stack.id,
+                        action: StackAction::Start,
+                    },
+                ],
+                ..definition_fixture("Cycle", targets)
+            },
+        )
+        .await
+        .unwrap();
+    let id = Uuid::now_v7();
+    let version = stack.row_version;
+    let plan = Plan {
+        definition,
+        steps: vec![],
+        trigger: None,
+        revisions: [(0, version), (1, version)].into(),
+    };
+    let original = workflows
+        .insert_plan(id, owner, targets, 0, 0, Some(plan))
+        .await
+        .unwrap();
+    let claim = async |action, index, expected| {
+        store
+            .claim_workflow_state(owner, true, stack.id, action, expected, (id, index))
+            .await
+    };
+    assert!(claim(StackAction::Start, 0, version).await.is_err());
+    assert!(claim(StackAction::Stop, 0, version + 1).await.is_err());
+    assert!(
+        workflows
+            .find(owner, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .children
+            .is_empty()
+    );
+    let first = claim(StackAction::Stop, 0, version)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let op = first.operation_id.unwrap().to_string();
+    assert!(!workflows.save(&original).await.unwrap());
+    assert_eq!(
+        workflows
+            .stack_state_status(owner, id, 0, stack.id, &op)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        workflows
+            .stack_state_status(owner, id, 1, stack.id, &op)
+            .await
+            .unwrap(),
+        Some(Outcome::Unconfirmed)
+    );
+    store
+        .complete_state(
+            owner,
+            &first,
+            StackReleaseStatus::Stopped,
+            &[],
+            StackStateOutcome::Completed,
+        )
+        .await
+        .unwrap();
+    let mut resumed = workflows.find(owner, id).await.unwrap().unwrap();
+    assert_eq!(resumed.children[&0], op);
+    assert_eq!(
+        workflows
+            .stack_state_status(owner, id, 0, stack.id, &op)
+            .await
+            .unwrap(),
+        Some(Outcome::Succeeded)
+    );
+    assert_eq!(resumed.plan.as_ref().unwrap().revisions[&1], version + 2);
+    resumed.outcome = Outcome::Succeeded;
+    resumed.advance_node(Step::StackAction);
+    assert!(workflows.save(&resumed).await.unwrap());
+    sqlx::query("UPDATE stacks SET rowversion=rowversion+1 WHERE id=$1")
+        .bind(stack.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(claim(StackAction::Start, 1, version + 2).await.is_err());
+    assert!(claim(StackAction::Start, 1, version + 3).await.is_err());
+    let resumed = workflows.find(owner, id).await.unwrap().unwrap();
+    assert_eq!(resumed.children.len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_mixed_target_alerts_follow_the_historical_grants_and_tags() {
+    use citadel_adapters::persistence::postgres::alerts::PostgresAlertRepository;
+    use citadel_alerts::{AlertEventFilter, AlertRepository};
+    let (pool, _, admin, _) = concurrency_fixture().await;
+    let owner = ActorId::new(Uuid::now_v7());
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(owner.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO actorroles(actorid,roleid) VALUES($1,'30000000-0000-0000-0000-000000000002')",
+    )
+    .bind(owner.value())
+    .execute(&pool)
+    .await
+    .unwrap();
+    let workflows = PostgresWorkflows(pool.clone());
+    let alerts = PostgresAlertRepository::new(pool.clone());
+    let first = insert_script(&pool, owner).await;
+    let second = insert_script(&pool, owner).await;
+    grant_script(&pool, owner, first).await;
+    grant_script(&pool, owner, second).await;
+    let tag = Uuid::now_v7();
+    sqlx::query("INSERT INTO tags(id,name,normalizedname,color,createdbyactorid) VALUES($1,$2,$2,'#113355',$3)")
+        .bind(tag).bind(tag.to_string()).bind(owner.value()).execute(&pool).await.unwrap();
+    let success = sqlx::query_scalar(
+        "SELECT id FROM alertrules WHERE type='WorkflowSucceeded' AND createdbyactorid=$1",
+    )
+    .bind(admin.value())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let targets = Targets {
+        stack: None,
+        policy: None,
+        rules: OutcomeRules {
+            success: Some(success),
+            ..Default::default()
+        },
+    };
+    let definition = workflows
+        .put(
+            owner,
+            Definition {
+                tag_ids: vec![tag],
+                nodes: vec![
+                    Node::Script { script_id: first },
+                    Node::Script { script_id: second },
+                ],
+                ..definition_fixture("Mixed", targets)
+            },
+        )
+        .await
+        .unwrap();
+    let id = Uuid::now_v7();
+    let plan = Plan {
+        definition: definition.clone(),
+        steps: vec![],
+        trigger: None,
+        revisions: [(0, 0), (1, 0)].into(),
+    };
+    let mut run = workflows
+        .insert_plan(id, owner, targets, 0, 0, Some(plan))
+        .await
+        .unwrap();
+    run.outcome = Outcome::Succeeded;
+    assert!(workflows.save(&run).await.unwrap());
+    let run = workflows.find(owner, id).await.unwrap().unwrap();
+    alerts.evaluate(&run, true).await.unwrap();
+    let count = async |viewer, tags| {
+        alerts
+            .list_events(
+                viewer,
+                false,
+                &AlertEventFilter {
+                    resource_type: Some("Workflow".into()),
+                    resource_id: Some(definition.id),
+                    tags,
+                    page_size: 10,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .total_count
+    };
+    assert_eq!(count(owner, vec![]).await, 1);
+    assert_eq!(count(owner, vec![tag.to_string()]).await, 1);
+    assert_eq!(count(owner, vec![Uuid::now_v7().to_string()]).await, 0);
+    sqlx::query("DELETE FROM resourceaccesses WHERE actorid=$1 AND resourceid=$2")
+        .bind(owner.value())
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The Operator role still grants Script read access independently.
+    assert_eq!(count(owner, vec![]).await, 1);
+    let other = ActorId::new(Uuid::now_v7());
+    sqlx::query("INSERT INTO actors(id,isenabled,type) VALUES($1,true,'User')")
+        .bind(other.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE actorroles SET actorid=$2 WHERE actorid=$1")
+        .bind(owner.value())
+        .bind(other.value())
+        .execute(&pool)
+        .await
+        .unwrap();
+    // An unrelated Operator has read access to both Scripts but not this run.
+    assert_eq!(count(other, vec![]).await, 0);
+    assert_eq!(count(owner, vec![]).await, 0);
 }

@@ -9,6 +9,9 @@ pub fn public_activity_info(value: serde_json::Value) -> serde_json::Value {
             "environmentVariables",
             "buildArguments",
             "buildArgs",
+            // Script field names are case-sensitive in declarations and workflow bindings.
+            "inputs",
+            "outputs",
         ],
     );
     if matches!(
@@ -53,6 +56,23 @@ pub(super) fn camel_case_key(key: String) -> String {
 mod public_activity_tests {
     use crate::api::resources::activities::presentation::*;
     use serde_json::json;
+
+    #[test]
+    fn script_and_workflow_field_names_retain_case() {
+        let public = public_activity_info(json!({
+            "OldScript": {"Contract": {"inputs":{"ID":"string","iD":"number"}, "outputs":{"Tag":"string"}}},
+            "NewWorkflow": {"Graph":[{"inputs":{"ID":"a","iD":2}}]}
+        }));
+        assert_eq!(
+            public["oldScript"]["contract"]["inputs"],
+            json!({"ID":"string","iD":"number"})
+        );
+        assert_eq!(public["oldScript"]["contract"]["outputs"]["Tag"], "string");
+        assert_eq!(
+            public["newWorkflow"]["graph"][0]["inputs"],
+            json!({"ID":"a","iD":2})
+        );
+    }
 
     #[test]
     fn resource_errors_use_the_same_contract_as_activity_http_and_realtime() {

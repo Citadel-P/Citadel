@@ -21,6 +21,23 @@ export enum WorkloadHealthStatus {
   Unknown = "Unknown",
 }
 
+export enum WorkflowStepErrorCode {
+  AdmissionRejected = "AdmissionRejected",
+  PermissionChanged = "PermissionChanged",
+  NativeFailed = "NativeFailed",
+  Unconfirmed = "Unconfirmed",
+  HealthCheckFailed = "HealthCheckFailed",
+  EvidenceMissing = "EvidenceMissing",
+}
+
+export enum WorkflowStackAction {
+  Start = "Start",
+  Stop = "Stop",
+  Restart = "Restart",
+  Pause = "Pause",
+  Resume = "Resume",
+}
+
 export enum WorkflowEventOutcome {
   Succeeded = "Succeeded",
   Failed = "Failed",
@@ -6705,6 +6722,13 @@ export interface PreviewImageDeletionInput {
   platformId: string;
 }
 
+export interface PreviewScriptOutputsInput {
+  code: string;
+  contract: ScriptInputContract;
+  /** @format uuid */
+  scriptId?: string | null;
+}
+
 export interface ProblemDetails {
   capability?: string | null;
   detail?: string | null;
@@ -8586,6 +8610,7 @@ export interface ScheduleView {
 export interface ScriptActivitySnapshot {
   alertOnFailure: boolean;
   code: string;
+  contract?: any;
   defaultArgsJson: string;
   description?: string | null;
   enabled: boolean;
@@ -8602,6 +8627,25 @@ export interface ScriptActivitySnapshot {
   timeoutSeconds: number;
   webhook?: WebhookConfig | null;
 }
+
+export interface ScriptAnalysis {
+  /** Editor suggestions only. Conflicting or unknown input types are omitted. */
+  inferredInputs?: Record<string, string>;
+  issue?: string | null;
+  references: ScriptReference[];
+  truncated: boolean;
+}
+
+export interface ScriptContract {
+  /** Public input names mapped to string, boolean, number or string[]. */
+  inputs: Record<string, string>;
+  /** Public outputs derived from the Script code. A conditional output may be absent. */
+  outputs: Record<string, string>;
+}
+
+export type ScriptContractSummary = ScriptContract & {
+  defaults?: string[];
+};
 
 export interface ScriptDuplicateDraftView {
   draft: ScriptInput;
@@ -8631,6 +8675,7 @@ export type ScriptExecutorSchema =
 export interface ScriptInput {
   alertOnFailure: boolean;
   code: string;
+  contract?: ScriptInputContract;
   defaultArgsJson?: string | null;
   description?: string | null;
   /** @format uuid */
@@ -8649,10 +8694,18 @@ export interface ScriptInput {
   webhook?: WebhookConfig | null;
 }
 
+export interface ScriptInputContract {
+  inputs: Record<string, string>;
+}
+
 export interface ScriptList {
   capabilities: ResourceCapabilitiesView;
   scripts: ScriptSummaryView[];
 }
+
+export type ScriptOutputPreview = ScriptContract & {
+  analysis: ScriptAnalysis;
+};
 
 export interface ScriptProgress {
   error: ScriptProgressError | null;
@@ -8668,6 +8721,18 @@ export interface ScriptProgressError {
   /** @format int32 */
   code: number;
   message: string;
+}
+
+export interface ScriptReference {
+  /**
+   * One-based UTF-16 column of the name.
+   * @min 0
+   */
+  column: number;
+  /** @min 0 */
+  line: number;
+  name: string;
+  output: boolean;
 }
 
 export interface ScriptRunLogsView {
@@ -8695,6 +8760,7 @@ export interface ScriptRunView {
   /** @format uuid */
   id: string;
   logs: string | null;
+  outputs?: Record<string, any>;
   /** @format date-time */
   queuedAt: string;
   /** @format uuid */
@@ -8714,7 +8780,10 @@ export interface ScriptRunView {
 
 export interface ScriptSummaryView {
   capabilities: ResourceCapabilitiesView;
+  contract?: ScriptContractSummary | null;
   controlState: ResourceControlState;
+  /** @format date-time */
+  createdAt: string;
   description: string | null;
   enabled: boolean;
   /** @format uuid */
@@ -8728,7 +8797,9 @@ export interface ScriptSummaryView {
 
 export interface ScriptView {
   alertOnFailure: boolean;
+  analysis?: ScriptAnalysis | null;
   code: string;
+  contract?: ScriptContract;
   controlState: ResourceControlState;
   /** @format date-time */
   createdAt: string;
@@ -9470,7 +9541,7 @@ export interface StartWorkflowInput {
   /** @format uuid */
   backupPolicyId?: string | null;
   /**
-   * Required for workflows with a Stack.
+   * Required only for a workflow with a backup step.
    * @format int64
    */
   backupPolicyVersion?: number | null;
@@ -9486,7 +9557,7 @@ export interface StartWorkflowInput {
   /** @format uuid */
   stackId?: string | null;
   /**
-   * Required for workflows with a Stack.
+   * Required only for a workflow with a backup step.
    * @format int64
    */
   stackVersion?: number | null;
@@ -10411,6 +10482,7 @@ export interface UpdateScheduleView {
 export interface UpdateScriptInput {
   alertOnFailure?: boolean;
   code?: string;
+  contract?: ScriptInputContract;
   defaultArgsJson?: string | null;
   description?: string | null;
   enabled?: boolean;
@@ -10770,10 +10842,17 @@ export interface WorkflowLastRunView {
 export interface WorkflowLink {
   condition: WorkflowCondition;
   id: string;
+  inputs?: Record<string, any>;
   needs: string[];
 }
 
 export type WorkflowNodeSchema =
+  | {
+      action: WorkflowStackAction;
+      kind: "StackAction";
+      /** @format uuid */
+      stackId: string;
+    }
   | {
       kind: "Backup";
     }
@@ -10835,6 +10914,12 @@ export interface WorkflowRunView {
   releaseId?: string | null;
   /** @format date-time */
   resumeAt?: string | null;
+  /**
+   * Total verified snapshots when the list is abbreviated.
+   * @min 0
+   */
+  snapshotCount?: number | null;
+  /** Up to 64 snapshot IDs, each at most 128 bytes. */
   snapshotIds: string[];
   /** @format uuid */
   stackId?: string | null;
@@ -10857,10 +10942,64 @@ export interface WorkflowScriptEvent {
   scriptId: string;
 }
 
+/** Public fields are deliberately limited to typed results from the exact native attempt. */
+export type WorkflowStepOutput =
+  | {
+      /** @format int32 */
+      exitCode?: number | null;
+      kind: "Script";
+      outputs?: Record<string, any>;
+      /** @format uuid */
+      scriptRunId: string;
+    }
+  | {
+      /** @format uuid */
+      activityId?: string | null;
+      /** @format uuid */
+      deploymentId: string;
+      kind: "Deployment";
+    }
+  | {
+      action: WorkflowStackAction;
+      kind: "StackAction";
+      /** @format uuid */
+      stackId: string;
+    }
+  | {
+      /** @format uuid */
+      backupRunId: string;
+      kind: "Backup";
+      /** @min 0 */
+      snapshotCount: number;
+      snapshotIds: string[];
+    }
+  | {
+      kind: "Deploy";
+      /** @format uuid */
+      releaseId: string;
+    }
+  | {
+      kind: "Health";
+      /** @format uuid */
+      releaseId: string;
+      /** @format date-time */
+      verifiedAt: string;
+    }
+  | {
+      kind: "Delay";
+      /**
+       * @format int32
+       * @min 0
+       */
+      seconds: number;
+    };
+
 export interface WorkflowStepView {
+  errorCode?: WorkflowStepErrorCode | null;
   /** @format date-time */
   finishedAt?: string | null;
   id: string;
+  output?: WorkflowStepOutput | null;
   reason?: string | null;
   /** @format date-time */
   resumeAt?: string | null;
@@ -10876,6 +11015,7 @@ export interface WorkflowSummaryView {
   /** @format uuid */
   id: string;
   lastRun?: WorkflowLastRunView | null;
+  lastTriggerRejection?: WorkflowTriggerRejectionView | null;
   name: string;
   schedule?: WorkflowSchedule | null;
   /** @format uuid */
@@ -10888,6 +11028,12 @@ export interface WorkflowSummaryView {
   tagIds: string[];
   /** @format int64 */
   version: number;
+}
+
+export interface WorkflowTriggerRejectionView {
+  reason: string;
+  /** @format date-time */
+  rejectedAt: string;
 }
 
 export interface WorkloadHealth {
@@ -22158,6 +22304,38 @@ export class Api<
      * No description
      *
      * @tags Scripts
+     * @name PreviewScriptOutputs
+     * @summary Detect Script outputs without running the code
+     * @request POST:/api/v1/scripts/preview-outputs
+     * @secure
+     * @response `200` `ScriptOutputPreview` Detected fields
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    previewScriptOutputs: (
+      data: PreviewScriptOutputsInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<ScriptOutputPreview, ProblemDetails>({
+        path: `/api/v1/scripts/preview-outputs`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Scripts
      * @name RenameScript
      * @summary Rename a Script
      * @request POST:/api/v1/scripts/rename
@@ -26124,10 +26302,20 @@ export class Api<
      */
     listWorkflowDefinitions: (
       query?: {
-        /** @format uuid */
+        /**
+         * Match backup targets and Stack actions. Use one resource filter at a time.
+         * @format uuid
+         */
         stackId?: string;
         /** @format uuid */
         deploymentId?: string;
+        /**
+         * Match both Script steps and the source of a Script event.
+         * @format uuid
+         */
+        scriptId?: string;
+        /** @format uuid */
+        backupPolicyId?: string;
         /** Repeat to match all tag names, case-insensitively. An unknown name matches no resources. */
         tags?: string[];
       },
@@ -26277,6 +26465,8 @@ export class Api<
      */
     listWorkflowRuns: (
       query?: {
+        /** Omit step outputs, graph, layout and snapshot IDs. Without definitionId, return only active runs. */
+        summary?: boolean;
         /**
          * Retrieve one run even if it is outside recent history.
          * @format uuid
