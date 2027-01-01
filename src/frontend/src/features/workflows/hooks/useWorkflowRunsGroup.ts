@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { createContext, useCallback, useContext } from 'react';
 import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-query';
 import { resourceQueryKey } from '@/api/dispatch';
 import type { WorkflowLastRunView, WorkflowRunView } from '@/api/generated/api.types';
@@ -138,7 +138,7 @@ function applyRun(client: QueryClient, run: WorkflowRunView, source: RunChange) 
   return Promise.all(writes);
 }
 
-export function useWorkflowRunEvents(enabled = true) {
+export function useWorkflowRunUpdates(enabled = true) {
   const client = useQueryClient();
   const reconcile = useQueryReconciliation();
   const invalidate = useCallback(
@@ -166,7 +166,7 @@ export function useWorkflowRunEvents(enabled = true) {
     },
     [client],
   );
-  useRealtimeGroup({
+  const { isConnected } = useRealtimeGroup({
     groupName: 'workflow-runs',
     enabled,
     setupEventListeners: useCallback(
@@ -184,10 +184,19 @@ export function useWorkflowRunEvents(enabled = true) {
       [invalidate, receive],
     ),
   });
-  return async (run: WorkflowRunView, insert: boolean) => {
+  const accepted = async (run: WorkflowRunView, insert: boolean) => {
     await applyRun(client, run, insert ? 'start' : 'cancel');
     return reconcile('workflow-runs', 'listWorkflowRuns');
   };
+  return { accepted, isConnected };
+}
+
+// A parent tracking workflow runs already reconciles every authorized run query.
+export const WorkflowRunSubscription = createContext(false);
+
+export function useWorkflowRunEvents(enabled = true) {
+  const subscribed = useContext(WorkflowRunSubscription);
+  return useWorkflowRunUpdates(enabled && !subscribed).accepted;
 }
 
 export function useWorkflowRunsGroup(query?: ResourceArgs<'listWorkflowRuns'>['query'], enabled = true) {

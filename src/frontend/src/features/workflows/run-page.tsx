@@ -1,44 +1,78 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router';
 import { Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import Loader from '@/components/ui/loader';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
-import { useMutate } from '@/lib/hooks';
+import RunSheet from './run-sheet';
+import { Sheet, SheetContent, SheetTitle, SheetDescription } from '@/components/ui/sheet';
+import { Operations } from '@/lib/operations';
 import type { StartWorkflowInput } from '@/api/generated/api.types';
 import { WorkflowGraph } from './graph';
-import { useDefinition } from './definitions';
+
 import { WorkflowAlerts, useWorkflowAlerts } from './alerts';
 import { useSettings, StackFields } from './settings';
 import { useWorkflowHistory } from './hooks/useWorkflowRunsGroup';
-import { RunDetails } from './runs';
-import { useWorkflowTargets, useNodeTargets } from './targets';
-import { RunSteps } from './steps';
 
-export function WorkflowRunPage() {
-  const [params] = useSearchParams();
+import { useWorkflowTargets } from './targets';
+
+export function LinkedRun({ id }: { id: string }) {
+  const [params, setParams] = useSearchParams();
+  const inspect = useContext(Operations)?.inspectWorkflow;
+  const line = Number(params.get('line'));
+  const close = () => {
+    const next = new URLSearchParams(params);
+    for (const key of ['run', 'step', 'line']) next.delete(key);
+    setParams(next, { replace: true });
+  };
+  const { history, run } = useWorkflowHistory(id);
+  if (history.isError || !run)
+    return (
+      <Sheet
+        open
+        onOpenChange={(open) => {
+          if (!open) close();
+        }}>
+        <SheetContent side="top" className="mx-auto w-300 max-w-full rounded-b-md p-4">
+          <SheetTitle>Workflow run</SheetTitle>
+          <SheetDescription>
+            {history.isPending ? 'Loading run…' : 'This run is unavailable or you no longer have access.'}
+          </SheetDescription>
+          {history.isError && (
+            <ResourceReadError error={history.error} refetch={history.refetch} isFetching={history.isFetching} />
+          )}
+        </SheetContent>
+      </Sheet>
+    );
+  return (
+    <RunSheet
+      run={run}
+      close={close}
+      linkedStep={Number(params.get('step')) - 1}
+      line={Number.isSafeInteger(line) && line > 0 ? line : undefined}
+      minimize={
+        inspect
+          ? () => {
+              inspect(run.id, true);
+              close();
+            }
+          : undefined
+      }
+    />
+  );
+}
+
+export function QuickRun() {
   const navigate = useNavigate();
-  const selected = params.get('run');
-  const activity = useWorkflowHistory(selected);
-  const { history, accepted, run } = activity;
-  const needsStack = !selected || !!run?.stackId;
-  const targets = useWorkflowTargets(needsStack, needsStack);
+  const activity = useWorkflowHistory(null);
+  const { history } = activity;
+  const targets = useWorkflowTargets(true, true);
   const { failed, pending } = targets;
   const [settings, configure] = useState<Omit<StartWorkflowInput, 'requestId'>>({});
-  const details = useSettings(settings, targets, activity, { reviewed: settings, needsStack: true, selected });
+  const details = useSettings(settings, targets, activity, { reviewed: settings, needsStack: true });
   const { input, stack, policy, issue, busy, refreshing, starting, startRun } = details;
-  const alerts = useWorkflowAlerts(input, !selected);
-  const nodeTargets = useNodeTargets(run?.definition?.nodes ?? []);
+  const alerts = useWorkflowAlerts(input, true);
   const ready = details.ready && alerts.ready;
-  const labels = {
-    targets: nodeTargets,
-    stack: stack?.name ?? run?.stackId ?? 'Choose a Stack',
-    policy: policy?.name ?? run?.backupPolicyId ?? 'Choose a policy',
-  };
-  const definition = useDefinition(run?.definition?.id);
-  const savedRun = !definition.isError && definition.data?.data;
-  const cancel = useMutate('cancelWorkflow', { retry: false, onSuccess: ({ data }) => accepted(data, false) });
-
   if (history.isPending) return <Loader />;
   if (history.isError)
     return <ResourceReadError error={history.error} refetch={history.refetch} isFetching={history.isFetching} />;
@@ -56,26 +90,15 @@ export function WorkflowRunPage() {
   return (
     <section className="overflow-hidden rounded-lg border">
       <header className="flex items-center justify-between gap-3 border-b px-4 py-3">
-        <h2 className="truncate font-semibold">{run?.definition?.name ?? 'Back up and deploy'}</h2>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy}
-          onClick={() => navigate(savedRun ? '/workflows/edit/' + savedRun.id + '/#runs' : '/workflows')}>
-          {savedRun ? 'Back to workflow' : 'Back to workflows'}
+        <h2 className="truncate font-semibold">Back up and deploy</h2>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => navigate('/workflows')}>
+          Back to workflows
         </Button>
       </header>
-      {selected && !run ? (
-        <p className="p-4 text-sm text-muted-foreground">This run is unavailable or you no longer have access.</p>
-      ) : !run && failed ? (
+      {failed ? (
         <ResourceReadError error={failed.error} refetch={failed.refetch} isFetching={failed.isFetching} />
-      ) : !run && pending ? (
+      ) : pending ? (
         <Loader />
-      ) : run ? (
-        <>
-          <RunDetails run={run} cancel={() => cancel.mutate({ id: run.id })} pending={cancel.isPending} />
-          <RunSteps run={run} labels={labels} />
-        </>
       ) : (
         <div className="grid md:grid-cols-2">
           <div className="flex min-w-0 items-center bg-muted/30 p-5 md:border-r">

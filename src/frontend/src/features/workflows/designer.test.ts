@@ -272,3 +272,14 @@ it.each([WorkflowCondition.Failure, WorkflowCondition.Always])(
     ]);
   },
 );
+
+it('balances parallel branches around their input and centres their join without changing order', () => {
+  const delay: Node = { kind: 'Delay', seconds: 1 };
+  const graph = [link('a'), link('b', ['a']), link('c', ['a']), link('d', ['b', 'c'])];
+  const steps = initialGraph([delay, delay, delay, delay], undefined, undefined, graph);
+  expect(steps.map((s) => s.position.y)).toEqual([0, 0, -64, 64, 0]);
+  expect(steps[2].position.x).toBe(steps[3].position.x);
+  expect(steps[4].position.x).toBeGreaterThan(steps[3].position.x);
+  expect(linksFor(path(steps).slice(1))).toEqual(graph);
+  expect(arrange(steps)).toEqual(steps);
+});

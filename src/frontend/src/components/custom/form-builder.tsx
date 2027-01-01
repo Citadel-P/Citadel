@@ -39,6 +39,9 @@ export { FieldNumber, FieldSegmentedControl } from './form-controls';
 import { LicenseFeatureIndicator, LicensedFeatureLabel, type LicenseEdition } from './license-feature-indicator';
 import { FormFieldAccessibilityContext, useFormFieldAccessibility } from './form-field-accessibility';
 
+// Expanded field editors can present the same validated action as the compact form bar.
+export const FormSaveControl = React.createContext<React.ReactNode>(null);
+
 type Primitive = string | number | boolean | bigint | symbol | null | undefined | Date;
 
 // Produces: "name" | "type" | "configuration" | "configuration.pat" | ...
@@ -951,9 +954,11 @@ function highlightSection(target: HTMLElement) {
 
 function focusError(field: HTMLElement) {
   field.scrollIntoView?.({ block: 'center' });
-  field
+  // A compound field may have a mode picker or file input before its editor.
+  const target = field.querySelector<HTMLElement>('[data-field-error-target]') ?? field;
+  target
     .querySelector<HTMLElement>(
-      'input:enabled:not([type="hidden"]), textarea:enabled, select:enabled, [role="combobox"]:enabled, [role="radio"]:enabled, [role="switch"]:enabled',
+      'input:enabled:not([type="hidden"]), textarea:enabled, select:enabled, [role="textbox"], [role="combobox"]:enabled, [role="radio"]:enabled, [role="switch"]:enabled',
     )
     ?.focus({ preventScroll: true });
 }
@@ -1382,6 +1387,14 @@ export function FormShell<T>({
   /*                                    UI                                     */
   /* -------------------------------------------------------------------------- */
 
+  const compactSave =
+    onSave &&
+    saveControl(
+      <Button size="sm" onClick={confirm} disabled={!canSave} aria-description={saveDisabledReason || undefined}>
+        {pending ? <Loader2 className="size-4 animate-spin" /> : mode === 'edit' && <Save className="size-3.5" />}
+        {actionLabel}
+      </Button>,
+    );
   const previewOriginal = previewOpen && preparePreview ? preparePreview(effectiveOriginal) : effectiveOriginal;
   const previewModified = previewOpen && preparePreview ? preparePreview(merged) : merged;
   const settingsPreview = previewOpen && (!renderPreview || !areValuesEqual(previewOriginal, previewModified)) && (
@@ -1461,7 +1474,7 @@ export function FormShell<T>({
     );
   }
 
-  return (
+  const form = (
     <div
       ref={formRef}
       className={cn('flex min-w-0 flex-col', groupedSections ? 'w-full gap-(--section-gap)' : 'gap-6 xl:grow')}>
@@ -1706,20 +1719,7 @@ export function FormShell<T>({
               </>
             )}
             {reviewErrors}
-            {saveControl(
-              <Button
-                size="sm"
-                onClick={confirm}
-                disabled={!canSave}
-                aria-description={saveDisabledReason || undefined}>
-                {pending ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  mode === 'edit' && <Save className="size-3.5" />
-                )}
-                {actionLabel}
-              </Button>,
-            )}
+            {compactSave}
           </div>
         </div>
       )}
@@ -1741,6 +1741,7 @@ export function FormShell<T>({
       </Dialog>
     </div>
   );
+  return <FormSaveControl.Provider value={compactSave}>{form}</FormSaveControl.Provider>;
 }
 export function areValuesEqual(a: any, b: any): boolean {
   if (a === b) return true;

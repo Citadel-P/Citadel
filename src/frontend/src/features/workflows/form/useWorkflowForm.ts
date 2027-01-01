@@ -44,10 +44,11 @@ export function useWorkflowForm(editId?: string) {
   const [createdId] = useState(randomUuid);
   const id = editId ?? createdId;
   const [update, setUpdate] = useState<Partial<WorkflowFields>>({});
-  const [yaml, setYaml] = useState(false);
+  const [yamlOpen, setYaml] = useState(false);
   const [references, setYamlTargets] = useState<YamlTargets>();
-  const [yamlDirty, setYamlDirty] = useState(false);
-  const yamlTargets = yaml && yamlDirty ? references : undefined;
+  const yamlDirty = typeof update.yamlSource === 'string';
+  const yaml = yamlOpen || yamlDirty;
+  const yamlTargets = yamlDirty ? references : undefined;
   const [snapshot, pin] = useState<WorkflowDefinitionView>();
   // Tag deletion can remove catalog links without advancing a workflow revision.
   const base = source && source.version === snapshot?.version ? source : (snapshot ?? source);
@@ -85,7 +86,7 @@ export function useWorkflowForm(editId?: string) {
     !!editId &&
     !!base &&
     (source?.version !== base.version || (params.has('revision') && params.get('revision') !== String(base.version)));
-  const dirty = JSON.stringify({ ...config, reviewed: undefined }) !== JSON.stringify(original);
+  const dirty = JSON.stringify({ ...config, reviewed: undefined, yamlSource: undefined }) !== JSON.stringify(original);
   const invalidConfig = !editId || dirty ? configIssue(config, licensed, nodeTargets) : undefined;
   const errors = new Map<string, string>();
   {
@@ -110,7 +111,6 @@ export function useWorkflowForm(editId?: string) {
   const stepNumber = editor.ordered.findIndex((s) => s === invalidStep);
   const stepLabel = stepNumber > 0 ? 'Step ' + stepNumber : 'Detached step';
   const problem =
-    (yamlDirty && 'Apply YAML changes or discard them before continuing.') ||
     (invalidConfig && 'Config · ' + invalidConfig) ||
     (definitions.isError && 'Refresh this workflow before saving or running.') ||
     (!nodes.length && 'Add a backup, Script or Deployment.') ||
@@ -125,7 +125,9 @@ export function useWorkflowForm(editId?: string) {
   const busy = metadata.isPending || save.isPending || details.busy;
   const disabledReason = stale
     ? 'Open the latest version before saving or running.'
-    : problem || validateName(config.name) || undefined;
+    : yamlDirty
+      ? 'Choose Apply YAML or Visual to review changes before saving.'
+      : problem || validateName(config.name) || undefined;
   const runIssue =
     disabledReason ||
     (dirty
@@ -150,7 +152,7 @@ export function useWorkflowForm(editId?: string) {
     setReviewed(undefined);
     setUpdate({});
     setYaml(false);
-    setYamlDirty(false);
+    setYamlTargets(undefined);
     details.resetStart();
     navigate('/workflows/edit/' + d.id + '/#config', { replace: true });
   }
@@ -216,7 +218,7 @@ export function useWorkflowForm(editId?: string) {
     setYaml,
     setYamlTargets,
     yamlDirty,
-    setYamlDirty,
+    reviewed: config.reviewed ?? reviewed,
     errors,
     invalidStep,
     stepNumber,

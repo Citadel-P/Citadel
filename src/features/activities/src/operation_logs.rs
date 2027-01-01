@@ -203,11 +203,9 @@ impl Writer {
     }
 }
 
-fn safe_message(input: &str, truncated: &mut bool) -> String {
-    if input.len() > 65536 {
-        *truncated = true;
-        return "Oversized diagnostic omitted.".into();
-    }
+/// Apply the same redaction to bounded activity fields and log messages.
+/// Preserve whitespace in configuration snapshots for accurate comparisons.
+pub fn redact_sensitive_text(input: &str) -> &str {
     let lower = input.to_ascii_lowercase();
     if lower.contains("authorization:")
         || lower.contains("bearer ")
@@ -222,9 +220,17 @@ fn safe_message(input: &str, truncated: &mut bool) -> String {
             })
             && (lower.contains('=') || lower.contains(':'))
     {
-        return "Sensitive output hidden.".into();
+        return "Sensitive output hidden.";
     }
-    let mut text = input.trim_end().replace('\0', "�");
+    input
+}
+
+fn safe_message(input: &str, truncated: &mut bool) -> String {
+    if input.len() > 65536 {
+        *truncated = true;
+        return "Oversized diagnostic omitted.".into();
+    }
+    let mut text = redact_sensitive_text(input).trim_end().replace('\0', "�");
     if text.len() > LINE {
         *truncated = true;
         text.truncate(text.floor_char_boundary(LINE - 3));

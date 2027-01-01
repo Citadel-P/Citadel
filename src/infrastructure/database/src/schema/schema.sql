@@ -5463,3 +5463,7 @@ CREATE OR REPLACE TRIGGER workflow_script_finished AFTER UPDATE OF status ON scr
 CREATE INDEX ix_workflowruns_definition_history ON workflowruns
     (actorid, (plan->'definition'->>'id'), startedat DESC, id DESC)
     WHERE plan IS NOT NULL;
+
+-- Keep the original Stack version for request replay and deployment admission.
+-- Until an image check advances this value, use the committed Apply version.
+ALTER TABLE workflowruns ADD COLUMN healthstackversion bigint;

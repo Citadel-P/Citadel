@@ -1,10 +1,13 @@
-import { Link } from 'react-router';
-import { Play } from 'lucide-react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { SheetLinkActions } from '@/components/custom/sheet-link-actions';
+import type { LogViewerProps } from '@/components/custom/log-viewer';
+import { Ban, CheckCircle2, Circle, CircleAlert, CircleX, LoaderCircle, SkipForward } from 'lucide-react';
 import type { WorkflowRunView } from '@/api/generated/api.types';
-import { lazy, Suspense, useCallback, useState } from 'react';
 import { ProfileTimestamp } from '@/components/custom/timestamp';
 import { Button } from '@/components/ui/button';
-import Loader from '@/components/ui/loader';
+import { AlertMessage } from '@/components/custom/alert-message';
+import { resolveBadgeTone } from '@/components/custom/status-resolver';
+import { statusIconClass } from '@/components/custom/status-tone';
 import { ReceiptOutput, useOperationLogs } from '@/components/custom/receipt-output';
 import { OperationOutput } from '@/components/custom/task-progress';
 import { emptyTail, mergeOutput, type OutputFrame } from './output';
@@ -15,144 +18,303 @@ import { nodeState } from './graph';
 import { cn } from '@/lib/utils';
 import { defaultNodes, registry, progress, describe, type Labels, type Node } from './nodes';
 
-const RunCanvas = lazy(() => import('./canvas').then((m) => ({ default: m.RunCanvas })));
-
-function operationId(run: WorkflowRunView, node: Node, index: number) {
+export function operationId(run: WorkflowRunView, node: Node, index: number) {
   if (node.kind === 'Backup') return run.backupRunId;
   if (node.kind === 'Deploy') return run.operationId;
   return run.nodeOperations?.[String(index)];
 }
 
-function stepStatus(run: WorkflowRunView, node: Node, index: number) {
-  if (!run.definition && (node.kind === 'Backup' || node.kind === 'Deploy' || node.kind === 'Health'))
+export function stepStatus(run: WorkflowRunView, node: Node, index: number) {
+  if (
+    !run.definition &&
+    !run.steps?.[index] &&
+    (node.kind === 'Backup' || node.kind === 'Deploy' || node.kind === 'Health')
+  )
     return nodeState(node.kind, run);
   return progress(index, run);
 }
 
-export function RunSteps({ run, labels }: { run: WorkflowRunView; labels: Labels }) {
-  const [picked, setPicked] = useState<number>();
+export function useStepSelection(run: WorkflowRunView, initial?: number) {
   const nodes = run.definition?.nodes ?? defaultNodes;
+  const [picked, pick] = useState(initial);
   const states = nodes.map((node, i) => stepStatus(run, node, i));
   const active = states.findIndex((state) => state === 'Running' || state === 'Cancelling');
   const failed = states.findIndex((state) => state === 'Failed' || state === 'Unconfirmed');
   const last = states.reduce((index, state, i) => (state === 'Skipped' || state === 'Waiting' ? index : i), -1);
-  const selected = picked ?? (active >= 0 ? active : failed >= 0 ? failed : Math.max(0, last));
+  const following = picked === undefined || !nodes[picked];
+  const selected = following ? (active >= 0 ? active : failed >= 0 ? failed : Math.max(0, last)) : picked;
+  return { nodes, states, selected, following, pick, failed };
+}
+
+function StepIcon({ status }: { status: string }) {
+  const spinning = status === 'Running' || status === 'Cancelling';
+  const Icon = spinning
+    ? LoaderCircle
+    : status === 'Succeeded'
+      ? CheckCircle2
+      : status === 'Failed'
+        ? CircleX
+        : status === 'Unconfirmed'
+          ? CircleAlert
+          : status === 'Cancelled'
+            ? Ban
+            : status === 'Skipped'
+              ? SkipForward
+              : Circle;
+  return (
+    <span title={status} className="shrink-0">
+      <Icon
+        aria-hidden
+        className={cn(
+          'size-4',
+          statusIconClass[resolveBadgeTone(status, 'run')],
+          spinning && 'motion-safe:animate-spin',
+        )}
+      />
+      <span className="sr-only">{status}</span>
+    </span>
+  );
+}
+
+export function WorkflowExecution({
+  run,
+  labels,
+  selection,
+  path,
+  line,
+}: {
+  run: WorkflowRunView;
+  labels: Labels;
+  selection: ReturnType<typeof useStepSelection>;
+  path: string;
+  line?: number;
+}) {
+  const { nodes, states, selected, pick, following } = selection;
+  const list = useRef<HTMLOListElement>(null);
+  useLayoutEffect(() => {
+    const container = list.current;
+    const item = container?.children[selected];
+    if (!container || !item) return;
+    // Keep the selected step visible without scrolling the surrounding page or sheet.
+    const showSelected = () => {
+      const { top, bottom } = container.getBoundingClientRect();
+      const row = item.getBoundingClientRect();
+      if (row.top < top) container.scrollTop += row.top - top - 8;
+      else if (row.bottom > bottom) container.scrollTop += row.bottom - bottom + 8;
+    };
+    showSelected();
+    const observer = new ResizeObserver(showSelected);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [selected]);
+  const lineLink = useMemo(() => ({ path: path + '&step=' + (selected + 1), line }), [path, selected, line]);
   const node = nodes[selected];
   if (!node) return null;
-  const step = run.steps?.[selected];
   const state = states[selected];
+  const step = run.steps?.[selected];
   const log = operationId(run, node, selected);
+  const issue =
+    step?.reason ||
+    ((state === 'Failed' || state === 'Unconfirmed') && (run.cursor == null || run.cursor === selected)
+      ? run.reason
+      : undefined);
   const title = registry[node.kind].title;
+
   return (
-    <div className="grid border-t text-sm lg:grid-cols-[18rem_minmax(0,1fr)]">
+    <div className="grid min-w-0 text-sm md:min-h-64 md:grid-cols-[17rem_minmax(0,1fr)]">
       <ol
+        ref={list}
         aria-label="Workflow steps"
-        className="min-w-0 space-y-1 bg-muted/20 p-2 max-lg:max-h-64 max-lg:overflow-auto lg:border-r">
-        <li className="flex items-center gap-2 px-2 py-3">
-          <Play className="size-4 text-muted-foreground" />
-          <span className="mr-auto">{run.trigger && run.trigger !== 'Manual' ? run.trigger : 'Manual start'}</span>
-          <RunStatus value="Succeeded" />
-        </li>
+        className="min-w-0 space-y-1 overflow-y-auto bg-muted/20 p-2 max-md:max-h-48 max-md:border-b md:max-h-[52dvh] md:border-r">
         {nodes.map((n, index) => {
-          const { title, Icon } = registry[n.kind];
-          const id = operationId(run, n, index);
+          const timing = run.steps?.[index];
           return (
-            <li
-              key={index}
-              className={cn('rounded-md hover:bg-muted', selected === index && 'bg-muted ring-1 ring-border')}>
+            <li key={timing?.id ?? index}>
               <button
                 type="button"
-                className="flex w-full items-center gap-2 p-2 text-left"
-                aria-pressed={index === selected}
-                onClick={() => setPicked(index)}>
-                <Icon className="size-4 shrink-0 text-muted-foreground" />
+                className={cn(
+                  'flex w-full items-center gap-2 rounded-md px-2 py-2.5 text-left hover:bg-muted',
+                  selected === index && 'bg-muted ring-1 ring-border',
+                )}
+                aria-pressed={selected === index}
+                onClick={() => pick(index)}>
+                <StepIcon status={states[index]} />
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium">
-                    {index + 1}. {title}
+                    {index + 1}. {registry[n.kind].title}
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground">{describe(n, labels)}</span>
+                  <span className="block truncate text-xs text-muted-foreground" title={describe(n, labels)}>
+                    {describe(n, labels)}
+                  </span>
                 </span>
-                <RunStatus value={states[index]} />
+                {timing?.startedAt && (
+                  <span className="text-xs text-muted-foreground">
+                    <Elapsed start={timing.startedAt} end={timing.finishedAt ?? run.finishedAt} />
+                  </span>
+                )}
               </button>
-              {id && (
-                <Link
-                  className="ml-8 block pb-2 text-xs text-primary hover:underline"
-                  to={'/activities?view=operations&operation=' + encodeURIComponent(id)}>
-                  {run.definition ? 'View logs' : n.kind === 'Deploy' ? 'View deployment logs' : 'View backup logs'}
-                </Link>
-              )}
             </li>
           );
         })}
       </ol>
-      <div className="min-w-0">
-        {run.definition && (
-          <Suspense fallback={<Loader />}>
-            <RunCanvas run={run} labels={labels} selected={selected} onSelect={setPicked} />
-          </Suspense>
-        )}
-        <section className="min-w-0 space-y-3 border-t p-4" aria-label="Step details">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-medium">
-              {selected + 1}. {title}
-            </h3>
-            <RunStatus value={state} />
-            {step?.startedAt && (
-              <span className="text-xs text-muted-foreground">
-                <ProfileTimestamp value={step.startedAt} /> · <Elapsed start={step.startedAt} end={step.finishedAt} />
-              </span>
-            )}
-            {picked !== undefined && run.status === 'Running' && (
-              <Button variant="outline" size="sm" className="ml-auto" onClick={() => setPicked(undefined)}>
+      <section className="min-w-0 space-y-3 p-4" aria-label="Step details">
+        <div className="group/step flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-medium">
+                {selected + 1}. {title}
+              </h3>
+              {state !== 'Succeeded' && <RunStatus value={state} />}
+              <div className="[@media(hover:hover)]:opacity-0 group-hover/step:opacity-100 focus-within:opacity-100">
+                <SheetLinkActions label="step" path={lineLink.path} />
+              </div>
+            </div>
+            <p className="text-xs wrap-anywhere text-muted-foreground">
+              {describe(node, labels)}
+              {node.kind === 'Backup' && run.snapshotIds.length > 0 && (
+                <>
+                  {' '}
+                  · {run.snapshotIds.length} {run.snapshotIds.length === 1 ? 'snapshot' : 'snapshots'}
+                </>
+              )}
+              {node.kind === 'Health' && state === 'Succeeded' && run.healthyAt && (
+                <>
+                  {' '}
+                  · Verified <ProfileTimestamp value={run.healthyAt} className="text-xs text-muted-foreground" />
+                </>
+              )}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            {step?.startedAt && <Elapsed start={step.startedAt} end={step.finishedAt ?? run.finishedAt} />}
+            {!following && run.status === 'Running' && (
+              <Button variant="outline" size="sm" onClick={() => pick(undefined)}>
                 Follow active step
               </Button>
             )}
           </div>
-          {step?.reason && (
-            <p role="status" className="wrap-anywhere">
-              {step.reason}
-            </p>
-          )}
-          {step?.resumeAt && state === 'Running' && (
-            <p>
-              Resumes <ProfileTimestamp value={step.resumeAt} />
-            </p>
-          )}
-          {log ? (
-            <StepOutput
-              key={node.kind + ':' + log}
-              id={log}
-              status={state}
-              finishedAt={step?.finishedAt ?? run.finishedAt}
-              node={node}
-            />
-          ) : (
-            !step?.reason && (
-              <p className="text-muted-foreground">
-                {state === 'Waiting'
-                  ? 'Waiting for this step to start.'
-                  : node.kind === 'Delay'
-                    ? describe(node, labels)
-                    : node.kind === 'Health' && run.healthyAt
-                      ? 'Fresh health checks verified.'
-                      : state === 'Running'
-                        ? 'Waiting for output…'
-                        : 'No operation output for this step.'}
-              </p>
-            )
-          )}
-        </section>
-      </div>
+        </div>
+        {issue && (
+          <AlertMessage
+            type={state === 'Failed' ? 'error' : state === 'Unconfirmed' ? 'warning' : 'info'}
+            defaultExpanded>
+            {issue}
+          </AlertMessage>
+        )}
+        {log ? (
+          <StepOutput
+            key={node.kind + ':' + log}
+            lineLink={lineLink}
+            id={log}
+            status={state}
+            finishedAt={step?.finishedAt ?? run.finishedAt}
+            node={node}
+          />
+        ) : (
+          <StepEvidence
+            run={run}
+            index={selected}
+            lineLink={lineLink}
+            node={node}
+            state={state}
+            labels={labels}
+            hasIssue={!!issue}
+          />
+        )}
+      </section>
     </div>
   );
 }
 
+type LineLink = LogViewerProps['lineLink'];
+
+// Delay and health checks have recorded state transitions, not a child
+// operation. Use only evidence in the authorized run, including on reload.
+function StepEvidence({
+  run,
+  index,
+  node,
+  state,
+  labels,
+  lineLink,
+  hasIssue,
+}: {
+  run: WorkflowRunView;
+  index: number;
+  node: Node;
+  state: string;
+  labels: Labels;
+  lineLink?: LineLink;
+  hasIssue: boolean;
+}) {
+  const step = run.steps?.[index];
+  if (state === 'Waiting' || state === 'Skipped' || state === 'Cancelled') {
+    if (hasIssue) return null;
+    const link = run.definition?.graph?.[index];
+    const dependencies = link?.needs
+      .map((id) => run.steps?.find((s) => s.id === id))
+      .filter((s) => s && s.status !== 'Succeeded');
+    const text =
+      state === 'Waiting'
+        ? 'Waiting for this step to start.'
+        : state === 'Cancelled'
+          ? 'This step was cancelled.'
+          : run.cancelRequested
+            ? 'The run was cancelled.'
+            : link?.condition === 'Failure' && !dependencies?.length
+              ? 'The failure condition was not met.'
+              : dependencies?.length
+                ? 'Prerequisites did not succeed. ' +
+                  dependencies.map((s) => s!.id + ' (' + s!.status + ')').join(', ') +
+                  '.'
+                : 'This step was skipped.';
+    return <p className="text-muted-foreground">{text}</p>;
+  }
+  if (node.kind !== 'Health' && node.kind !== 'Delay')
+    return hasIssue ? null : (
+      <p className="text-muted-foreground">
+        {state === 'Running' ? 'Waiting for output…' : 'No saved output for this step.'}
+      </p>
+    );
+  const resume = step?.resumeAt ?? (run.cursor === index ? run.resumeAt : undefined);
+  const logs = [
+    {
+      timestamp: step?.startedAt ?? undefined,
+      message:
+        node.kind === 'Delay'
+          ? 'Delay · ' + describe(node, labels)
+          : 'Check health · ' + labels.stack + ' · ' + describe(node, labels),
+    },
+  ];
+  if (node.kind === 'Health' && state === 'Succeeded' && run.healthyAt)
+    logs.push({ timestamp: run.healthyAt, message: 'Fresh health checks verified.' });
+  else if (step?.finishedAt)
+    logs.push({ timestamp: step.finishedAt, message: registry[node.kind].title + ' · ' + state });
+  return (
+    <>
+      {resume && state === 'Running' && (
+        <p>
+          Resumes <ProfileTimestamp value={resume} />
+        </p>
+      )}
+      <OperationOutput
+        lineLink={state === 'Running' || state === 'Cancelling' ? undefined : lineLink}
+        logs={logs}
+        live={state === 'Running'}
+        failed={state === 'Failed'}
+      />
+    </>
+  );
+}
+
 function StepOutput({
+  lineLink,
   id,
   status,
   finishedAt,
   node,
 }: {
+  lineLink?: LineLink;
   id: string;
   status: string;
   finishedAt?: string | null;
@@ -164,11 +326,17 @@ function StepOutput({
   if (node.kind === 'Script' || node.kind === 'Backup') {
     if (running) return <LiveOutput id={id} node={node} />;
     return (
-      <SavedOutput id={id} script={node.kind === 'Script' ? node.scriptId : undefined} failed={status === 'Failed'} />
+      <SavedOutput
+        lineLink={lineLink}
+        id={id}
+        script={node.kind === 'Script' ? node.scriptId : undefined}
+        failed={status === 'Failed'}
+      />
     );
   }
   return (
     <DeploymentOutput
+      lineLink={lineLink}
       id={id}
       status={status}
       running={running}
@@ -179,12 +347,14 @@ function StepOutput({
 }
 
 function DeploymentOutput({
+  lineLink,
   id,
   status,
   finishedAt,
   running,
   remove,
 }: {
+  lineLink?: LineLink;
   id: string;
   status: string;
   finishedAt?: string | null;
@@ -192,10 +362,20 @@ function DeploymentOutput({
   remove: () => void;
 }) {
   const output = useOperationLogs({ id, finishedAt }, running, 0, remove);
-  return <ReceiptOutput output={output} status={status} running={running} />;
+  return <ReceiptOutput lineLink={lineLink} output={output} status={status} running={running} />;
 }
 
-function SavedOutput({ id, script, failed }: { id: string; script?: string; failed: boolean }) {
+function SavedOutput({
+  lineLink,
+  id,
+  script,
+  failed,
+}: {
+  lineLink?: LineLink;
+  id: string;
+  script?: string;
+  failed: boolean;
+}) {
   const options = { retry: false, meta: { suppressErrorToast: true }, gcTime: 0, refetchOnMount: 'always' as const };
   const scriptLogs = useRead('getScriptRunLogs', { id: script ?? '', runId: id }, { ...options, enabled: !!script });
   const backupLogs = useRead('getBackupRunLogs', { id }, { ...options, enabled: !script });
@@ -203,6 +383,7 @@ function SavedOutput({ id, script, failed }: { id: string; script?: string; fail
   const unavailable = read.isError || (!!read.data && read.data.data.runId !== id);
   return (
     <OperationOutput
+      lineLink={lineLink}
       live={false}
       failed={failed}
       logs={unavailable ? '' : (read.data?.data.logs ?? '')}

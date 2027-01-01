@@ -1,30 +1,37 @@
 import { Activity, Timer } from 'lucide-react';
 import { WorkflowCondition, type WorkflowDefinitionView, type WorkflowRunView } from '@/api/generated/api.types';
 import type { useNodeTargets } from './targets';
+import { resourceColor, categoryColors, type CategoryHue } from '@/components/custom/category-colors';
 import { CitadelIcons } from '@/lib/icons';
 
 export type Node = WorkflowDefinitionView['nodes'][number];
 export type Kind = Node['kind'];
 
+export const maxNameLength = 80;
+export const maxDescriptionLength = 1024;
+export const stepIdPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 export const maxSteps = 32;
 export const maxDelay = 86_400;
 export const defaultParallelism = 4;
 export const maxParallelism = 8;
 
+export const stepGroups = ['Workloads', 'Data protection', 'Automation', 'Verification'] as const;
+
 type NodeSpec<K extends Kind> = {
+  group: (typeof stepGroups)[number];
+  color: (typeof categoryColors)[CategoryHue];
   title: string;
   Icon: typeof CitadelIcons.Stack;
   initial: Extract<Node, { kind: K }>;
   yaml: Lowercase<K>;
+  help: string;
 } & (
-  | { input: 'backup' | 'seconds' }
-  | { input: 'stack'; help: string }
+  | { input: 'backup' | 'seconds' | 'stack' }
   | {
       input: 'target';
       catalog: 'scripts' | 'deployments';
       label: string;
       allLabel: string;
-      help: string;
       unavailable: string;
       select: (id: string) => Extract<Node, { kind: K }>;
     }
@@ -32,13 +39,18 @@ type NodeSpec<K extends Kind> = {
 
 export const registry = {
   Backup: {
+    group: 'Data protection',
+    color: resourceColor('backups'),
     title: 'Back up',
     Icon: CitadelIcons.BackupPolicy,
     initial: { kind: 'Backup' },
     input: 'backup',
     yaml: 'backup',
+    help: 'Back up the selected Stack using its backup policy before deploying.',
   },
   Deploy: {
+    group: 'Workloads',
+    color: resourceColor('stacks'),
     title: 'Deploy Stack',
     Icon: CitadelIcons.Stack,
     initial: { kind: 'Deploy' },
@@ -47,6 +59,8 @@ export const registry = {
     help: 'Apply the saved Stack configuration after a verified backup.',
   },
   Health: {
+    group: 'Verification',
+    color: categoryColors.emerald,
     title: 'Check health',
     Icon: Activity,
     initial: { kind: 'Health' },
@@ -55,6 +69,8 @@ export const registry = {
     help: 'Verify every deployed container within five minutes of deployment.',
   },
   Script: {
+    group: 'Automation',
+    color: resourceColor('scripts'),
     title: 'Run Script',
     Icon: CitadelIcons.Script,
     initial: { kind: 'Script', scriptId: '' },
@@ -68,6 +84,8 @@ export const registry = {
     select: (scriptId) => ({ kind: 'Script', scriptId }),
   },
   Deployment: {
+    group: 'Workloads',
+    color: resourceColor('deployments'),
     title: 'Apply Deployment',
     Icon: CitadelIcons.Deployment,
     initial: { kind: 'Deployment', deploymentId: '' },
@@ -80,7 +98,16 @@ export const registry = {
     unavailable: 'This Deployment is unavailable. Choose a Deployment you can apply.',
     select: (deploymentId) => ({ kind: 'Deployment', deploymentId }),
   },
-  Delay: { title: 'Delay', Icon: Timer, initial: { kind: 'Delay', seconds: 30 }, input: 'seconds', yaml: 'delay' },
+  Delay: {
+    group: 'Automation',
+    color: categoryColors.zinc,
+    title: 'Delay',
+    Icon: Timer,
+    initial: { kind: 'Delay', seconds: 30 },
+    input: 'seconds',
+    yaml: 'delay',
+    help: 'Wait this many seconds before continuing.',
+  },
 } satisfies { [K in Kind]: NodeSpec<K> };
 
 export const defaultNodes = [registry.Backup.initial, registry.Deploy.initial, registry.Health.initial];
@@ -151,7 +178,7 @@ export function stepIssues(
     const success = new Set<number>();
     successful.push(success);
     if (!link || links.length !== nodes.length) return 'Provide one connection record per step.';
-    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(link.id) || link.id === 'start' || indexes.has(link.id))
+    if (!stepIdPattern.test(link.id) || link.id === 'start' || indexes.has(link.id))
       return 'Use a unique step ID of 1–64 letters, numbers, underscores or dashes. “start” is reserved.';
     for (const id of link.needs) {
       const parent = indexes.get(id);

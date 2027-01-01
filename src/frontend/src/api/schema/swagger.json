@@ -21552,6 +21552,16 @@
               "revision": {
                 "format": "int64",
                 "type": "integer"
+              },
+              "snapshot": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkflowActivitySnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -21571,6 +21581,16 @@
               "revision": {
                 "format": "int64",
                 "type": "integer"
+              },
+              "snapshot": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkflowActivitySnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -21590,6 +21610,16 @@
               "revision": {
                 "format": "int64",
                 "type": "integer"
+              },
+              "snapshot": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkflowActivitySnapshot"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -36242,6 +36272,60 @@
           "provider",
           "authScheme",
           "hasSecret"
+        ],
+        "type": "object"
+      },
+      "WorkflowActivityReference": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "WorkflowActivitySnapshot": {
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/WorkflowDefinitionView"
+          },
+          "layoutChanged": {
+            "type": "boolean"
+          },
+          "previous": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowDefinitionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowActivityReference"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "definition",
+          "references",
+          "layoutChanged"
         ],
         "type": "object"
       },

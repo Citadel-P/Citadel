@@ -1,8 +1,11 @@
 import { useState } from 'react';
-import { useBlocker, useSearchParams } from 'react-router';
-import { useDraftUnloadWarning } from '@/lib/form-drafts';
+import { useSearchParams } from 'react-router';
+import { containsCredential, maskFormSecrets, useDraftUnloadWarning } from '@/lib/form-drafts';
 import { FormShell } from '@/components/custom/form-builder';
-import { ConfirmDialog } from '@/components/custom/confirm-delete-dialog';
+import { MonacoDiff } from '@/lib/monaco';
+import { graphState } from '../designer';
+import { option } from '../settings';
+import { workflowYaml, yamlDocument } from '../yaml-definition';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import Loader from '@/components/ui/loader';
 import { Button } from '@/components/ui/button';
@@ -28,8 +31,24 @@ function NewWorkflow() {
 export function WorkflowForm({ mode, state }: { mode: 'add' | 'edit'; state: WorkflowFormState }) {
   const { original, config, update, setUpdate, licensed, nodeTargets, base, yamlDirty, busy, stale, source } = state;
   const [generation, reset] = useState(0);
-  const blocker = useBlocker(yamlDirty);
-  useDraftUnloadWarning(yamlDirty || busy);
+  const sensitiveYaml = typeof update.yamlSource === 'string' && containsCredential(update.yamlSource);
+  useDraftUnloadWarning(busy || sensitiveYaml);
+  const document = state.yaml
+    ? yamlDocument(
+        state.draft,
+        {
+          ...nodeTargets.options,
+          stacks: state.details.candidates.map(option),
+          policies: state.details.eligible,
+          rules: state.alerts.catalog.map((rule) => ({
+            ...option(rule),
+            type: rule.type,
+            stackIds: rule.stackIds,
+          })),
+        },
+        update.yamlSource,
+      )
+    : undefined;
   const metadataChanged = config.name !== original.name || config.description !== original.description;
   const schema = workflowSchema(
     config,
@@ -37,24 +56,12 @@ export function WorkflowForm({ mode, state }: { mode: 'add' | 'edit'; state: Wor
     metadataChanged,
     licensed,
     nodeTargets,
-    state.problem,
-    (set) => <DesignerField key={generation} state={state} set={set} />,
+    yamlDirty ? document?.issue?.message : state.problem,
+    (set) => <DesignerField key={generation} state={state} set={set} document={document} />,
     yamlDirty,
   );
   return (
     <>
-      {blocker.state === 'blocked' && (
-        <ConfirmDialog
-          open
-          title="Discard YAML changes?"
-          description="Your unapplied YAML edits will be discarded."
-          confirmLabel="Discard"
-          onOpenChange={(open) => {
-            if (!open) blocker.reset();
-          }}
-          onConfirm={() => blocker.proceed()}
-        />
-      )}
       {stale && source && (
         <div role="alert" className="mb-3 text-sm">
           This workflow changed elsewhere. Reopen it before saving or running.{' '}
@@ -80,17 +87,47 @@ export function WorkflowForm({ mode, state }: { mode: 'add' | 'edit'; state: Wor
         pendingChanges={(mode === 'add' && !!base) || state.dirty || yamlDirty}
         draftKey={'workflow:' + state.key}
         draftVersion={base?.version ?? 0}
-        saveDisabledReason={state.disabledReason ?? ''}
+        saveDisabledReason={
+          yamlDirty && document?.issue ? 'Fix the YAML errors before saving.' : (state.disabledReason ?? '')
+        }
         showValidationLink
+        prepareDraft={(patch) =>
+          patch.yamlSource !== undefined && state.reviewed && !patch.reviewed && !containsCredential(patch.yamlSource)
+            ? { ...patch, reviewed: state.reviewed }
+            : patch
+        }
+        preparePreview={({ reviewed: _reviewed, ...fields }) => (yamlDirty ? { tagIds: fields.tagIds } : fields)}
+        renderPreview={
+          yamlDirty && document
+            ? (settings) => (
+                <>
+                  <MonacoDiff
+                    language="yaml"
+                    format="text"
+                    original={maskFormSecrets(
+                      mode === 'edit' && base
+                        ? workflowYaml({ ...base, positions: graphState(original.steps).positions }, document.catalog)
+                        : '',
+                    )}
+                    modified={maskFormSecrets(document.source)}
+                  />
+                  {settings}
+                </>
+              )
+            : undefined
+        }
         normalizeUpdate={(patch) =>
           Object.fromEntries(
             Object.entries(patch).filter(
-              ([k, v]) => JSON.stringify(v) !== JSON.stringify(original[k as keyof typeof original]),
+              ([k, v]) =>
+                (k !== 'yamlSource' || typeof v === 'string') &&
+                JSON.stringify(v) !== JSON.stringify(original[k as keyof typeof original]),
             ),
           )
         }
         onReset={() => {
-          if (yamlDirty) return false;
+          state.setYaml(state.yaml);
+          state.setYamlTargets(undefined);
           setUpdate({});
           reset((n) => n + 1);
         }}

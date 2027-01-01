@@ -1,16 +1,17 @@
-import { useContext, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { useContext, type ComponentProps, type ReactNode } from 'react';
 import { Activity, Check, Link2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
-import { OperationScope } from '@/lib/operations';
+import { OperationScope, Operations } from '@/lib/operations';
 
 export function SheetLinkActions({
   label,
   path,
   children,
 }: {
-  label: 'alert' | 'activity' | 'operation';
+  label: 'alert' | 'activity' | 'operation' | 'run' | 'step';
   path?: string;
   children?: ReactNode;
 }) {
@@ -55,5 +56,36 @@ export function OperationHeaderActions() {
         </Button>
       )}
     </SheetLinkActions>
+  );
+}
+
+// Keep a real URL for sharing and opening in another tab. A normal click
+// inspects the run in place, preserving the current form and its draft.
+export function WorkflowRunAnchor({
+  runId,
+  onClick,
+  ...props
+}: Omit<ComponentProps<typeof Link>, 'to'> & { runId: string }) {
+  const inspect = useContext(Operations)?.inspectWorkflow;
+  return (
+    <Link
+      {...props}
+      to={'/workflows?run=' + encodeURIComponent(runId)}
+      onClick={(event) => {
+        onClick?.(event);
+        if (
+          !inspect ||
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return;
+        event.preventDefault();
+        inspect(runId);
+      }}
+    />
   );
 }

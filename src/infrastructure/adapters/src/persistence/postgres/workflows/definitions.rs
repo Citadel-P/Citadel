@@ -1,6 +1,7 @@
 use super::super::{activities::store::insert_activity, tags::links};
+use super::activity::snapshot;
 use super::runs::{PostgresWorkflows, storage};
-use citadel_activities::{ActivityEvent, ActivityEventInfo};
+use citadel_activities::{ActivityEvent, ActivityEventInfo, operation_logs::redact_sensitive_text};
 use citadel_primitives::{ActorId, ResourceType};
 use citadel_workflows::{
     Definition, ResultOf, WorkflowDefinitions, WorkflowError, WorkflowSummary, WorkflowTarget,
@@ -19,6 +20,18 @@ macro_rules! visible_definitions {
 
 macro_rules! definition_tags {
     () => {"ARRAY(SELECT tagid FROM resourcetags WHERE resourcetype='Workflow' AND resourceid=d.id ORDER BY tagid)"};
+}
+
+// Capture the exact row replaced by the versioned write. Tags are stored
+// separately, and the links still describe the old revision at RETURNING.
+macro_rules! previous_definition {
+    () => {
+        concat!(
+            " RETURNING OLD.definition || jsonb_build_object('tagIds',",
+            definition_tags!(),
+            ")"
+        )
+    };
 }
 
 impl WorkflowDefinitions for PostgresWorkflows {
@@ -102,27 +115,28 @@ impl WorkflowDefinitions for PostgresWorkflows {
             d.version = version.checked_add(1).ok_or(WorkflowError::Changed)?;
             // Separate creation and update so a stale editor cannot resurrect a deleted workflow.
             let query = if version == 0 {
-                sqlx::query(
+                sqlx::query_scalar::<_, Option<Json<Definition>>>(
                     "INSERT INTO workflowdefinitions(id,actorid,rowversion,definition)
-                    VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING",
+                    VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING NULL::jsonb",
                 )
             } else {
-                sqlx::query(
-                    "UPDATE workflowdefinitions SET rowversion=$3,definition=$4
+                sqlx::query_scalar::<_, Option<Json<Definition>>>(concat!(
+                    "UPDATE workflowdefinitions AS d SET rowversion=$3,definition=$4
                     WHERE id=$1 AND actorid=$2 AND rowversion=$3-1 AND NOT (definition ? 'deleted')",
-                )
+                    previous_definition!()
+                ))
             };
-            let result = query
+            let written = query
                 .bind(d.id)
                 .bind(actor.value())
                 .bind(d.version)
                 .bind(Json(&d))
-                .execute(&mut *tx)
+                .fetch_optional(&mut *tx)
                 .await
                 .map_err(storage)?;
             // Accept a lost-response retry only when the exact revision and
             // contents are still current for this owner.
-            if result.rows_affected() != 1 {
+            let Some(previous) = written else {
                 let same = sqlx::query_scalar::<_,bool>(
                     "SELECT EXISTS(SELECT FROM workflowdefinitions WHERE id=$1 AND actorid=$2 AND definition=$3
                     AND ARRAY(SELECT tagid FROM resourcetags WHERE resourcetype='Workflow' AND resourceid=$1 ORDER BY tagid)=$4)"
@@ -133,13 +147,14 @@ impl WorkflowDefinitions for PostgresWorkflows {
                 } else {
                     Err(WorkflowError::Changed)
                 };
-            }
+            };
             replace_tags(&mut tx, actor, d.id, &d.tag_ids).await?;
             let revision = d.version;
+            let snapshot = Some(snapshot(&mut tx, &d, previous.as_deref()).await?);
             let info = if version == 0 {
-                ActivityEventInfo::WorkflowCreated { revision }
+                ActivityEventInfo::WorkflowCreated { revision, snapshot }
             } else {
-                ActivityEventInfo::WorkflowUpdated { revision }
+                ActivityEventInfo::WorkflowUpdated { revision, snapshot }
             };
             record(&mut tx, actor, d.id, &d.name, info).await?;
             tx.commit().await.map_err(storage)?;
@@ -150,33 +165,33 @@ impl WorkflowDefinitions for PostgresWorkflows {
     fn remove(&self, actor: ActorId, id: Uuid, version: i64) -> ResultOf<'_, ()> {
         Box::pin(async move {
             let mut tx = self.0.begin().await.map_err(storage)?;
-            let name=sqlx::query_scalar::<_,String>("SELECT definition->>'name' FROM workflowdefinitions
-                WHERE actorid=$1 AND id=$2 AND rowversion=$3 AND NOT (definition ? 'deleted') FOR UPDATE")
-                .bind(actor.value()).bind(id).bind(version).fetch_optional(&mut *tx).await.map_err(storage)?.ok_or(WorkflowError::Changed)?;
             // A delayed version-zero retry must never recreate an ID. A stale
             // start could otherwise run different nodes under the same revision.
             // Retain only the owner and revision key, never the saved contents.
-            let deleted = sqlx::query(
-                "UPDATE workflowdefinitions
+            let Json(current) = sqlx::query_scalar::<_, Json<Definition>>(concat!(
+                "UPDATE workflowdefinitions AS d
                  SET definition=jsonb_build_object('id',id,'version',rowversion,'deleted',true)
                  WHERE actorid=$1 AND id=$2 AND rowversion=$3 AND NOT (definition ? 'deleted')",
-            )
+                previous_definition!()
+            ))
             .bind(actor.value())
             .bind(id)
             .bind(version)
-            .execute(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(storage)?;
-            if deleted.rows_affected() != 1 {
-                return Err(WorkflowError::Changed);
-            }
+            .map_err(storage)?
+            .ok_or(WorkflowError::Changed)?;
+            let snapshot = Some(snapshot(&mut tx, &current, None).await?);
             replace_tags(&mut tx, actor, id, &[]).await?;
             record(
                 &mut tx,
                 actor,
                 id,
-                &name,
-                ActivityEventInfo::WorkflowDeleted { revision: version },
+                &current.name,
+                ActivityEventInfo::WorkflowDeleted {
+                    revision: version,
+                    snapshot,
+                },
             )
             .await?;
             tx.commit().await.map_err(storage)
@@ -191,8 +206,9 @@ pub(super) async fn record(
     name: &str,
     info: ActivityEventInfo,
 ) -> Result<(), WorkflowError> {
-    let event = ActivityEvent::new_workflow_event(id, name.to_owned(), actor, info)
-        .map_err(|e| WorkflowError::Storage(e.to_string()))?;
+    let event =
+        ActivityEvent::new_workflow_event(id, redact_sensitive_text(name).to_owned(), actor, info)
+            .map_err(|e| WorkflowError::Storage(e.to_string()))?;
     insert_activity(tx, &event)
         .await
         .map_err(|e| WorkflowError::Storage(e.to_string()))

@@ -131,13 +131,20 @@ tags. Scroll to **Designer** in the same form. For a first run without a
 Stack, add **Run Script**, choose an enabled Script and review its code,
 default arguments and run-as identity. You need Execute access.
 
-- Click a node in the palette to append it. Select **+** on a connection or
-  drop a node onto it to insert an action.
-- Drag a node onto empty space to position it. Connect an output on the
+- Choose **Add step** to search the available actions. Use **+** after a
+  step to extend that path or **+** on a connection to insert a step.
+  To start a parallel path, select a step and choose **Add branch** above it
+  or in the step settings on a narrow screen.
+- Open **Step library** on desktop to drag an action onto a step to branch,
+  onto a connection to insert, or onto empty space to place it without
+  connecting it. Connect an output on the
   right to an input on the left, or use **Connect after** in the inspector.
   Moving cards changes their position. Connections determine when they run.
-- Select a step to edit it. Use **Undo** and **Redo** for graph edits and
-  **Auto layout** to arrange the steps. If saving is blocked, choose
+- Select a step to edit it. Click empty space to close its settings.
+  **Go to step** locates actions in larger workflows. Use **Undo** and
+  **Redo** for graph edits and **Auto layout** to realign the steps.
+  **Expand editor** gives Visual and YAML the full window. Press Escape
+  to return to the form with your draft intact. If saving is blocked, choose
   **Review step** to locate the first problem.
 - For a Stack, configure **Back up** with its Stack and policy. You can
   remove both **Deploy Stack** and **Check health** for a backup-only run.
@@ -158,14 +165,28 @@ the name, description and tags in the header. Use **Config** to change the
 graph, triggers and alerts, then choose **Save Changes**. Save or discard
 pending configuration changes before editing the header. You can rename
 a workflow or change its tags even when a target is temporarily unavailable.
-Citadel keeps
-form drafts in this browser for the current account and workflow revision.
-Apply YAML edits to include them in the draft.
+Citadel keeps form drafts in this browser for the current account and
+workflow revision, including unfinished YAML. Keep credentials out of
+workflow text. Citadel excludes text containing recognized credentials
+from browser drafts.
 
 **Runs** shows up to 100 recent runs across revisions. Open a run to see its
 steps and logs. **History** shows workflow changes and one activity for
-each finished run. Open the activity and choose **View workflow run** to
-see the exact run, including the revision that ran.
+each finished run. Failed runs list the affected steps and their recorded
+errors. An unconfirmed outcome shows a warning. Choose **View workflow run**
+to inspect the steps and logs for that run.
+
+Open **Workflow Updated** to compare saved revisions. **workflow.yaml**
+shows changes to steps, dependencies, triggers, parallelism and alert rules.
+**Configuration** shows changes to the name, description and tags. The first
+changed section opens automatically. Both tabs stay available, so you can
+inspect the saved workflow even when only its tags changed. Moving nodes
+without changing their settings shows **Layout updated**.
+
+Creation and deletion activities show the initial and final settings.
+History uses names recorded at the time of the change. The configuration
+is unavailable if the event has no snapshot or you can no longer read
+a referenced resource.
 
 Choose **Run workflow** to start it manually. Workflows that back up a Stack
 require backup workers to be enabled. Each workflow and Stack can have
@@ -209,7 +230,11 @@ its target before Core lost contact with the executor.
 
 ### Edit as YAML
 
-In **Designer**, switch to **YAML**. Press **Ctrl + Space** for suggestions.
+In **Designer**, switch to **YAML**. Hover over a field for help or press
+**Ctrl + Space** to see fields and values for the current position. For
+example, after `script:` you can choose an available Script. Inside
+`needs: []`, you can select earlier steps. Citadel highlights unknown
+fields and invalid values as you type.
 You can **Import** a single YAML document up to 64 KiB or **Export** the
 current draft. Use resource IDs or unique accessible names. Exports use
 IDs, so check the references when moving a workflow between installations.
@@ -234,9 +259,14 @@ steps:
 
 Replace the example targets with your own. Omitting `needs` connects a step
 to the previous one. An empty list connects it to Start. Name dependencies
-before the steps that need them. Choose **Apply YAML** to update your visual
-draft. Citadel regenerates the YAML from the draft, so comments and custom
-formatting are lost. Review the graph and **Config** before saving.
+before the steps that need them.
+
+**Preview** compares your text with the saved workflow, even while you
+are editing an incomplete document. **Review errors** focuses the editor.
+Fix any errors, then choose **Visual** or **Apply YAML** to update the graph.
+Citadel regenerates YAML from the graph, so comments and custom formatting
+are lost. Review **Config** before saving. **Reset** discards all unsaved
+form changes, including YAML edits.
 
 ### Automatic runs
 
@@ -265,7 +295,7 @@ automation paused.
 
 ### Optional alerts
 
-Select the start node in **Designer** and expand **Alerts** to choose a rule
+Expand **Alerts** below the visual designer to choose a rule
 for each outcome you care about. Citadel evaluates one final outcome after
 the branches finish.
 Each selector lists enabled Workflow rules for that outcome and Stack
@@ -298,15 +328,53 @@ storage item again before deploying. A warning, missing snapshot or change
 in coverage blocks deployment. After deployment, Citadel waits up to five
 minutes for fresh healthy observations of the deployed containers. When
 Docker reports a probe timestamp, that probe must also be newer than the
-completed deployment.
+completed deployment. Automatic image update checks can run during this
+wait. If another operation takes over the Stack or the Stack changes,
+check **History** and **Releases** before running the workflow again.
 
-You can close the page while the run continues. Reopen it from **Runs**,
-the **Last run** column or the workflow icon on a participating Stack.
-Select a step in the graph or list for its status, timing and available
-output. Choose **Follow active step** to resume automatic selection. Live
-Script and backup output shows a recent preview and can miss lines during
+Starting a run opens a sheet at the top of the current page. Open the
+same sheet from **Runs**, **Last run**, **History**, the operations menu
+or a participating Stack. Maximize the sheet for more space or minimize it
+to follow progress while you work. The run continues if you close the sheet.
+
+In **Runs**, select a status to inspect that run. The table shows which
+step is running or failed, how many steps succeeded or were skipped,
+and how long the run took. On small screens, expand a row for the trigger,
+step counts and duration.
+
+The header shows the trigger, start time, duration and step progress.
+If a step failed or its outcome is unconfirmed, select its name in the
+header to inspect its logs. For a failed health check, the header also
+indicates whether the Stack was deployed successfully.
+
+Use the **Run actions** (⋯) menu to open the workflow in a new tab or choose
+**Technical details** for exact times, run and snapshot IDs, alert
+status and release information. Backup and release links also open
+in a new tab so you can keep your place in the logs.
+
+- **Execution** follows the active step and highlights failures. Select a step
+  to inspect its target, duration and logs. Choose **Follow active step**
+  to resume automatic selection.
+  Delay and health checks show recorded events.
+- **Graph** shows dependencies and parallel paths. Select a node to open
+  its output in **Execution**.
+- **YAML** shows a read-only copy of the definition saved with this run.
+  Later edits to the workflow do not change this view. Runs without a
+  saved definition have no YAML to display.
+
+Use the chain icon beside the workflow name to share a link. To share
+a specific step, hover over its heading or tab to **Copy step link**.
+Select a line number in complete saved output to copy a link to that line.
+Anyone opening the link needs access to the run and its logs.
+
+On a finished run, open **Run actions** and choose **Download all logs**
+to save the available step output in one file. **Run again** starts from
+the beginning using the current saved workflow. Review the steps before
+confirming because this can repeat successful actions.
+
+Live Script and backup output shows a recent preview and can miss lines during
 a disconnect. Markers indicate when earlier output was trimmed or live
-updates may have been missed. The completed step loads its stored logs.
+updates may have been missed. Opening a completed step loads its stored logs.
 Saved run links can open older records while you still
 have access to the referenced resources. Completed run records are eligible
 for cleanup after 90 days. Backups and operation logs have their own

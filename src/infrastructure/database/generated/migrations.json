@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 21,
+  "schemaVersion": 22,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "f46c412145736932c1d0d3e0a25fc7c4d943f9bee575a0dd266aa62c7c1b849b"
+    "sha256": "efced5b6508cabf56876674736732a33f90a7a827861e2b9c8905f21bd0f8a0f"
   },
   "migrations": [
     {
@@ -170,6 +170,14 @@
       "name": "workflow_reconciliation",
       "file": "0021_workflow_reconciliation.sql",
       "sha256": "6b06f5145e6039433a6e1493d422e9edec40aa15082b281aa0531b9fb7fbe153",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0022",
+      "name": "workflow_health_version",
+      "file": "0022_workflow_health_version.sql",
+      "sha256": "a2250004d3448af307d110ae78db6688e9d8a7015207213cc9a27410e1b3dbf6",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

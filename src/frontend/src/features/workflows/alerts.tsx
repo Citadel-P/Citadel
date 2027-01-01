@@ -13,7 +13,6 @@ import { SelectField } from '@/components/custom/common';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { Collapsible, CollapsibleTrigger, CollapsibleContent } from '@/components/ui/collapsible';
 import { Button } from '@/components/ui/button';
-import { useOpenAlertEventSheet } from '@/features/alerters/alert-events/alert-task-sheet';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { useRead } from '@/lib/hooks';
 import { CitadelIcons } from '@/lib/icons';
@@ -160,7 +159,6 @@ export function WorkflowAlerts({
 }
 
 export function WorkflowAlertResult({ run }: { run: WorkflowRunView }) {
-  const open = useOpenAlertEventSheet();
   if (!run.alertStatus) return null;
   const messages: Record<string, string> = {
     Created: run.alertEventId ? 'Alert created' : 'Alert created. The event is no longer available.',
@@ -169,14 +167,8 @@ export function WorkflowAlertResult({ run }: { run: WorkflowRunView }) {
     SkippedOnUpgrade: 'Notification skipped during upgrade. Choose alert rules for future runs.',
   };
   return (
-    <div role="status" className="flex flex-wrap items-center gap-2 rounded-md border p-3">
-      <CitadelIcons.Alert className="size-4 text-muted-foreground" />
+    <div role="status">
       {messages[run.alertStatus] ?? 'Alert could not be created. Check the rule and permissions.'}
-      {run.alertEventId && (
-        <Button type="button" variant="link" size="sm" className="ml-auto" onClick={() => open(run.alertEventId!)}>
-          View alert
-        </Button>
-      )}
     </div>
   );
 }

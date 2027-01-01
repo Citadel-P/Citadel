@@ -626,13 +626,15 @@ impl WorkflowService {
             let now = Utc::now();
             let after = receipt.finished_at;
             match stack {
-                Ok(s)
-                    if Some(s.current_stack_release_id) != receipt.release
-                        || s.row_version != receipt.version
-                        || !s.control_state.is_idle() =>
-                {
-                    run.block("The deployed release was superseded.")
-                }
+                Ok(s) if Some(s.current_stack_release_id) != receipt.release => run.block(
+                    "A different Stack release is now active. Check Releases before running again.",
+                ),
+                Ok(s) if !s.control_state.is_idle() => run.block(
+                    "The Stack is busy with another operation. Wait for it to finish before checking health.",
+                ),
+                Ok(s) if s.row_version != receipt.version => run.block(
+                    "The Stack changed after deployment. Check its History to see what changed before running again.",
+                ),
                 _ if now >= after + crate::definition::HEALTH_WINDOW => run
                     .block("Timed out waiting for fresh health checks on the deployed containers."),
                 Ok(s)

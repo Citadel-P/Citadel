@@ -25,8 +25,9 @@ registers Add and Edit for the current actor. FormBuilder owns validation
 and browser drafts for metadata, parallelism, the optional
 [automatic trigger](gitops-and-automation.md#workflow-triggers), the designer
 and alerts. Drafts distinguish blank, copy and edit forms and
-are scoped by actor and source revision. Raw YAML stays in memory until
-applied. Copies start with automation paused.
+are scoped by actor and source revision. Raw YAML uses the same browser
+draft and credential exclusions as the other fields. Copies start with
+automation paused.
 
 Config contains the designer. The shared header saves metadata and tags
 against the displayed revision once Config is clean. Edit and Duplicate load
@@ -37,7 +38,9 @@ returning workflow summaries. Stack and Deployment membership lookups
 request summaries scoped to the workload. Runs lists the selected
 workflow's executions across revisions. History scopes activities to that
 workflow, including each final outcome and a link to the run. The list
-uses the latest run summary from each row. Opening a run link requests
+shows the workflow name, trigger, step count, latest run and tags from
+the summary. Resource names stay in the designer and run details. The
+list does not load the Stack catalog. Opening a run link requests
 that run by ID. One-time Stack runs open independently of the form.
 Both run forms use [shared settings](../../src/frontend/src/features/workflows/settings.tsx)
 for target review and readiness. Retrying an unchanged start after an
@@ -55,8 +58,12 @@ The [designer](../../src/frontend/src/features/workflows/designer.ts)
 keeps stable step identities through dragging and reconnecting. Steps can
 fork or wait for several dependencies. Start has no input. Reject cycles.
 Disconnected branches are editable locally. Connect or remove them before
-switching to YAML or saving. The palette, connection controls and inspector
-support editing without dragging. Backup target IDs travel with their step
+switching to YAML or saving. The grouped step picker, connection controls
+and inspector support editing without dragging. The optional desktop
+library also supports drops. Automatic layout centres parallel branches
+by depth. Structural edits keep automatically arranged graphs aligned.
+Expanding the editor retains the designer's undo history and the same
+FormBuilder draft, validation and save action. Backup target IDs travel with their step
 through undo and redo. Row versions remain tied to the reviewed IDs.
 Editing unrelated YAML fields keeps those versions. Refresh settings
 preserves alert selections and keeps the same request ID for a retry
@@ -65,21 +72,54 @@ Step errors mark the affected cards. Review selects the first invalid step.
 Repeating a Script requires sequential steps. Each Deployment needs a
 different target.
 
-The [YAML editor](../../src/frontend/src/features/workflows/yaml.tsx) resolves
-resource references using authorized catalogs. Apply transfers a valid
-document into the visual draft. Import and Apply never save or start a run.
-Unapplied YAML blocks Save, Run and other tabs. Switching back to visual
-mode prompts before discarding those edits. Saving commits the graph and
+The [YAML editor](../../src/frontend/src/features/workflows/yaml.tsx) registers
+a [local JSON Schema](../../src/frontend/src/features/workflows/yaml-schema.ts)
+for `file:///workflow.yaml` in the shared Monaco YAML service. It derives
+action fields and help from the node registry. Only the active editor model
+receives completions from authorized catalogs and earlier steps. The workflow
+parser validates graph rules and resolves references before Apply.
+FormBuilder restores unfinished text in YAML mode. Preview compares that
+text with the saved definition, and Reset clears the entire form draft.
+Monaco displays diagnostics inline. Review errors focuses the editor.
+Invalid text blocks switching to Visual. Apply YAML and Visual both transfer
+valid text into the visual draft. Unapplied edits block Save, Run and other
+tabs. Import and Apply never save or start a run. Saving commits the graph and
 configuration together against the reviewed revision. A stale revision
 requires reopening the latest version. Disabled Save and Run actions expose
 their reason on hover and keyboard focus.
 
-The [run viewer](../../src/frontend/src/features/workflows/steps.tsx) uses
-the saved run snapshot and each step's own status. Selecting a step from
-the graph or list pins its output. Follow active step resumes automatic
-selection. Native operation links remain available alongside inline logs.
-Losing access clears the viewer. If a start request finishes after the user
-has opened another run, the selected run stays open.
+Manual starts, historical links and restored runs share one
+[top sheet](../../src/frontend/src/features/workflows/run-sheet.tsx).
+In-app links use the operations tracker so the current form stays mounted.
+Shared URLs open the same sheet over the workflow list. The
+[workflow observer](../../src/frontend/src/layout/operations/workflow-observer.tsx)
+restores minimized runs by ID through the authorized run query. The tracker
+shares its workflow subscription with the visible page. Closing, minimizing
+or maximizing leaves execution running. Losing access clears the viewer.
+If a start request finishes after the user has opened another run, the
+selected run stays open.
+
+Workflow runs use the shared [operation header](../../src/frontend/src/components/custom/operation-header.tsx)
+with a compact progress summary beneath the name. Failed or unconfirmed steps
+link to their details in place. The run menu exposes technical details and
+alert status. Workflow, backup and release links open in a new tab to preserve
+the selected step and the underlying page.
+
+The [Runs table](../../src/frontend/src/features/workflows/form/runs.tsx)
+uses each run's saved steps across workflow edits. It shows the matching
+step or a count for parallel steps, with separate success and skip counts.
+Only active runs tick. A terminal run without a finish time has no duration.
+
+Execution uses the [step viewer](../../src/frontend/src/features/workflows/steps.tsx)
+and follows the active step until a selection pins its output. Graph selection
+and one-based `step` links reveal a step. A `line` link addresses a rendered
+line in complete saved output before wrapping. Paginated receipts load earlier
+entries before resolving a line. The read-only [YAML tab](../../src/frontend/src/features/workflows/run-yaml.tsx)
+serializes the run's stored definition without consulting current catalogs or drafts.
+The operations tray hides the displayed run while tracking continues.
+Log downloads read authorized child output on demand.
+Run again confirms the current saved definition and rechecks the reviewed
+targets before starting a new run.
 See [graph tests](../../src/frontend/src/features/workflows/designer.test.ts),
 [YAML round trips](../../src/frontend/src/features/workflows/yaml-definition.test.ts)
 and [workflow interactions](../../src/frontend/src/features/workflows/workflows.test.tsx).
@@ -124,10 +164,11 @@ Selecting a row closes the popup. Dismissing the sheet with Close or Escape
 leaves the popup closed until the user opens it again.
 Raw diagnostics stay in the detail view.
 
-Opening a run from the header or either History list opens the shared
+Opening an individual operation from the header or either History list opens the shared
 [operation details](../../src/frontend/src/layout/operations/details.tsx)
 sheet from the top, even while the run is active. Switching between logs
-and activity keeps that position. Launch progress opens from the bottom.
+and activity keeps that position. Workflow runs always open from the top.
+Other launch progress opens from the bottom.
 Streamed tasks share the inspector's resource icon, name, status and
 action. Keep elapsed time and the available platform visible. For image
 pulls, Deployments and Stack changes, retain the compact stages on confirmed
@@ -368,6 +409,26 @@ Rollbacks start on the comparison.
 Keep failed attempts distinct from deployed state. Do not fetch current
 resource data to fill missing history. Load protected Stack files through
 the same permission-checked single-file reader as **Stack Updated**.
+
+For Workflow creation, update and deletion, record the
+[configuration snapshot](../../src/infrastructure/adapters/src/persistence/postgres/workflows/activity.rs)
+in the versioned write transaction. Update captures both revisions and their
+tag links. One set of resource labels per event keeps comparisons independent
+of live catalogs. The workflow tombstone retains no configuration. Activity
+lists omit snapshots. Detail reads require the owner and access to targets
+from both revisions. Explain when the snapshot is unavailable. Keep revision
+numbers out of workflow activity sheets.
+
+The [workflow activity viewer](../../src/frontend/src/features/workflows/activity.tsx)
+reuses the workflow YAML serializer for execution settings and groups name,
+description and tags under Configuration. Keep both tabs visible, open the
+first changed section and show unchanged sections as read-only snapshots.
+Omit coordinates and report layout-only edits separately.
+
+Run activities read the exact authorized run by ID. Show failed and unconfirmed
+steps in one expanded alert and omit any repeated run-level reason. Keep the
+link to the run even when its details are unavailable. For successful and
+cancelled runs, summarize the trigger, completed steps and elapsed time.
 
 For **Stack Updated**, open the first visible file change in the Monaco
 comparison used by Releases. Load one file at a time. Count visible file

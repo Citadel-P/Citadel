@@ -19,9 +19,12 @@ export type OperationUpdate = {
   error?: string;
 };
 export const Operations = createContext<{
+  inspectWorkflow?: (id: string, minimize?: boolean) => void;
   inspect?: (item: import('@/api/generated/api.types').OperationHistoryItem) => void;
   start: (type: ResourceType, task: TaskSpec) => void;
-  track: (kind: 'build' | 'copy', id: string, ownerId: string) => void;
+  track: (
+    ...args: [kind: 'build' | 'copy', id: string, ownerId: string] | [kind: 'workflow', id: string, ownerId?: string]
+  ) => void;
 } | null>(null);
 
 // The original copy dialog can remain mounted outside the operation sheet.

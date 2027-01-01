@@ -7072,16 +7072,19 @@ export type PublicActivityEventInfo =
       $type: "WorkflowCreated";
       /** @format int64 */
       revision: number;
+      snapshot?: WorkflowActivitySnapshot | null;
     }
   | {
       $type: "WorkflowUpdated";
       /** @format int64 */
       revision: number;
+      snapshot?: WorkflowActivitySnapshot | null;
     }
   | {
       $type: "WorkflowDeleted";
       /** @format int64 */
       revision: number;
+      snapshot?: WorkflowActivitySnapshot | null;
     }
   | {
       $type: "WorkflowRunSucceeded";
@@ -10703,6 +10706,20 @@ export interface WebhookView {
   enabled: boolean;
   hasSecret: boolean;
   provider: WebhookProvider;
+}
+
+export interface WorkflowActivityReference {
+  /** @format uuid */
+  id: string;
+  kind: string;
+  name?: string | null;
+}
+
+export interface WorkflowActivitySnapshot {
+  definition: WorkflowDefinitionView;
+  layoutChanged: boolean;
+  previous?: WorkflowDefinitionView | null;
+  references: WorkflowActivityReference[];
 }
 
 export interface WorkflowDefinitionView {

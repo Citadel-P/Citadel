@@ -65,6 +65,131 @@ async fn stack_targets(pool: &sqlx::PgPool, actor: ActorId, stack: Uuid) -> (Tar
     )
 }
 
+#[derive(Clone, Copy)]
+enum HealthScenario {
+    NoContainers,
+    Unchanged,
+    ImageChecks,
+    Edit,
+    Reapply,
+}
+
+async fn verify_stack_health_commit(
+    workflows: &PostgresWorkflows,
+    store: &PostgresStackRepository,
+    run: &citadel_workflows::Run,
+    receipt: &citadel_workflows::Settlement,
+    scenario: HealthScenario,
+) {
+    let (id, actor, stack_id) = (run.id, run.actor, run.targets.stack.unwrap());
+    let pool = &workflows.0;
+    let applied_release = receipt.release.unwrap();
+    let current = async || store.get_authorized(actor, true, stack_id).await.unwrap();
+    let reload = async || workflows.find(actor, id).await.unwrap().unwrap();
+    let applied = current().await;
+    assert_eq!(applied.row_version, receipt.version);
+    // Apply commits before the automatic image refresh. Its metadata
+    // write must not look like a different deployment to Check health.
+    let check = applied.stack_update_state.clone().into();
+    let mut refreshed = applied;
+    let checks = if matches!(scenario, HealthScenario::Unchanged) {
+        0
+    } else {
+        2
+    };
+    for _ in 0..checks {
+        sqlx::query("UPDATE workflowruns SET nextcheck=now()+interval '1 minute' WHERE id=$1")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+        let before = refreshed.row_version;
+        store
+            .save_update_check(actor, true, &refreshed, &check, None)
+            .await
+            .unwrap();
+        refreshed = current().await;
+        assert_eq!(refreshed.row_version, before + 1);
+        assert_eq!(refreshed.current_stack_release_id, applied_release);
+        let observed = workflows.settlement(run).await.unwrap().unwrap();
+        assert_eq!(observed.version, refreshed.row_version);
+        assert_eq!(observed.containers, receipt.containers);
+        assert!(!workflows.save(run).await.unwrap());
+        assert!(
+            sqlx::query_scalar::<_, bool>(
+                "SELECT nextcheck<=clock_timestamp() FROM workflowruns WHERE id=$1"
+            )
+            .bind(id)
+            .fetch_one(pool)
+            .await
+            .unwrap()
+        );
+    }
+    // The probe read and the worker's save are separate operations.
+    let mut checking = reload().await;
+    assert_eq!(checking.stack_version, run.stack_version);
+    checking.step = Step::Health;
+    checking.release = receipt.release;
+    checking.health_after = Some(receipt.finished_at);
+    assert!(workflows.save(&checking).await.unwrap());
+    let mut verified = reload().await;
+    verified.healthy_at = Some(chrono::Utc::now());
+    verified.outcome = Outcome::Succeeded;
+    if matches!(
+        scenario,
+        HealthScenario::ImageChecks | HealthScenario::Unchanged
+    ) {
+        let mut wrong_release = verified.clone();
+        wrong_release.release = Some(Uuid::now_v7());
+        assert!(!workflows.save(&wrong_release).await.unwrap());
+        assert!(workflows.save(&verified).await.unwrap());
+        assert_eq!(reload().await.outcome, Outcome::Succeeded);
+        return;
+    }
+
+    // Another write, even on the same release, breaks continuity.
+    // A subsequent image check cannot make the changed Stack valid.
+    if matches!(scenario, HealthScenario::Reapply) {
+        let other = store
+            .claim_apply(actor, true, stack_id, None, None)
+            .await
+            .unwrap();
+        assert!(!workflows.save(&verified).await.unwrap());
+        store
+            .complete_apply(
+                actor,
+                &other,
+                &StackRuntimeResult {
+                    status: StackReleaseStatus::Healthy,
+                    messages: vec![],
+                },
+                &[],
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+    } else {
+        sqlx::query("UPDATE stacks SET description='Edited',rowversion=rowversion+1 WHERE id=$1")
+            .bind(stack_id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    let edited = current().await;
+    store
+        .save_update_check(actor, true, &edited, &check, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        workflows.settlement(run).await.unwrap().unwrap().version,
+        refreshed.row_version
+    );
+    assert_ne!(current().await.row_version, refreshed.row_version);
+    assert!(!workflows.save(&verified).await.unwrap());
+    assert!(reload().await.healthy_at.is_none());
+}
+
 #[tokio::test]
 #[ignore = "requires CITADEL_WORKLOAD_DATABASE_URL"]
 async fn workflow_reconnects_to_exact_native_claims_and_fences_stale_evidence() {
@@ -72,7 +197,14 @@ async fn workflow_reconnects_to_exact_native_claims_and_fences_stale_evidence() 
     use citadel_backups::BackupPersistence;
     use citadel_stacks::{StackApplyOptions, StackCaller};
 
-    for captured in [false, true] {
+    for scenario in [
+        HealthScenario::NoContainers,
+        HealthScenario::Unchanged,
+        HealthScenario::ImageChecks,
+        HealthScenario::Edit,
+        HealthScenario::Reapply,
+    ] {
+        let captured = !matches!(scenario, HealthScenario::NoContainers);
         let (pool, store, actor, stack) = concurrency_fixture().await;
         let workflows = PostgresWorkflows(pool.clone());
         let backups = PostgresBackupPersistence::new(pool.clone());
@@ -275,16 +407,23 @@ async fn workflow_reconnects_to_exact_native_claims_and_fences_stale_evidence() 
         let receipt = workflows.settlement(&run).await.unwrap().unwrap();
         assert!(receipt.success);
         assert_eq!(receipt.release, Some(admitted.release_id));
+        let mut unrelated = run.clone();
+        unrelated.id = Uuid::now_v7();
+        assert!(matches!(
+            workflows.settlement(&unrelated).await,
+            Err(WorkflowError::NotFound)
+        ));
         let expected = containers.map(|items| items.applied).unwrap_or_default();
         assert_eq!(receipt.containers, expected);
-        assert_eq!(
-            receipt.version,
-            store
-                .get_authorized(actor, true, stack.id)
-                .await
-                .unwrap()
-                .row_version
-        );
+        if captured {
+            verify_stack_health_commit(&workflows, &store, &run, &receipt, scenario).await;
+            if matches!(
+                scenario,
+                HealthScenario::Unchanged | HealthScenario::ImageChecks
+            ) {
+                continue;
+            }
+        }
         sqlx::query("UPDATE stacks SET lastappliedcontainers=ARRAY['unrelated'] WHERE id=$1")
             .bind(stack.id)
             .execute(&pool)
@@ -1714,4 +1853,134 @@ async fn workflow_dispatch_excludes_busy_runs_and_preserves_a_short_delay() {
     let cancelled = store.due(&busy).await.unwrap().unwrap();
     assert_eq!(cancelled.id, first);
     assert!(cancelled.cancel_requested);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_activity_retains_authorized_revisions_without_exposing_other_targets() {
+    use citadel_activities::{
+        ActivityAccess, ActivityQueryStore, ActivityResourceType, ValidatedActivityFilter,
+    };
+    use citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore;
+    let (pool, _, actor, _) = concurrency_fixture().await;
+    let workflows = PostgresWorkflows(pool.clone());
+    let history = PostgresActivityStore::new(pool.clone());
+    let first = insert_script(&pool, actor).await;
+    let second = insert_script(&pool, actor).await;
+    grant_script(&pool, actor, first).await;
+    grant_script(&pool, actor, second).await;
+    sqlx::query("UPDATE scripts SET name='Original label',code='private script body' WHERE id=$1")
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut def = definition_fixture(
+        "Before",
+        Targets {
+            stack: None,
+            policy: None,
+            rules: OutcomeRules::default(),
+        },
+    );
+    def.nodes = vec![Node::Script { script_id: first }];
+    def.description = Some("password=private-value".into());
+    let tag = Uuid::now_v7();
+    sqlx::query("INSERT INTO tags(id,name,normalizedname,color,createdbyactorid) VALUES($1,$2,$2,'#113355',$3)")
+        .bind(tag).bind(tag.to_string()).bind(actor.value()).execute(&pool).await.unwrap();
+    def.tag_ids = vec![tag];
+    let mut edit = workflows.put(actor, def).await.unwrap();
+    edit.name = "After".into();
+    edit.description = Some("Release notes\n".into());
+    edit.tag_ids.clear();
+    edit.positions = vec![[1, 2], [3, 4]];
+    edit.nodes = vec![Node::Script { script_id: second }];
+    let saved = workflows.put(actor, edit.clone()).await.unwrap();
+    assert_eq!(workflows.put(actor, edit).await.unwrap(), saved);
+    workflows
+        .remove(actor, saved.id, saved.version)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE scripts SET name='Renamed' WHERE id=$1")
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let access = ActivityAccess {
+        actor_id: actor,
+        administrator: false,
+    };
+    let page = history
+        .list_authorized(
+            &access,
+            ValidatedActivityFilter {
+                resource_id: Some(saved.id),
+                resource_type: Some(ActivityResourceType::Workflow),
+                event_type: None,
+                status: None,
+                page: 1,
+                page_size: 10,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.total_count, 3);
+    assert!(
+        page.items
+            .iter()
+            .all(|item| !item.info_json.contains("Snapshot"))
+    );
+    let detail = async |id| {
+        let row = history.get_authorized(&access, id).await.unwrap().unwrap();
+        assert!(!row.info_json.contains("private-value"));
+        assert!(!row.info_json.contains("private script body"));
+        serde_json::from_str::<serde_json::Value>(&row.info_json).unwrap()
+    };
+    let created = detail(page.items[2].id).await;
+    assert_eq!(created["Snapshot"]["definition"]["name"], "Before");
+    let deleted = detail(page.items[0].id).await;
+    assert_eq!(deleted["Snapshot"]["definition"]["name"], "After");
+    let id = page.items[1].id;
+    let changed = detail(id).await;
+    assert_eq!(changed["Revision"], 2);
+    let snap = &changed["Snapshot"];
+    assert_eq!(snap["definition"]["description"], "Release notes\n");
+    assert_eq!(snap["previous"]["tagIds"], serde_json::json!([tag]));
+    assert_eq!(snap["definition"]["tagIds"], serde_json::json!([]));
+    assert_eq!(snap["previous"]["nodes"][0]["scriptId"], first.to_string());
+    assert_eq!(
+        snap["definition"]["nodes"][0]["scriptId"],
+        second.to_string()
+    );
+    assert_eq!(snap["layoutChanged"], true);
+    assert!(snap["definition"].get("positions").is_none());
+    assert!(
+        snap["references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == "Original label")
+    );
+    sqlx::query("DELETE FROM resourceaccesses WHERE actorid=$1 AND resourceid=$2")
+        .bind(actor.value())
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let restricted = detail(id).await;
+    assert_eq!(restricted["Revision"], 2);
+    assert!(restricted.get("Snapshot").is_none());
+    assert!(
+        history
+            .get_authorized(
+                &ActivityAccess {
+                    actor_id: ActorId::new(Uuid::now_v7()),
+                    administrator: true
+                },
+                id
+            )
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

@@ -119,12 +119,28 @@ export function arrange(steps: Step[]) {
     columns.set(s.id, level);
     return level;
   }
-  return steps.map((s) => {
-    const level = depth(s);
-    const row = rows.get(level) ?? 0;
-    rows.set(level, row + 1);
-    return { ...s, position: { x: level * spacing, y: row * (height + 60) } };
-  });
+  // Centre each fork around the main path and bring its join back to the middle.
+  // Disconnected components keep their own rows below the reachable steps.
+  const ordered = path(steps);
+  const sizes = new Map<number, number>();
+  for (const step of ordered) {
+    const level = depth(step);
+    sizes.set(level, (sizes.get(level) ?? 0) + 1);
+  }
+  const stride = height + 60;
+  const bottom = ((Math.max(1, ...sizes.values()) + 1) * stride) / 2;
+  const positions = new Map<string, Point>();
+  for (const group of [ordered, steps.filter((s) => !ordered.includes(s))]) {
+    rows.clear();
+    for (const step of group) {
+      const level = depth(step);
+      const row = rows.get(level) ?? 0;
+      rows.set(level, row + 1);
+      const offset = group === ordered ? ((1 - sizes.get(level)!) * stride) / 2 : bottom;
+      positions.set(step.id, { x: level * spacing, y: row * stride + offset });
+    }
+  }
+  return steps.map((s) => ({ ...s, position: positions.get(s.id)! }));
 }
 
 export function isLinear(ordered: Step[]) {
@@ -221,11 +237,22 @@ export function graphState(steps: Step[]) {
 
 export function useDesigner(steps: Step[], onChange: (steps: Step[]) => void) {
   const [history, setHistory] = useState({ past: [] as Step[][], future: [] as Step[][] });
-  const [selection, select] = useState(steps.find((s) => s.node?.kind === 'Backup')?.id ?? startId);
-  const selected = steps.find((s) => s.id === selection) ?? steps[0];
+  const [selection, select] = useState<string>();
+  const inspected = steps.find((s) => s.id === selection);
+  const selected = inspected ?? steps[0];
   const { past, future } = history;
   const update = (next: Step[]) => {
     if (next === steps || JSON.stringify(next) === JSON.stringify(steps)) return;
+    // Keep an automatically arranged graph tidy across structural edits. A free
+    // drop or drag is an explicit position and must survive subsequent edits.
+    const linked = next.every((s) => s.id === startId || s.inputs.length);
+    const structural = next.length !== steps.length || next.some((s, i) => s.inputs !== steps[i].inputs);
+    if (
+      linked &&
+      structural &&
+      arrange(steps).every((s, i) => s.position.x === steps[i].position.x && s.position.y === steps[i].position.y)
+    )
+      next = arrange(next);
     setHistory({ past: [...past.slice(-49), steps], future: [] });
     onChange(next);
   };
@@ -244,16 +271,16 @@ export function useDesigner(steps: Step[], onChange: (steps: Step[]) => void) {
     ...graphState(steps),
     clearHistory: () => {
       setHistory({ past: [], future: [] });
-      select(startId);
+      select(undefined);
     },
     selected,
+    inspecting: !!inspected,
     select,
     update,
     add,
     configure: (node: Node) => update(steps.map((s) => (s === selected && s.node ? { ...s, node } : s))),
-    duplicate: () =>
-      selected.node &&
-      add(selected.node.kind === 'Deployment' ? registry.Deployment.initial : selected.node, selected.id),
+    duplicate: (step: Step) =>
+      step.node && add(step.node.kind === 'Deployment' ? registry.Deployment.initial : step.node, step.id),
     undo: past.length
       ? () => {
           setHistory({ past: past.slice(0, -1), future: [steps, ...future] });

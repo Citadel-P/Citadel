@@ -4,7 +4,7 @@ import {
   WorkflowEventOutcome,
   type WorkflowDefinitionView,
 } from '@/api/generated/api.types';
-import { earlierSteps, readWorkflowYaml, workflowYaml, type Catalog } from './yaml-definition';
+import { dependencyCompletions, earlierSteps, readWorkflowYaml, workflowYaml, type Catalog } from './yaml-definition';
 
 const catalog: Catalog = {
   stacks: [{ label: 'Example', value: 'stack-id' }],
@@ -118,6 +118,16 @@ it.each([
   expect(readWorkflowYaml(source, draft, catalog).issue).toBeDefined();
 });
 
+it.each([
+  'name: Check\nparallelism: 2\nste:\n  - script: Verify',
+  'name: Check\nsteps:\n  - id: check\n    scrpt: Verify',
+])('rejects unknown fields while leaving their markers to the YAML schema — %s', (source) => {
+  const result = readWorkflowYaml(source, draft, catalog);
+  expect(result.definition).toBeUndefined();
+  expect(result.issue?.message).toContain('Unknown field');
+  expect(result.issue?.lineNumber).toBeUndefined();
+});
+
 it('reports ambiguous names on the offending step and offers ID-based disambiguation', () => {
   const duplicate = { ...catalog, scripts: [...catalog.scripts, { value: 'script-2', label: 'Verify' }] };
   const source = 'name: Example\nsteps:\n  - script: Verify\n';
@@ -223,4 +233,18 @@ it('suggests preceding dependencies only, including implicit IDs but excluding c
     'name: Example\ndescription: |\n  id: fake\nsteps:\n  - script: Verify\n  - id: wait\n    delay: 1\n';
   expect(earlierSteps(previous, false)).toEqual(['step-1']);
   expect(earlierSteps(previous, true)).toEqual(['step-1', 'wait']);
+});
+
+it('completes one dependency without replacing or repeating siblings', () => {
+  const previous =
+    'steps:\n  - id: api\n    script: Verify\n  - id: worker\n    delay: 1\n  - id: release\n    script: Verify\n';
+  expect(dependencyCompletions(previous, false, '[api, wo', ']')).toEqual([
+    { offset: 6, label: 'worker', insertText: '"worker"' },
+  ]);
+  expect(dependencyCompletions(previous, false, '[', ', "worker"]')).toEqual([
+    { offset: 1, label: 'api', insertText: '"api"' },
+  ]);
+  expect(dependencyCompletions(previous, false, '["api", ', '')).toEqual([
+    { offset: 8, label: 'worker', insertText: '"worker"]' },
+  ]);
 });

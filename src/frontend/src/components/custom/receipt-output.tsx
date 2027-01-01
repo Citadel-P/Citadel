@@ -9,7 +9,7 @@ import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import type { RealtimeConnection } from '@/lib/realtime-connection';
 import { PolicyFindings } from '@/components/custom/policy-findings';
 import { OperationOutput } from '@/components/custom/task-progress';
-import type { LogEntry } from '@/components/custom/log-viewer';
+import type { LogEntry, LogViewerProps } from '@/components/custom/log-viewer';
 import { Button } from '@/components/ui/button';
 
 const options = { gcTime: 0, retry: false, meta: { suppressErrorToast: true }, refetchOnMount: 'always' as const };
@@ -168,14 +168,20 @@ export function ReceiptOutput({
   running,
   status,
   pull,
+  lineLink,
 }: {
   output: ReturnType<typeof useOperationLogs>;
   running: boolean;
   status: string;
   pull?: boolean;
+  lineLink?: LogViewerProps['lineLink'];
 }) {
   const { data, loading, denied, error, retry, earlier, loadAll, fullLoading, fullError } = output;
   const logs = useMemo(() => toLogs(data), [data]);
+  // Line numbers count from the beginning, never from a paginated tail.
+  useEffect(() => {
+    if (lineLink?.line && !running && !denied && data?.hasMore && loadAll) void loadAll();
+  }, [lineLink?.line, running, denied, data?.hasMore, loadAll]);
   if (denied) return null;
   const failed = status === 'Failed';
   const uncertain = status === 'Unconfirmed';
@@ -205,6 +211,7 @@ export function ReceiptOutput({
       <OperationOutput
         logs={logs}
         live={running}
+        lineLink={!running && !loadAll ? lineLink : undefined}
         failed={failed}
         loadAll={loadAll}
         emptyMessage={

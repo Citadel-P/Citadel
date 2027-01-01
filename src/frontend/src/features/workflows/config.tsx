@@ -14,7 +14,7 @@ import {
   type FieldChange,
 } from '@/components/custom/form-builder';
 import { TimezoneSelectField } from '@/components/custom/timezone-select';
-import { defaultParallelism, maxParallelism } from './nodes';
+import { defaultParallelism, maxParallelism, maxNameLength, maxDescriptionLength } from './nodes';
 
 import { ResourceTagSelector } from '@/features/tags/components';
 import type { ReviewedTargets, useNodeTargets } from './targets';
@@ -26,6 +26,7 @@ export type WorkflowFields = Config & {
   name: string;
   tagIds: string[];
   steps: Step[];
+  yamlSource?: string;
   rules: Pick<StartWorkflowInput, 'successRuleId' | 'failureRuleId' | 'cancellationRuleId' | 'unconfirmedRuleId'>;
   reviewed?: ReviewedTargets;
 };
@@ -109,11 +110,11 @@ export function configIssue(config: Config, licensed: boolean, targets: ReturnTy
 
 export function validateName(value: string) {
   if (/\p{Cc}/u.test(value)) return 'Remove control characters from the workflow name.';
-  return !value.trim() || [...value].length > 80 ? 'Provide a workflow name of 1–80 characters.' : null;
+  return !value.trim() || [...value].length > maxNameLength ? 'Provide a workflow name of 1–80 characters.' : null;
 }
 export function validateDescription(value: string) {
   if (value.includes('\0')) return 'Remove null characters from the description.';
-  return [...value].length > 1024 ? 'Limit the description to 1,024 characters.' : null;
+  return [...value].length > maxDescriptionLength ? 'Limit the description to 1,024 characters.' : null;
 }
 
 export function workflowSchema(
@@ -137,9 +138,9 @@ export function workflowSchema(
               defineField<WorkflowFields>({
                 key: 'name',
                 label: 'Name',
-                required: true,
+                required: !locked,
                 disabled: locked,
-                validate: validateName,
+                validate: locked ? undefined : validateName,
                 render: (value, set) => (
                   <FieldInput value={value} placeholder="Workflow name" onChange={(name) => set({ name })} />
                 ),
@@ -149,7 +150,7 @@ export function workflowSchema(
                 disabled: locked,
                 label: 'Description',
                 navigation: { icon: Settings2 },
-                validate: validateDescription,
+                validate: locked ? undefined : validateDescription,
                 render: (value, set) => (
                   <FieldTextArea
                     value={value}
@@ -176,7 +177,7 @@ export function workflowSchema(
           label: 'Parallel steps',
           navigation: { icon: GitFork },
           description: 'Maximum number of steps that can run at the same time. Choose 1 to run one step at a time.',
-          validate: checkParallelism,
+          validate: locked ? undefined : checkParallelism,
           render: (value, set) => (
             <FieldNumber
               value={value}
@@ -194,6 +195,7 @@ export function workflowSchema(
       items: [
         defineField<WorkflowFields>({
           key: 'steps',
+          dirtyKey: locked ? 'yamlSource' : 'steps',
           label: 'Designer',
           navigation: { icon: CitadelIcons.Workflow },
           validate: () => issue ?? null,
@@ -255,8 +257,8 @@ export function workflowSchema(
                     disabled: locked,
                     label: 'Cron',
                     description: 'Minute, hour, day of month, month and day of week. Missed runs are skipped.',
-                    required: true,
-                    validate: checkCron,
+                    required: !locked,
+                    validate: locked ? undefined : checkCron,
                     render: (value, set) => (
                       <FieldInput value={value} placeholder="0 2 * * *" onChange={(cron) => set({ cron })} />
                     ),
@@ -265,7 +267,7 @@ export function workflowSchema(
                     key: 'timeZone',
                     disabled: locked,
                     label: 'Time zone',
-                    required: true,
+                    required: !locked,
                     render: (value, set) => (
                       <TimezoneSelectField
                         value={value}
@@ -284,7 +286,7 @@ export function workflowSchema(
                     label: 'Source Script',
                     description:
                       'Runs by other users, including tests, can start this workflow with your permissions. Scripts started by workflows are ignored.',
-                    required: true,
+                    required: !locked,
                     render: (value, set) => (
                       <SelectField
                         aria-label="Source Script"

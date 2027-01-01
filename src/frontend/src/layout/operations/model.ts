@@ -103,6 +103,7 @@ const ids: Partial<Record<Kind, RegExp>> = {
   stackRollback: new RegExp('^stack-' + uuid + '-[0-9]+$', 'i'),
   backupRun: native,
   backupRestoreRun: native,
+  workflow: native,
   scriptRun: native,
   build: native,
   copy: native,
@@ -149,6 +150,7 @@ export function loadRows(actor: string): Row[] {
       if (
         typeof kind !== 'string' ||
         !Object.hasOwn(labels, kind) ||
+        (kind === 'workflow' && !id) ||
         !Number.isFinite(started) ||
         (kind === 'swarmService' && id && !(ref.historical === true && ref.minimized === true)) ||
         (id !== undefined && (!valid(id, ids[kind]) || seen.has(kind + id))) ||

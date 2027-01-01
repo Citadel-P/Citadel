@@ -1,12 +1,19 @@
 import type { ReactNode } from 'react';
-import { ArrowLeft, ArrowRight, Copy, Play, Trash2, Unlink } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Copy, Ellipsis, Play, Trash2, Unlink, X } from 'lucide-react';
 import { WorkflowCondition } from '@/api/generated/api.types';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { SelectField } from '@/components/custom/common';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Input } from '@/components/ui/input';
 import { type Designer, canConnect, connect, disconnect, isLinear, remove, reorder, startId } from './designer';
 import { registry, singleton, describe, nodeTarget, maxDelay, maxSteps, type Labels } from './nodes';
+import { StepPicker } from './step-picker';
 
 export function Inspector({
   editor,
@@ -19,7 +26,7 @@ export function Inspector({
   children: ReactNode;
   error?: string;
 }) {
-  const { selected, ordered, steps, update, configure, detached } = editor;
+  const { selected, ordered, steps, update, configure } = editor;
   const { targets } = labels;
   const { node, id } = selected;
   const startTitle = labels.trigger ?? 'Manual start';
@@ -29,7 +36,7 @@ export function Inspector({
   const { Icon, title } = spec ?? { Icon: Play, title: startTitle };
   const index = ordered.indexOf(selected);
   const previous = steps.filter((s) => selected.inputs.includes(s.id));
-  const linear = !detached.length && isLinear(ordered);
+
   const dependency = (step: typeof selected) => {
     const number = ordered.indexOf(step);
     return step.node
@@ -40,9 +47,21 @@ export function Inspector({
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2 font-medium">
-        <Icon className="size-4 text-primary" />
+        <Icon className={'size-4 ' + (spec?.color.icon ?? 'text-primary')} />
         {title}
-        {index > 0 && <span className="ml-auto text-xs font-normal text-muted-foreground">Step {index}</span>}
+        {index > 0 && <span className="text-xs font-normal text-muted-foreground">Step {index}</span>}
+        <div className="ml-auto lg:hidden">
+          <StepPicker editor={editor} after={selected} mode="branch" />
+        </div>
+        <Button
+          type="button"
+          className="lg:ml-auto"
+          size="icon-xs"
+          variant="ghost"
+          aria-label="Close step settings"
+          onClick={() => editor.select(undefined)}>
+          <X />
+        </Button>
       </div>
       {error && (
         <p role="alert" className="text-xs text-destructive">
@@ -71,18 +90,21 @@ export function Inspector({
         </>
       )}
       {node?.kind === 'Delay' && (
-        <label htmlFor="workflow-delay" className="block space-y-1.5">
-          <span>Delay in seconds</span>
+        <div className="space-y-1.5">
+          <label htmlFor="workflow-delay">Delay in seconds</label>
           <Input
             id="workflow-delay"
+            aria-describedby="workflow-delay-hint"
             type="number"
             min={1}
             max={maxDelay}
             value={node.seconds || ''}
             onChange={(e) => configure({ kind: 'Delay', seconds: Number(e.target.value) })}
           />
-          <span className="text-xs text-muted-foreground">1 second to 24 hours</span>
-        </label>
+          <span id="workflow-delay-hint" className="text-xs text-muted-foreground">
+            1 second to 24 hours
+          </span>
+        </div>
       )}
       {target && (
         <div className="space-y-1.5">
@@ -178,55 +200,85 @@ export function Inspector({
               </p>
             </div>
           )}
-          <div className="flex flex-wrap gap-1 border-t pt-3">
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              title="Move earlier"
-              aria-label={'Move ' + title + ' up'}
-              disabled={!linear || index <= 1}
-              onClick={() => update(reorder(steps, id, -1))}>
-              <ArrowLeft />
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              title="Move later"
-              aria-label={'Move ' + title + ' down'}
-              disabled={!linear || index === ordered.length - 1}
-              onClick={() => update(reorder(steps, id, 1))}>
-              <ArrowRight />
-            </Button>
-            {!singleton(node.kind) && (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                title="Duplicate step"
-                aria-label={'Duplicate ' + title}
-                disabled={steps.length > maxSteps}
-                onClick={() => editor.duplicate()}>
-                <Copy />
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="ml-auto text-destructive"
-              title="Remove step"
-              aria-label={'Remove ' + title}
-              onClick={() => {
-                update(remove(steps, id));
-                editor.select(previous[0]?.id ?? startId);
-              }}>
-              <Trash2 />
-            </Button>
+          <div className="flex items-center gap-1 border-t pt-3">
+            <StepActions editor={editor} step={selected} />
           </div>
         </>
       )}
     </div>
+  );
+}
+
+export function StepActions({
+  editor,
+  step,
+  done,
+}: {
+  editor: Designer;
+  step: Designer['selected'];
+  done?: () => void;
+}) {
+  const { ordered, steps, update } = editor;
+  if (!step.node) return null;
+  const title = registry[step.node.kind].title;
+  const index = ordered.indexOf(step);
+  return (
+    <>
+      {!singleton(step.node.kind) && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          title="Duplicate step"
+          aria-label={'Duplicate ' + title}
+          disabled={steps.length > maxSteps}
+          onClick={() => {
+            editor.duplicate(step);
+            done?.();
+          }}>
+          <Copy /> Duplicate
+        </Button>
+      )}
+      {!editor.detached.length && ordered.length > 2 && isLinear(ordered) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label={'Move ' + title} title="Reorder step">
+              <Ellipsis />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem
+              disabled={index <= 1}
+              onSelect={() => {
+                update(reorder(steps, step.id, -1));
+                done?.();
+              }}>
+              <ArrowLeft /> Move earlier
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              disabled={index === ordered.length - 1}
+              onSelect={() => {
+                update(reorder(steps, step.id, 1));
+                done?.();
+              }}>
+              <ArrowRight /> Move later
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        className="ml-auto text-destructive"
+        title="Remove step"
+        aria-label={'Remove ' + title}
+        onClick={() => {
+          update(remove(steps, step.id));
+          editor.select(undefined);
+        }}>
+        <Trash2 />
+      </Button>
+    </>
   );
 }

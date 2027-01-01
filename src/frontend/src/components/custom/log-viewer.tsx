@@ -2,6 +2,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+import { useCopyToClipboard } from '@/hooks/useCopyToClipboard';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
 import { cn } from '@/lib/utils';
 import { useVirtualizer } from '@tanstack/react-virtual';
@@ -54,6 +55,8 @@ export interface LogViewerProps {
   emptyMessage?: string;
   autoScroll?: boolean;
   focusFirstError?: boolean;
+  /** Only provide for stable, complete output. Numbers refer to rendered lines before wrapping. */
+  lineLink?: { path: string; line?: number };
   className?: string;
   showTimestamps?: boolean;
   wrapLines?: boolean;
@@ -214,6 +217,23 @@ function LogSearch({
   );
 }
 
+function LogLineNumber({ path, number }: { path: string; number: number }) {
+  const [copied, copy] = useCopyToClipboard(2000);
+  const url = new URL(path, window.location.origin);
+  url.searchParams.set('line', String(number));
+  const label = copied === url.href ? 'Link copied' : 'Copy link to line ' + number;
+  return (
+    <button
+      type="button"
+      className="min-w-7 shrink-0 self-start text-right text-muted-foreground tabular-nums select-none hover:text-primary hover:underline"
+      title={label}
+      aria-label={label}
+      onClick={() => copy(url.href)}>
+      {copied === url.href ? <Check className="ml-auto size-4" /> : number}
+    </button>
+  );
+}
+
 // Memoised row so React skips it when only scroll position changes.
 const LogRow = memo(
   ({
@@ -223,6 +243,7 @@ const LogRow = memo(
     wrapLines,
     query,
     active,
+    lineLink,
     ref,
   }: {
     log: RenderedLogEntry;
@@ -231,6 +252,7 @@ const LogRow = memo(
     wrapLines: boolean;
     query: string;
     active: boolean;
+    lineLink?: LogViewerProps['lineLink'];
     ref: React.Ref<HTMLDivElement>;
   }) => {
     const containerColor = log.containerName ? getContainerSeriesColor(log.containerName) : undefined;
@@ -242,7 +264,12 @@ const LogRow = memo(
       <div
         ref={ref}
         data-index={index}
-        className={cn('flex gap-2 min-h-[1.2rem]', wrapLines ? 'whitespace-pre-wrap wrap-anywhere' : 'whitespace-pre')}>
+        className={cn(
+          'flex gap-2 min-h-[1.2rem]',
+          lineLink?.line === index + 1 && 'bg-primary/10 ring-1 ring-primary/30',
+          wrapLines ? 'whitespace-pre-wrap wrap-anywhere' : 'whitespace-pre',
+        )}>
+        {lineLink && <LogLineNumber path={lineLink.path} number={index + 1} />}
         {showTimestamps && log.timestamp && (
           <span className="text-muted-foreground shrink-0 select-none tabular-nums">
             {log.timestamp.includes('T') ? log.timestamp.split('T')[1].slice(0, 8) : log.timestamp}
@@ -387,6 +414,7 @@ export const LogViewer = memo(
     emptyMessage = 'No logs available...',
     autoScroll = true,
     focusFirstError = false,
+    lineLink,
     className,
     showTimestamps: initialShowTimestamps = false,
     wrapLines: initialWrapLines = true,
@@ -564,14 +592,20 @@ export const LogViewer = memo(
       }
     }, [filteredLogs.length, totalSize, autoScroll, isAtBottom, searchOpen, wrapLines, showTimestamps]);
 
+    const linkedLine = lineLink?.line;
+    useLayoutEffect(() => {
+      if (linkedLine && linkedLine <= filteredLogs.length)
+        virtualizer.scrollToIndex(linkedLine - 1, { align: 'center' });
+    }, [linkedLine, filteredLogs.length, virtualizer]);
+
     const focusedError = useRef(false);
     useLayoutEffect(() => {
-      if (!focusFirstError || focusedError.current || !scrollRef.current) return;
+      if (linkedLine || !focusFirstError || focusedError.current || !scrollRef.current) return;
       const line = filteredLogs.findIndex((entry) => entry.severity === 'error');
       if (line < 0) return;
       focusedError.current = true;
       virtualizer.scrollToIndex(line, { align: 'center' });
-    }, [filteredLogs, focusFirstError, virtualizer]);
+    }, [filteredLogs, focusFirstError, linkedLine, virtualizer]);
 
     const hasActions = enableSearch || enableTimestamps || availableContainers.length > 0 || allowWrap || !!onClear;
 
@@ -663,6 +697,7 @@ export const LogViewer = memo(
                       ref={virtualizer.measureElement}
                       index={index}
                       log={filteredLogs[index]}
+                      lineLink={lineLink}
                       showTimestamps={showTimestamps}
                       wrapLines={wrapLines}
                       query={matchingRows.has(index) ? search : ''}

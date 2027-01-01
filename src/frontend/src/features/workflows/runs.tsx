@@ -1,12 +1,12 @@
+import { WorkflowRunAnchor } from '@/components/custom/sheet-link-actions';
 import { useState, useEffect } from 'react';
-import { ProfileTimestamp } from '@/components/custom/timestamp';
+import { useMutate } from '@/lib/hooks';
 import { formatRunDuration } from '@/lib/date-time';
 import { StateBadge } from '@/components/custom/state-badge';
-import { WorkflowAlertResult } from './alerts';
+import { useWorkflowTargets, useNodeTargets } from './targets';
 import { WorkflowMembership } from './definitions';
-import { Link } from 'react-router';
 import type { WorkflowRunView } from '@/api/generated/api.types';
-import { useWorkflowRunsGroup } from './hooks/useWorkflowRunsGroup';
+import { useWorkflowRunsGroup, useWorkflowRunEvents } from './hooks/useWorkflowRunsGroup';
 import { CitadelIcons } from '@/lib/icons';
 import { Button } from '@/components/ui/button';
 
@@ -16,12 +16,12 @@ export function ActiveStackWorkflow({ stackId }: { stackId: string }) {
   if (!run || history.isError) return <WorkflowMembership stackId={stackId} />;
   return (
     <Button variant="ghost" size="icon" className="size-8 text-primary" asChild>
-      <Link
+      <WorkflowRunAnchor
         aria-label="View active workflow"
         title={run.definition?.name ?? 'Back up and deploy'}
-        to={'/workflows?run=' + run.id}>
+        runId={run.id}>
         <CitadelIcons.Workflow className="size-4" />
-      </Link>
+      </WorkflowRunAnchor>
     </Button>
   );
 }
@@ -41,76 +41,30 @@ export function Elapsed({ start, end }: { start: string; end?: string | null }) 
   return <span className="tabular-nums">{Number.isFinite(ms) ? formatRunDuration(Math.max(0, ms)) : '—'}</span>;
 }
 
-export function RunDetails({ run, cancel, pending }: { run: WorkflowRunView; cancel: () => void; pending: boolean }) {
+export function useRunLabels(run: WorkflowRunView) {
+  const { stackList, policyList } = useWorkflowTargets(!!run.stackId, !!run.backupPolicyId);
+  const targets = useNodeTargets(run.definition?.nodes ?? []);
+  return {
+    targets,
+    stack: stackList.find((s) => s.id === run.stackId)?.name ?? 'Stack unavailable',
+    policy: policyList.find((p) => p.id === run.backupPolicyId)?.name ?? 'Backup policy unavailable',
+  };
+}
+
+export function CancelRun({ run }: { run: WorkflowRunView }) {
+  // The page or tracker already owns the realtime subscription.
+  const accepted = useWorkflowRunEvents(false);
+  const cancel = useMutate('cancelWorkflow', { retry: false, onSuccess: ({ data }) => accepted(data, false) });
+  if (run.status !== 'Running') return null;
   return (
-    <div className="space-y-2 px-4 py-3 text-sm">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <h3 className="font-medium">Run details</h3>
-        <RunStatus value={run.status} />
-        <p className="mr-auto text-muted-foreground">
-          {run.trigger === 'Event' ? 'Script event' : (run.trigger ?? 'Manual')} · Started{' '}
-          <ProfileTimestamp value={run.startedAt} />
-          {(run.status === 'Running' || run.finishedAt) && (
-            <>
-              {' '}
-              · <Elapsed start={run.startedAt} end={run.finishedAt} />
-            </>
-          )}
-        </p>
-        {run.status === 'Running' && (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-describedby="workflow-cancel-note"
-            disabled={pending || run.cancelRequested}
-            onClick={cancel}>
-            {run.cancelRequested ? 'Cancellation requested' : 'Cancel run'}
-          </Button>
-        )}
-      </div>
-      {run.status === 'Running' && (
-        <p id="workflow-cancel-note" className="text-xs text-muted-foreground">
-          Cancellation skips remaining steps. Running actions may finish.
-        </p>
-      )}
-      {run.status === 'Running' && run.step === 'Delay' && run.resumeAt && (
-        <p>
-          Resumes <ProfileTimestamp value={run.resumeAt} />
-        </p>
-      )}
-      {run.reason && <p role="status">{run.reason}</p>}
-      <WorkflowAlertResult run={run} />
-      <details>
-        <summary className="cursor-pointer text-muted-foreground">Run ID and results</summary>
-        <dl className="mt-2 space-y-2 break-all">
-          <div>
-            <dt className="text-muted-foreground">Run ID</dt>
-            <dd>{run.id}</dd>
-          </div>
-          {run.snapshotIds.length > 0 && (
-            <div>
-              <dt className="text-muted-foreground">Snapshots</dt>
-              {run.snapshotIds.map((id, i) => (
-                <dd key={i}>{id}</dd>
-              ))}
-            </div>
-          )}
-          {run.releaseId && (
-            <div>
-              <dt className="text-muted-foreground">Release</dt>
-              <dd>{run.releaseId}</dd>
-            </div>
-          )}
-          {run.healthyAt && (
-            <div>
-              <dt className="text-muted-foreground">Health verified</dt>
-              <dd>
-                <ProfileTimestamp value={run.healthyAt} />
-              </dd>
-            </div>
-          )}
-        </dl>
-      </details>
-    </div>
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      title="Skip remaining steps. Running actions may finish."
+      disabled={cancel.isPending || run.cancelRequested}
+      onClick={() => cancel.mutate({ id: run.id })}>
+      {run.cancelRequested ? 'Cancellation requested' : 'Cancel run'}
+    </Button>
   );
 }

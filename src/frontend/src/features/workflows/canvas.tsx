@@ -1,4 +1,7 @@
 import type { WorkflowRunView } from '@/api/generated/api.types';
+import { Elapsed } from './runs';
+import { defaultNodes } from './nodes';
+import { nodeState } from './graph';
 import { StateBadge } from '@/components/custom/state-badge';
 import { AppearanceContext } from '@/lib/appearance/appearance-context';
 import { useContext, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
@@ -20,19 +23,18 @@ import {
 } from '@xyflow/react';
 import {
   CircleAlert,
-  GitBranchPlus,
-  GripVertical,
+  PanelLeft,
+  Ellipsis,
   LayoutPanelLeft,
   ListOrdered,
   Play,
   Plus,
   Redo2,
-  Search,
   Undo2,
   Unlink,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { stepMime, stepKinds, Palette, StepPicker } from './step-picker';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import {
@@ -48,22 +50,23 @@ import {
   initialGraph,
   height,
   remove,
-  startId,
   width,
 } from './designer';
-import { describe, type Labels, progress, registry, type Kind, maxSteps, singleton } from './nodes';
+import { describe, type Labels, progress, registry, type Kind } from './nodes';
 import '@xyflow/react/dist/style.css';
 import './canvas.css';
+import { StepActions } from './inspector';
 
-const mime = 'application/x-citadel-workflow-node';
-const kinds = Object.keys(registry) as Kind[];
 type Card = FlowNode<
   {
     step: Step;
     label: string;
     active: boolean;
+    editor?: Designer;
+    leaf?: boolean;
     detached: boolean;
     status?: string;
+    timing?: { startedAt?: string | null; finishedAt?: string | null };
     startTitle?: string;
     error?: string;
   },
@@ -71,14 +74,17 @@ type Card = FlowNode<
 >;
 type LinkEdge = Edge<{ editor: Designer }, 'path'>;
 
-function Action({ data: { step, label, active, detached, status, startTitle, error } }: NodeProps<Card>) {
+function Action({
+  data: { step, label, active, detached, status, timing, startTitle, error, editor, leaf },
+}: NodeProps<Card>) {
+  const [menu, setMenu] = useState(false);
   const { Icon, title } = step.node ? registry[step.node.kind] : { Icon: Play, title: startTitle ?? 'Manual start' };
   return (
     <div
       title={error}
       aria-invalid={!!error}
       className={cn(
-        'flex h-full items-center gap-2.5 rounded-lg border bg-card px-3 text-card-foreground shadow-sm',
+        'group/node flex h-full items-center gap-3 rounded-lg border bg-card px-3.5 text-card-foreground shadow-xs transition-colors hover:border-muted-foreground/50',
         active && 'border-primary ring-2 ring-primary/15',
         detached && 'border-dashed',
         error && 'border-destructive ring-destructive/15',
@@ -89,7 +95,11 @@ function Action({ data: { step, label, active, detached, status, startTitle, err
           {step.condition === 'Failure' ? 'On failure' : 'Always'}
         </span>
       )}
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+      <span
+        className={cn(
+          'flex size-8 shrink-0 items-center justify-center rounded-lg border',
+          step.node ? registry[step.node.kind].color.chip : 'bg-primary/10 text-primary border-primary/15',
+        )}>
         <Icon className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
@@ -97,85 +107,49 @@ function Action({ data: { step, label, active, detached, status, startTitle, err
         <div className="mt-0.5 truncate text-xs text-muted-foreground" title={error ?? label}>
           {label}
         </div>
-        {status && <StateBadge kind="run" value={status} tone={status === 'Unconfirmed' ? 'warning' : undefined} />}
+        {status && (
+          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <StateBadge kind="run" value={status} tone={status === 'Unconfirmed' ? 'warning' : undefined} />
+            {timing?.startedAt && <Elapsed start={timing.startedAt} end={timing.finishedAt} />}
+          </div>
+        )}
       </div>
       {error && <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden />}
       <Handle type="source" position={Position.Right} isConnectable={!status} />
-    </div>
-  );
-}
-
-function Palette({
-  editor,
-  after,
-  before,
-  compact = false,
-  done,
-}: {
-  editor: Designer;
-  after: string;
-  before?: string | null;
-  compact?: boolean;
-  done?: () => void;
-}) {
-  const [filter, setFilter] = useState('');
-  const target = before ? editor.steps.find((s) => s.id === before && s.condition !== 'Success') : undefined;
-  const inherit = target?.inputs.length === 1;
-  const choices = kinds.filter((k) => registry[k].title.toLowerCase().includes(filter.trim().toLowerCase()));
-  return (
-    <div className="space-y-2">
-      {!compact && (
-        <div className="relative">
-          <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
-          <Input
-            aria-label="Search nodes"
-            placeholder="Search nodes…"
-            className="h-8 pl-8 text-xs"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-          />
+      {editor && (
+        <div
+          className="nodrag nopan contents"
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}>
+          {leaf && (
+            <div className="absolute left-full top-1/2 flex -translate-y-1/2 items-center pl-1.5">
+              <span className="w-4 border-t border-muted-foreground/50" />
+              <StepPicker editor={editor} after={step} mode="append" />
+            </div>
+          )}
+          <div
+            className={cn(
+              'absolute bottom-full left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-md border bg-card p-0.5 shadow-sm',
+              !active &&
+                !menu &&
+                'pointer-events-none opacity-0 group-hover/node:pointer-events-auto group-hover/node:opacity-100 group-focus-within/node:pointer-events-auto group-focus-within/node:opacity-100',
+            )}>
+            <StepPicker editor={editor} after={step} mode="branch" />
+            {step.node && (
+              <Popover open={menu} onOpenChange={setMenu}>
+                <PopoverTrigger asChild>
+                  <Button type="button" size="icon-xs" variant="ghost" aria-label={'Actions for ' + title}>
+                    <Ellipsis />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="flex w-auto items-center gap-1 p-1">
+                  <StepActions editor={editor} step={step} done={() => setMenu(false)} />
+                </PopoverContent>
+              </Popover>
+            )}
+          </div>
         </div>
       )}
-      {target && (
-        <p className="px-2 text-xs text-muted-foreground">
-          {inherit
-            ? 'The new step inherits ' +
-              (target.condition === 'Failure' ? 'On failure' : 'Always') +
-              '. The next step waits for it to succeed. Stack actions require On success.'
-            : 'This join keeps its condition and checks the new step’s result.'}
-        </p>
-      )}
-      {!choices.length && <p className="p-2 text-xs text-muted-foreground">No matching nodes</p>}
-      {choices.map((kind) => {
-        const { title, Icon, initial } = registry[kind];
-        const used = singleton(kind) && editor.steps.some((s) => s.node?.kind === kind);
-        const disabled = used || editor.steps.length > maxSteps || (inherit && singleton(kind));
-        return (
-          <Button
-            key={kind}
-            type="button"
-            className={cn('w-full justify-start gap-2', !compact && 'cursor-grab border bg-background shadow-xs')}
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            title={
-              used ? 'Already in this workflow' : compact ? 'Insert step' : 'Click to append or drag onto the canvas'
-            }
-            draggable={!compact && !disabled}
-            onDragStart={(e) => {
-              e.dataTransfer.effectAllowed = 'copy';
-              e.dataTransfer.setData(mime, kind);
-            }}
-            onClick={() => {
-              editor.add(initial, after, undefined, before);
-              done?.();
-            }}>
-            <Icon className="text-primary" />
-            {title}
-            {!compact && <GripVertical className="ml-auto size-3.5 text-muted-foreground" />}
-          </Button>
-        );
-      })}
     </div>
   );
 }
@@ -205,8 +179,8 @@ function PathEdge(props: EdgeProps<LinkEdge>) {
                 <Plus className="size-3.5" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-52 space-y-2 p-2">
-              <Palette compact editor={editor} after={props.source} before={props.target} done={() => setOpen(false)} />
+            <PopoverContent className="w-64 space-y-2 p-2">
+              <Palette editor={editor} after={props.source} before={props.target} done={() => setOpen(false)} />
               <div className="border-t pt-1">
                 <Button
                   type="button"
@@ -251,19 +225,22 @@ const fit = { padding: 0.12, maxZoom: 1 };
 // control still zooms out to show the entire workflow.
 function framePath(flow: ReactFlowInstance<Card, LinkEdge>, host: HTMLElement, focus?: string) {
   const cards = flow.getNodes();
-  const active = cards.find((c) => (focus ? c.id === focus : c.data.active));
+  const active = cards.find((c) => (focus ? c.id === focus : c.data.active)) ?? cards[0];
   if (!active || !host.clientWidth) return;
   const xs = cards.map((n) => n.position.x);
   const ys = cards.map((n) => n.position.y);
   const w = Math.max(...xs) - Math.min(...xs) + width;
   const h = Math.max(...ys) - Math.min(...ys) + (active.height ?? height);
-  const minScale = active.data.status ? 0.48 : 0.76;
-  if (w * minScale < host.clientWidth && h * minScale < host.clientHeight) {
+  // Reserve space for the last append button and the contextual toolbar.
+  const scale = Math.min(1, (host.clientWidth - 48) / (w + 52), (host.clientHeight - 80) / h);
+  if (!active.data.status && scale >= 0.78) {
+    void flow.setCenter(Math.min(...xs) + (w + 52) / 2, Math.min(...ys) + h / 2, { zoom: scale });
+  } else if (active.data.status && w * 0.48 < host.clientWidth && h * 0.48 < host.clientHeight) {
     void flow.fitView(fit);
   } else {
     const zoom = 0.9;
     // At either end keep the free space on the side with more steps.
-    const half = (host.clientWidth / 2 - 24) / zoom;
+    const half = (host.clientWidth / 2 - (active.data.status ? 24 : 56)) / zoom;
     const min = Math.min(...xs) + half;
     const max = Math.max(...xs) + width - half;
     const x = min > max ? (min + max) / 2 : Math.min(max, Math.max(min, active.position.x + width / 2));
@@ -279,8 +256,10 @@ function useGraphFrame() {
     if (!element) return;
     let frame = 0;
     let previousWidth = element.clientWidth;
+    let previousHeight = element.clientHeight;
     const observer = new ResizeObserver(() => {
-      if (previousWidth === element.clientWidth) return;
+      if (previousWidth === element.clientWidth && previousHeight === element.clientHeight) return;
+      previousHeight = element.clientHeight;
       previousWidth = element.clientWidth;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
@@ -306,8 +285,7 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
   const appearance = useContext(AppearanceContext);
   const { host, flow, onInit } = useGraphFrame();
   const [drag, setDrag] = useState<{ id: string; position: Point }>();
-  const [adding, setAdding] = useState(false);
-  const [branching, setBranching] = useState(false);
+  const [library, setLibrary] = useState(false);
   const [jumping, setJumping] = useState(false);
   const last = ordered[ordered.length - 1];
   function fitAll() {
@@ -343,7 +321,7 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
   const cards: Card[] = steps.map((step) => ({
     id: step.id,
     type: 'action',
-    selected: step === selected,
+    selected: editor.inspecting && step === selected,
     position: drag?.id === step.id ? drag.position : step.position,
     width,
     height,
@@ -354,7 +332,9 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
     data: {
       step,
       error: errors.get(step.id),
-      active: step === selected,
+      active: editor.inspecting && step === selected,
+      editor,
+      leaf: !steps.some((s) => s.inputs.includes(step.id)),
       detached: detached.includes(step),
       startTitle,
       label: step.node ? describe(step.node, labels) : (labels.trigger ?? 'Run on demand'),
@@ -362,8 +342,8 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
   }));
   const edges = graphEdges(steps, editor);
   function drop(event: DragEvent) {
-    const type = event.dataTransfer.getData(mime) as Kind;
-    if (!kinds.includes(type) || !flow.current) return;
+    const type = event.dataTransfer.getData(stepMime) as Kind;
+    if (!stepKinds.includes(type) || !flow.current) return;
     event.preventDefault();
     const target = (event.target as Element).closest<HTMLElement>('[data-after],.react-flow__edge,.react-flow__node');
     const edge = edges.find((e) => e.id === target?.dataset.id);
@@ -374,7 +354,8 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
   }
   function shortcut(e: KeyboardEvent) {
     const el = e.target as HTMLElement;
-    if (el.closest('input,textarea,[contenteditable=true],[role=dialog]')) return;
+    // Ignore events bubbling from portalled pickers, but allow the fullscreen canvas.
+    if (!e.currentTarget.contains(el) || el.closest('input,textarea,[contenteditable=true]')) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (e.shiftKey) redo?.();
@@ -386,195 +367,180 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
     ) {
       e.preventDefault();
       update(remove(steps, selected.id));
-      select(startId);
+      select(undefined);
     }
   }
   return (
-    <div className="workflow-designer flex min-w-0 flex-1 flex-col md:flex-row" onKeyDown={shortcut}>
-      <aside className="hidden w-52 shrink-0 space-y-3 border-r p-3 md:block">
-        <h3 className="font-medium">Nodes</h3>
-        <Palette editor={editor} after={last.id} />
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Click to append. Drop on a connection to insert, or on a step to branch. Connect multiple steps to one input
-          to join them.
-        </p>
-      </aside>
-      <div
-        ref={host}
-        className="relative h-[52vh] min-h-96 min-w-0 flex-none md:h-auto md:flex-1"
-        onDrop={drop}
-        onDragOver={(e) => {
-          if (e.dataTransfer.types.includes(mime)) {
-            e.preventDefault();
-            e.dataTransfer.dropEffect = 'copy';
-          }
-        }}>
-        <div className="absolute inset-0">
-          <ReactFlow<Card, LinkEdge>
-            colorMode={appearance?.effectiveMode ?? 'light'}
-            nodes={cards}
-            edges={edges}
-            nodeTypes={nodeTypes}
-            edgeTypes={edgeTypes}
-            onInit={onInit}
-            onNodeClick={(_, n) => select(n.id)}
-            onNodeDragStart={(_, n) => select(n.id)}
-            onNodeDrag={(_, n) => setDrag({ id: n.id, position: n.position })}
-            onNodeDragStop={(_, n) => {
-              setDrag(undefined);
-              update(steps.map((s) => (s.id === n.id ? { ...s, position: canvasPoint(n.position) } : s)));
-            }}
-            onNodesChange={(changes) => {
-              for (const c of changes) {
-                if (c.type === 'select' && c.selected) select(c.id);
-                if (c.type === 'position' && c.position && c.dragging === undefined) {
-                  const pos = canvasPoint(c.position);
-                  update(steps.map((s) => (s.id === c.id ? { ...s, position: pos } : s)));
-                }
-              }
-            }}
-            isValidConnection={({ source, target }) => canConnect(steps, source, target)}
-            onConnect={({ source, target }) => {
-              update(connect(steps, source, target));
-              select(target);
-            }}
-            onPaneClick={() => select(startId)}
-            edgesReconnectable={false}
-            deleteKeyCode={null}
-            multiSelectionKeyCode={null}
-            selectionKeyCode={null}
-            nodeExtent={[
-              [-coordinateLimit, -coordinateLimit],
-              [coordinateLimit + width, coordinateLimit + height],
-            ]}
-            minZoom={0.04}
-            maxZoom={1.6}
-            attributionPosition="bottom-left"
-            aria-label="Workflow designer">
-            <Background gap={20} size={1} color="var(--border)" />
-            <Controls position="bottom-right" orientation="horizontal" showInteractive={false} fitViewOptions={fit} />
-          </ReactFlow>
-        </div>
-        <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-lg border bg-card p-1 shadow-xs">
-          <Popover open={adding} onOpenChange={setAdding}>
-            <PopoverTrigger asChild>
-              <Button type="button" size="sm" variant="ghost" disabled={steps.length > maxSteps}>
-                <Plus />
-                Add step
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-52 p-2">
-              <Palette compact editor={editor} after={last.id} done={() => setAdding(false)} />
-            </PopoverContent>
-          </Popover>
-          <Popover open={branching} onOpenChange={setBranching}>
-            <PopoverTrigger asChild>
+    <div className="workflow-designer flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={shortcut}>
+      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-card px-3 py-2">
+        <StepPicker editor={editor} after={last} mode="toolbar" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="hidden md:inline-flex"
+          aria-label="Step library"
+          title="Step library"
+          aria-pressed={library}
+          onClick={() => setLibrary(!library)}>
+          <PanelLeft />
+        </Button>
+        <Popover open={jumping} onOpenChange={setJumping}>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              size="icon"
+              className="size-8"
+              variant="ghost"
+              title="Go to step"
+              aria-label="Go to step">
+              <ListOrdered />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-64 max-h-80 overflow-y-auto p-1">
+            {[...ordered, ...detached].map((s, i) => (
               <Button
+                key={s.id}
                 type="button"
-                size="icon"
-                className="size-8"
                 variant="ghost"
-                aria-label="Add branch"
-                title="Add branch from selected step"
-                disabled={steps.length > maxSteps}>
-                <GitBranchPlus />
+                className="h-auto w-full justify-start py-2 text-left"
+                onClick={() => {
+                  select(s.id);
+                  setJumping(false);
+                  void flow.current?.setCenter(s.position.x + width / 2, s.position.y + height / 2, {
+                    zoom: 1,
+                    duration: 150,
+                  });
+                }}>
+                <span className="w-5 text-xs text-muted-foreground">{detached.includes(s) ? '–' : i || ''}</span>
+                {errors.has(s.id) && <CircleAlert className="size-4 text-destructive" aria-label="Needs attention" />}
+                <span className="min-w-0">
+                  <span className="block truncate">{s.node ? registry[s.node.kind].title : startTitle}</span>
+                  {s.node && (
+                    <span className="block truncate text-xs font-normal text-muted-foreground">
+                      {describe(s.node, labels)}
+                    </span>
+                  )}
+                </span>
               </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-56 space-y-2 p-2">
-              <p className="truncate px-2 text-xs text-muted-foreground">
-                Branch from {selected.node ? registry[selected.node.kind].title : startTitle}
-              </p>
-              <Palette compact editor={editor} after={selected.id} before={null} done={() => setBranching(false)} />
-            </PopoverContent>
-          </Popover>
-          <Popover open={jumping} onOpenChange={setJumping}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                size="icon"
-                className="size-8"
-                variant="ghost"
-                title="Go to step"
-                aria-label="Go to step">
-                <ListOrdered />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-64 max-h-80 overflow-y-auto p-1">
-              {[...ordered, ...detached].map((s, i) => (
-                <Button
-                  key={s.id}
-                  type="button"
-                  variant="ghost"
-                  className="h-auto w-full justify-start py-2 text-left"
-                  onClick={() => {
-                    select(s.id);
-                    setJumping(false);
-                    void flow.current?.setCenter(s.position.x + width / 2, s.position.y + height / 2, {
-                      zoom: 1,
-                      duration: 150,
-                    });
-                  }}>
-                  <span className="w-5 text-xs text-muted-foreground">{detached.includes(s) ? '–' : i || ''}</span>
-                  {errors.has(s.id) && <CircleAlert className="size-4 text-destructive" aria-label="Needs attention" />}
-                  <span className="min-w-0">
-                    <span className="block truncate">{s.node ? registry[s.node.kind].title : startTitle}</span>
-                    {s.node && (
-                      <span className="block truncate text-xs font-normal text-muted-foreground">
-                        {describe(s.node, labels)}
-                      </span>
-                    )}
-                  </span>
-                </Button>
-              ))}
-            </PopoverContent>
-          </Popover>
-          <span className="h-4 border-l" />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            aria-label="Undo"
-            title="Undo"
-            disabled={!undo}
-            onClick={undo}>
-            <Undo2 />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            aria-label="Redo"
-            title="Redo"
-            disabled={!redo}
-            onClick={redo}>
-            <Redo2 />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-8"
-            aria-label="Auto layout"
-            title="Auto layout"
-            onClick={() => {
-              update(arrange(steps));
-              fitAll();
-            }}>
-            <LayoutPanelLeft />
-          </Button>
-        </div>
-        {!!detached.length && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="absolute bottom-14 left-3"
-            onClick={() => select(detached.find((s) => !s.inputs.length)!.id)}>
-            Connect detached steps ({detached.length})
-          </Button>
+            ))}
+          </PopoverContent>
+        </Popover>
+        <span className="h-4 border-l" />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-8"
+          aria-label="Undo"
+          title="Undo"
+          disabled={!undo}
+          onClick={undo}>
+          <Undo2 />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="size-8"
+          aria-label="Redo"
+          title="Redo"
+          disabled={!redo}
+          onClick={redo}>
+          <Redo2 />
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="w-auto px-2"
+          aria-label="Auto layout"
+          title="Auto layout"
+          onClick={() => {
+            update(arrange(steps));
+            fitAll();
+          }}>
+          <LayoutPanelLeft /> <span className="hidden sm:inline">Auto layout</span>
+        </Button>
+      </div>
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {library && (
+          <aside
+            aria-label="Step library"
+            className="hidden w-52 shrink-0 space-y-3 overflow-y-auto border-r bg-card p-3 md:block">
+            <h3 className="font-medium">Step library</h3>
+            <Palette library editor={editor} after={last.id} />
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Drag onto a connection to insert, onto a step to branch, or onto the canvas to place an unconnected step.
+            </p>
+          </aside>
         )}
+        <div
+          ref={host}
+          className="relative min-h-0 min-w-0 flex-1"
+          onDrop={drop}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes(stepMime)) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+            }
+          }}>
+          <div className="absolute inset-0">
+            <ReactFlow<Card, LinkEdge>
+              colorMode={appearance?.effectiveMode ?? 'light'}
+              nodes={cards}
+              edges={edges}
+              nodeTypes={nodeTypes}
+              edgeTypes={edgeTypes}
+              onInit={onInit}
+              onNodeClick={(_, n) => select(n.id)}
+              onNodeDrag={(_, n) => setDrag({ id: n.id, position: n.position })}
+              onNodeDragStop={(_, n) => {
+                setDrag(undefined);
+                update(steps.map((s) => (s.id === n.id ? { ...s, position: canvasPoint(n.position) } : s)));
+              }}
+              onNodesChange={(changes) => {
+                for (const c of changes) {
+                  if (c.type === 'select' && c.selected) select(c.id);
+                  if (c.type === 'position' && c.position && c.dragging === undefined) {
+                    const pos = canvasPoint(c.position);
+                    update(steps.map((s) => (s.id === c.id ? { ...s, position: pos } : s)));
+                  }
+                }
+              }}
+              isValidConnection={({ source, target }) => canConnect(steps, source, target)}
+              onConnect={({ source, target }) => {
+                update(connect(steps, source, target));
+                select(target);
+              }}
+              onPaneClick={() => select(undefined)}
+              edgesReconnectable={false}
+              deleteKeyCode={null}
+              multiSelectionKeyCode={null}
+              selectionKeyCode={null}
+              nodeExtent={[
+                [-coordinateLimit, -coordinateLimit],
+                [coordinateLimit + width, coordinateLimit + height],
+              ]}
+              minZoom={0.04}
+              maxZoom={1.6}
+              proOptions={{ hideAttribution: true }}
+              aria-label="Workflow designer">
+              <Background gap={20} size={1} color="var(--border)" />
+              <Controls position="bottom-right" orientation="horizontal" showInteractive={false} fitViewOptions={fit} />
+            </ReactFlow>
+          </div>
+          {!!detached.length && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="absolute bottom-14 left-3"
+              onClick={() => select(detached.find((s) => !s.inputs.length)!.id)}>
+              Connect detached steps ({detached.length})
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -584,11 +550,13 @@ export function RunCanvas({
   run,
   labels,
   selected,
+  expanded,
   onSelect,
 }: {
   run: WorkflowRunView;
   labels: Labels;
   selected: number;
+  expanded: boolean;
   onSelect: (index: number) => void;
 }) {
   const appearance = useContext(AppearanceContext);
@@ -613,10 +581,10 @@ export function RunCanvas({
     });
     return () => cancelAnimationFrame(frame);
   }, [selected, flow, host]);
-  if (!definition) return null;
-  const steps = initialGraph(definition.nodes, definition.positions, undefined, definition.graph);
+  const steps = initialGraph(definition?.nodes ?? defaultNodes, undefined, undefined, definition?.graph);
   const cards: Card[] = steps.map((step, i) => {
-    const status = i === 0 ? 'Succeeded' : progress(i - 1, run);
+    const status =
+      i === 0 ? 'Succeeded' : !definition ? nodeState(defaultNodes[i - 1].kind, run) : progress(i - 1, run);
     const startTitle = run.trigger && run.trigger !== 'Manual' ? run.trigger : 'Manual start';
     const title = step.node ? registry[step.node.kind].title : startTitle;
     const label = step.node ? describe(step.node, labels) : '';
@@ -629,7 +597,15 @@ export function RunCanvas({
       focusable: !!step.node,
       selectable: !!step.node,
       ariaLabel: [title, label, status].filter(Boolean).join(' · '),
-      data: { step, startTitle, active: selected === i - 1 && !!step.node, detached: false, label, status },
+      data: {
+        step,
+        startTitle,
+        timing: run.steps?.[i - 1],
+        active: selected === i - 1 && !!step.node,
+        detached: false,
+        label,
+        status,
+      },
     };
   });
   const choose = (card: Card) => {
@@ -637,7 +613,12 @@ export function RunCanvas({
     if (index >= 0) onSelect(index);
   };
   return (
-    <div ref={host} className="workflow-designer h-64 min-w-0">
+    <div
+      ref={host}
+      className={cn(
+        'workflow-designer min-h-80 min-w-0 bg-background',
+        expanded ? 'h-[calc(100dvh-11rem)]' : 'h-[55dvh]',
+      )}>
       <ReactFlow<Card, LinkEdge>
         key={run.id}
         colorMode={appearance?.effectiveMode ?? 'light'}
@@ -661,7 +642,7 @@ export function RunCanvas({
             if (card) choose(card);
           }
         }}
-        attributionPosition="bottom-left"
+        proOptions={{ hideAttribution: true }}
         aria-label="Workflow run graph">
         <Background gap={20} size={1} color="var(--border)" />
         <Controls position="bottom-right" orientation="horizontal" showInteractive={false} fitViewOptions={fit} />

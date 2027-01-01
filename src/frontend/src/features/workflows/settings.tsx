@@ -3,7 +3,8 @@ import { SelectField } from '@/components/custom/common';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import Loader from '@/components/ui/loader';
 import { CitadelIcons } from '@/lib/icons';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
+import { Operations } from '@/lib/operations';
 import { useNavigate } from 'react-router';
 import { randomUuid } from '@/lib/utils';
 import { useMutate, useRead } from '@/lib/hooks';
@@ -20,17 +21,16 @@ export function useSettings(
     reviewed,
     needsStack,
     editing = false,
-    selected,
   }: {
     reviewed?: ReviewedTargets;
     needsStack: boolean;
     editing?: boolean;
-    selected?: string | null;
   },
 ) {
-  const { history, runs, run, accepted } = activity;
+  const { history, runs, accepted } = activity;
   const { stackList, policyList, failed, pending } = targets;
   const navigate = useNavigate();
+  const operations = useContext(Operations);
   const [requestId, newRequest] = useState(randomUuid);
   const [refreshing, setRefreshing] = useState(false);
   const start = useMutate('startWorkflow', { retry: false, onSuccess: ({ data }) => accepted(data, true) });
@@ -40,9 +40,8 @@ export function useSettings(
     stackVersion: needsStack ? reviewed?.stackVersion : undefined,
     backupPolicyVersion: needsStack ? reviewed?.backupPolicyVersion : undefined,
   };
-  const target = run ?? input;
-  const stack = stackList.find((s) => s.id === target.stackId);
-  const policy = policyList.find((p) => p.id === target.backupPolicyId);
+  const stack = stackList.find((s) => s.id === input.stackId);
+  const policy = policyList.find((p) => p.id === input.backupPolicyId);
   const changed = !!(
     (input.stackId && (input.stackId !== reviewed?.stackId || stack?.rowVersion !== input.stackVersion)) ||
     (input.backupPolicyId &&
@@ -72,7 +71,7 @@ export function useSettings(
   const coverage = useRead(
     'getStackBackupSourcePreview',
     { stackId: input.stackId ?? '' },
-    { enabled: !selected && !!input.stackId, cacheRevision: String(input.stackVersion), staleTime: 0 },
+    { enabled: !!input.stackId, cacheRevision: String(input.stackVersion), staleTime: 0 },
   );
   const preview = coverage.data?.data;
   const candidates = stackList.filter(
@@ -133,9 +132,21 @@ export function useSettings(
 
   const ready = !issue && !history.isError && (!needsStack || (!!stack && !!policy));
   const busy = refreshing || start.isPending;
-  function startRun() {
-    if (ready && !busy)
-      start.mutate({ data: input }, { onSuccess: ({ data }) => navigate('/workflows?run=' + data.id) });
+  function startRun(onStarted?: () => void) {
+    if (!ready || busy) return;
+    start.mutate(
+      { data: input },
+      {
+        onSuccess: ({ data }) => {
+          // The form stays mounted behind the sheet. Rotate only on confirmed
+          // acceptance so a lost response still retries the same request.
+          newRequest(randomUuid());
+          onStarted?.();
+          if (operations) operations.track('workflow', data.id, data.definition?.id);
+          else navigate('/workflows?run=' + data.id);
+        },
+      },
+    );
   }
   return {
     input,

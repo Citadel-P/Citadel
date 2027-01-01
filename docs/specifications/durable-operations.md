@@ -314,6 +314,23 @@ execution permissions before Apply. Stack completion records
 only the container IDs observed for that Apply. The workflow waits for the
 committed receipt and fresh, complete health evidence for its release and
 containers. A reported Docker probe time must postdate the receipt.
+
+The Stack version used for health verification starts at the committed
+Apply version. [Saving an image check](../../src/infrastructure/adapters/src/persistence/postgres/stacks/update_checks.rs)
+can advance it by one in the same transaction, including during the
+automatic post-Apply refresh. This requires the active run's successful
+receipt, the same release and an exact match on the previous version.
+An edit or another Apply breaks that sequence. Advancing the run revision
+prevents a worker that read across the refresh from recording a false
+failure. The refresh also wakes the worker to retry promptly. The original
+request version and captured container IDs stay fixed.
+
+The [first save of verified health](../../src/infrastructure/adapters/src/persistence/postgres/workflows/runs.rs)
+locks the Stack and rechecks the idle state, release, version and successful
+receipt for this run. An intervening claim or edit makes the worker reread
+the evidence before it can advance. Once recorded, the health result
+belongs to that step and later actions can finish independently.
+
 Missing backup evidence or an unconfirmed receipt stops the run. The terminal
 write also records pending evaluation when that outcome has a selected
 rule. It releases the Stack independently of alert creation. The workflow
@@ -330,4 +347,4 @@ channel ID. It never replays an ambiguous direct send.
 
 - [Deployment service tests](../../src/features/deployments/src/service/tests.rs) cover disconnected callers, rejected admission, preflight failure, completion retries and stale claims.
 - [Backup admission](../../src/infrastructure/adapters/tests/backup_execution/admission.rs) and [completion tests](../../src/infrastructure/adapters/tests/backup_execution/completion.rs) exercise contention, recovery and failed result writes.
-- [Workflow admission and recovery](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs) exercises request replay, atomic child correlation, expired snapshots and cancellation fencing. [Health evidence tests](../../src/features/workflows/src/service/evidence.rs) reject stale, mismatched and partial observations.
+- [Workflow admission and recovery](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs) exercises request replay, atomic child correlation, expired snapshots, cancellation and image checks before and after intervening Stack changes. [Health evidence tests](../../src/features/workflows/src/service/evidence.rs) reject stale, mismatched and partial observations.

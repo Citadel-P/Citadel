@@ -301,14 +301,20 @@ pub enum ActivityEventInfo {
     WorkflowCreated {
         #[serde(rename = "Revision")]
         revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        snapshot: Option<WorkflowActivitySnapshot>,
     },
     WorkflowUpdated {
         #[serde(rename = "Revision")]
         revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        snapshot: Option<WorkflowActivitySnapshot>,
     },
     WorkflowDeleted {
         #[serde(rename = "Revision")]
         revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        snapshot: Option<WorkflowActivitySnapshot>,
     },
     WorkflowRunSucceeded {
         #[serde(rename = "RunId")]

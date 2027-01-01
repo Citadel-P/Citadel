@@ -1,4 +1,5 @@
-import { isFailedRunStatus } from '@/components/custom/state-badge';
+import { resolveBadgeTone } from './status-resolver';
+import { statusIconClass } from './status-tone';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { PlayCircle } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -16,13 +17,7 @@ export function LastRunCell({
 
   const label = status.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   const displayStatus = label.charAt(0).toUpperCase() + label.slice(1);
-  const iconColor = isFailedRunStatus(status)
-    ? 'text-status-danger'
-    : status === 'Succeeded'
-      ? 'text-status-success'
-      : status === 'SucceededWithWarnings'
-        ? 'text-status-warning'
-        : 'text-muted-foreground';
+  const iconColor = statusIconClass[resolveBadgeTone(status, 'run')];
 
   return (
     <div className="inline-flex items-center gap-2 text-sm">

@@ -1,3 +1,6 @@
+import { useContext } from 'react';
+import { WorkflowRunAnchor } from '@/components/custom/sheet-link-actions';
+import { Operations } from '@/lib/operations';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { renderCitadel } from '@/test/render-citadel';
@@ -33,11 +36,15 @@ const actor = JSON.stringify(['http://localhost', undefined, 'demo']);
 const row: Row = { key: 'one', kind: 'pull', id, started: 1, status: 'Running' };
 
 function Start() {
+  const tracker = useContext(Operations);
   const { open } = useTaskSheet('Image');
   const deploy = useTaskSheet('Deployment');
   const script = useTaskSheet('Script');
   return (
     <>
+      <input aria-label="Draft description" />
+      <WorkflowRunAnchor runId={platformId}>Past run</WorkflowRunAnchor>
+      <button onClick={() => tracker!.track('workflow', platformId, platformId)}>Start workflow</button>
       <button
         onClick={() =>
           deploy.open({ kind: 'deploy', payload: { id: platformId, name: 'storefront', recreate: false } })
@@ -56,7 +63,7 @@ function Start() {
     </>
   );
 }
-function renderPanel(connectionFactory?: () => FakeRealtimeConnection) {
+function renderPanel(connectionFactory?: () => FakeRealtimeConnection, route = '/') {
   const panel = (
     <PlatformContext.Provider value={{ isLoading: false, currentPlatform: undefined }}>
       <PlatformInventoryContext.Provider value={{ isLoading: false, platforms: [], platformsLive: false }}>
@@ -76,6 +83,7 @@ function renderPanel(connectionFactory?: () => FakeRealtimeConnection) {
       </RealtimeContext.Provider>
     ),
     {
+      route,
       auth: { accessToken: token },
       reactStrictMode: true,
       groups: connectionFactory
@@ -1329,4 +1337,114 @@ it('fills a missed realtime page without discarding the history before the gap',
   act(() => fake.emit('OperationLogsUpdated', { id, hasMore: true, entries: entries.slice(4) }));
   await waitFor(() => expect(logs()).toEqual(entries));
   expect(full).toHaveBeenCalledOnce();
+});
+
+it('restores a minimized workflow by reference, follows its result and drops it on access loss', async () => {
+  const startedAt = new Date().toISOString();
+  const running = {
+    id: platformId,
+    status: 'Running',
+    step: 'Delay',
+    cursor: 0,
+    startedAt,
+    snapshotIds: [],
+    cancelRequested: false,
+    definition: { id: platformId, name: 'Private workflow', nodes: [{ kind: 'Delay', seconds: 10 }], version: 1 },
+    steps: [{ id: 'delay', status: 'Running', startedAt }],
+  };
+  let revoked = false;
+  const cancel = vi.fn();
+  server.use(
+    http.get(api + '/workflows/definitions/:id', () => HttpResponse.json(running.definition)),
+    http.get(api + '/workflows/runs', ({ request }) => {
+      expect(new URL(request.url).searchParams.get('runId')).toBe(platformId);
+      return HttpResponse.json(revoked ? [] : [running]);
+    }),
+    http.post(api + '/workflows/runs/:id/cancel', () => {
+      cancel();
+      return HttpResponse.json({ ...running, cancelRequested: true });
+    }),
+  );
+  let fake!: FakeRealtimeConnection;
+  const first = renderPanel(() => (fake = new FakeRealtimeConnection()));
+  await first.user.click(screen.getByText('Start workflow'));
+  expect(await screen.findByRole('button', { name: 'Copy run link' })).toBeVisible();
+  expect(screen.getByRole('dialog')).toHaveClass('top-0');
+  await first.user.click(screen.getByRole('button', { name: 'Maximize run' }));
+  expect(screen.getByRole('dialog')).toHaveClass('h-dvh');
+  await first.user.click(screen.getByRole('button', { name: 'Restore sheet size' }));
+  await first.user.click(screen.getByRole('button', { name: 'Minimize operation' }));
+  await screen.findByLabelText('Minimized operations');
+  expect(sessionStorage.getItem(operationsKey)).not.toContain('Private workflow');
+  expect(loadRows(actor)[0]).toMatchObject({ kind: 'workflow', minimized: true, id: platformId });
+  first.unmount();
+  const viewing = renderPanel(() => (fake = new FakeRealtimeConnection()), '/workflows?run=' + platformId + '&step=1');
+  await viewing.user.click(screen.getByRole('button', { name: /Operations/ }));
+  expect(await screen.findByText('Private workflow')).toBeVisible();
+  await viewing.user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByText('Private workflow')).not.toBeInTheDocument());
+  expect(screen.queryByLabelText('Minimized operations')).not.toBeInTheDocument();
+  expect(loadRows(actor)[0].minimized).toBe(true);
+  viewing.unmount();
+  const second = renderPanel(() => (fake = new FakeRealtimeConnection()), '/workflows?run=another-run');
+  await second.user.click(await screen.findByRole('button', { name: 'Restore Run workflow · Private workflow' }));
+  await screen.findByRole('button', { name: 'Cancel run' });
+  await waitFor(() => expect(fake.listenerCount('WorkflowRunUpdated')).toBe(1));
+  expect(screen.getByRole('dialog')).toHaveClass('top-0');
+  act(() =>
+    fake.emit('WorkflowRunUpdated', {
+      ...running,
+      status: 'Failed',
+      finishedAt: startedAt,
+      reason: 'Stopped before dispatch.',
+      steps: [{ id: 'delay', status: 'Failed', reason: 'Stopped before dispatch.', startedAt, finishedAt: startedAt }],
+    }),
+  );
+  expect(await screen.findByText('Stopped before dispatch.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Cancel run' })).toBeNull();
+  revoked = true;
+  act(() => fake.emit('WorkflowRunsChanged', 'WorkflowRun'));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(cancel).not.toHaveBeenCalled();
+});
+
+it('inspects a past workflow in place without replacing an unsaved draft or starting another run', async () => {
+  const startedAt = new Date().toISOString();
+  const definition = { id: platformId, name: 'Saved workflow', version: 1, nodes: [{ kind: 'Delay', seconds: 10 }] };
+  const started = vi.fn();
+  server.use(
+    http.post(api + '/workflows/runs', () => {
+      started();
+      return new HttpResponse(null, { status: 409 });
+    }),
+    http.get(api + '/workflows/definitions/:id', () => HttpResponse.json(definition)),
+    http.get(api + '/workflows/runs', () =>
+      HttpResponse.json([
+        {
+          id: platformId,
+          definition,
+          startedAt,
+          finishedAt: startedAt,
+          step: 'Delay',
+          status: 'Succeeded',
+          snapshotIds: [],
+          cancelRequested: false,
+          steps: [{ id: 'delay', status: 'Succeeded', startedAt, finishedAt: startedAt }],
+        },
+      ]),
+    ),
+  );
+  const { user } = renderPanel(() => new FakeRealtimeConnection(), '/workflows/edit/' + platformId + '/#config');
+  const draft = screen.getByRole('textbox', { name: 'Draft description' });
+  await user.type(draft, 'Unsaved');
+  const link = screen.getByRole('link', { name: 'Past run' });
+  expect(link).toHaveAttribute('href', '/workflows?run=' + platformId);
+  await user.click(link);
+  expect(await screen.findByRole('tab', { name: 'Execution' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('dialog')).toHaveClass('top-0');
+  await user.click(screen.getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('textbox', { name: 'Draft description' })).toBe(draft);
+  expect(draft).toHaveValue('Unsaved');
+  expect(started).not.toHaveBeenCalled();
 });

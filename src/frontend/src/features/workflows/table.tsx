@@ -1,23 +1,22 @@
+import { WorkflowRunAnchor } from '@/components/custom/sheet-link-actions';
 import { useMemo } from 'react';
 import { Link } from 'react-router';
-import { CalendarClock, Play, Zap } from 'lucide-react';
+import { CalendarClock, Zap } from 'lucide-react';
 import { type ColumnDef, type StockFeatures, sortFn_basic } from '@tanstack/react-table';
 import type { WorkflowSummaryView, TagView } from '@/api/generated/api.types';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import SortableCell from '@/components/custom/sortable-cell';
-import { ProfileTimestamp } from '@/components/custom/timestamp';
+import { LastRunCell } from '@/components/custom/last-run-cell';
+import { Timestamp } from '@/components/custom/timestamp';
+import { parseCitadelDate, type DateTimeFormatter } from '@/lib/date-time';
+import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { DataTable } from '@/components/ui/data-table';
 import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import { useSetSelectedResources } from '@/lib/atoms';
 import type { DropdownActionComponent } from '@/pages/types';
 import { useWorkflowRunEvents } from './hooks/useWorkflowRunsGroup';
-import { RunStatus } from './runs';
-import { useWorkflowTargets } from './targets';
 
-export type WorkflowRow = WorkflowSummaryView & {
-  tags: TagView[];
-  stack?: string;
-};
+export type WorkflowRow = WorkflowSummaryView & { tags: TagView[] };
 
 export function WorkflowsTable({
   items,
@@ -29,32 +28,36 @@ export function WorkflowsTable({
   isLoading: boolean;
 }) {
   useWorkflowRunEvents();
-  const { stackList } = useWorkflowTargets(
-    items.some((d) => d.stackId && !d.description),
-    false,
-  );
-  const rows = useMemo(() => {
-    const stacks = new Map(stackList.map((s) => [s.id, s.name]));
-    return items.map((d) => ({
-      ...d,
-      stack: d.stackId ? (stacks.get(d.stackId) ?? 'Stack unavailable') : undefined,
-    }));
-  }, [items, stackList]);
+  const formatDateTime = useProfileDateTimeFormatter();
   const setSelected = useSetSelectedResources<WorkflowRow>('Workflow');
-  const cols = useMemo(() => columns(actions), [actions]);
+  const cols = useMemo(() => columns(actions, formatDateTime), [actions, formatDateTime]);
+  return <DataTable columns={cols} data={items} isLoading={isLoading} onSelectionChange={setSelected} />;
+}
+
+function triggerLabel({ schedule, event }: WorkflowRow) {
+  if (schedule) return schedule.cron + ' · ' + schedule.timeZone;
+  if (event) return event.outcome === 'Succeeded' ? 'On Script success' : 'On Script failure';
+  return 'Manual';
+}
+
+function TriggerCell({ workflow }: { workflow: WorkflowRow }) {
+  if (!workflow.schedule && !workflow.event) return <span className="text-sm text-muted-foreground">Manual</span>;
+  const Icon = workflow.schedule ? CalendarClock : Zap;
+  const label = triggerLabel(workflow);
   return (
-    <DataTable
-      columns={cols}
-      data={rows}
-      isLoading={isLoading}
-      onSelectionChange={setSelected}
-      mobileColumns={['name']}
-    />
+    <span className="inline-flex max-w-60 items-center gap-2 text-sm">
+      <Icon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      <span className="truncate" title={label}>
+        {label}
+      </span>
+      {workflow.enabled === false && <span className="text-xs text-muted-foreground">Paused</span>}
+    </span>
   );
 }
 
 const columns = (
   actions: Record<string, DropdownActionComponent<WorkflowRow>>,
+  formatDateTime: DateTimeFormatter,
 ): ColumnDef<StockFeatures, WorkflowRow>[] => [
   selectionColumn<WorkflowRow>('Select Workflow'),
   {
@@ -62,47 +65,24 @@ const columns = (
     header: ({ column }) => <SortableCell cellName="Name" column={column} />,
     sortFn: (a, b) => a.original.name.localeCompare(b.original.name),
     cell: ({ row: { original: d } }) => (
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 items-center gap-1">
         <StateIndicator
           value={!!(d.schedule || d.event) && (d.enabled ?? true)}
           tooltip={
             d.schedule || d.event ? (d.enabled === false ? 'Automation paused' : 'Automation enabled') : 'Manual only'
           }
         />
-        <div className="min-w-0 max-w-72">
-          <Link className="block truncate hover:underline" to={'/workflows/edit/' + d.id + '/'} title={d.name}>
-            {d.name}
-          </Link>
-          {(d.description || d.stack) && (
-            <div className="truncate text-xs text-muted-foreground">{d.description || d.stack}</div>
-          )}
-        </div>
+        <Link className="truncate text-sm hover:underline" to={'/workflows/edit/' + d.id + '/'} title={d.name}>
+          {d.name}
+        </Link>
       </div>
     ),
   },
   {
     id: 'trigger',
-    header: 'Triggers',
-    cell: ({ row: { original: d } }) => (
-      <div className="space-y-1">
-        <span className="flex items-center gap-2">
-          <Play className="size-3.5 text-muted-foreground" />
-          Manual
-        </span>
-        {d.schedule && (
-          <span className="flex items-center gap-2">
-            <CalendarClock className="size-3.5 text-muted-foreground" />
-            {d.schedule.cron} · {d.schedule.timeZone}
-          </span>
-        )}
-        {d.event && (
-          <span className="flex items-center gap-2">
-            <Zap className="size-3.5 text-muted-foreground" />
-            Script {d.event.outcome.toLowerCase()}
-          </span>
-        )}
-      </div>
-    ),
+    accessorFn: triggerLabel,
+    header: ({ column }) => <SortableCell cellName="Trigger" column={column} />,
+    cell: ({ row }) => <TriggerCell workflow={row.original} />,
   },
   {
     id: 'steps',
@@ -111,24 +91,22 @@ const columns = (
     sortFn: sortFn_basic,
   },
   {
-    id: 'latest',
-    accessorFn: (d) => (d.lastRun ? Date.parse(d.lastRun.startedAt) : undefined),
+    id: 'latestRun',
+    accessorFn: (d) => parseCitadelDate(d.lastRun?.startedAt)?.getTime(),
     header: ({ column }) => <SortableCell cellName="Last run" column={column} />,
     sortUndefined: 'last',
     sortFn: sortFn_basic,
-    cell: ({
-      row: {
-        original: { lastRun: latest },
-      },
-    }) =>
-      latest ? (
-        <Link to={'?run=' + latest.id} className="inline-flex items-center gap-2 hover:underline">
-          <RunStatus value={latest.status} />
-          <ProfileTimestamp value={latest.startedAt} />
-        </Link>
-      ) : (
-        <span className="text-muted-foreground">—</span>
-      ),
+    cell: ({ row }) => {
+      const run = row.original.lastRun;
+      if (!run) return <LastRunCell />;
+      return (
+        <WorkflowRunAnchor runId={run.id} className="inline-flex hover:underline">
+          <LastRunCell status={run.status}>
+            <Timestamp value={run.startedAt} formatDateTime={formatDateTime} />
+          </LastRunCell>
+        </WorkflowRunAnchor>
+      );
+    },
   },
   tagsColumn<WorkflowRow>(),
   actionsColumn(actions),

@@ -25,6 +25,33 @@ schema_model! {
     }
 }
 
+schema_model! {
+    citadel_activities::WorkflowActivityReference =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[schema(as = WorkflowActivityReference)]
+    pub struct WorkflowActivityReferenceSchema {
+        pub kind: String,
+        pub id: Uuid,
+        pub name: Option<String>,
+    }
+}
+
+schema_model! {
+    citadel_activities::WorkflowActivitySnapshot =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[schema(as = WorkflowActivitySnapshot)]
+    pub struct WorkflowActivitySnapshotSchema {
+        #[schema(value_type = crate::api::resources::workflows::WorkflowDefinitionView)]
+        pub definition: Value,
+        #[schema(value_type = Option<crate::api::resources::workflows::WorkflowDefinitionView>)]
+        pub previous: Option<Value>,
+        #[schema(value_type = Vec<WorkflowActivityReferenceSchema>)]
+        pub references: Vec<citadel_activities::WorkflowActivityReference>,
+        #[serde(rename = "layoutChanged")]
+        pub layout_changed: bool,
+    }
+}
+
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(tag = "$type")]
 #[schema(as = ActivityEventInfo)]
@@ -400,14 +427,23 @@ pub enum ActivityEventInfoSchema {
     WorkflowCreated {
         #[serde(rename = "Revision")]
         revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        #[schema(value_type = Option<WorkflowActivitySnapshotSchema>)]
+        snapshot: Option<citadel_activities::WorkflowActivitySnapshot>,
     },
     WorkflowUpdated {
         #[serde(rename = "Revision")]
         revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        #[schema(value_type = Option<WorkflowActivitySnapshotSchema>)]
+        snapshot: Option<citadel_activities::WorkflowActivitySnapshot>,
     },
     WorkflowDeleted {
         #[serde(rename = "Revision")]
         revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        #[schema(value_type = Option<WorkflowActivitySnapshotSchema>)]
+        snapshot: Option<citadel_activities::WorkflowActivitySnapshot>,
     },
     WorkflowRunSucceeded {
         #[serde(rename = "RunId")]
@@ -1618,14 +1654,14 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::RoleDeleted { role } => {
                 Self::RoleDeleted { role }
             }
-            citadel_activities::ActivityEventInfo::WorkflowCreated { revision } => {
-                Self::WorkflowCreated { revision }
+            citadel_activities::ActivityEventInfo::WorkflowCreated { revision, snapshot } => {
+                Self::WorkflowCreated { revision, snapshot }
             }
-            citadel_activities::ActivityEventInfo::WorkflowUpdated { revision } => {
-                Self::WorkflowUpdated { revision }
+            citadel_activities::ActivityEventInfo::WorkflowUpdated { revision, snapshot } => {
+                Self::WorkflowUpdated { revision, snapshot }
             }
-            citadel_activities::ActivityEventInfo::WorkflowDeleted { revision } => {
-                Self::WorkflowDeleted { revision }
+            citadel_activities::ActivityEventInfo::WorkflowDeleted { revision, snapshot } => {
+                Self::WorkflowDeleted { revision, snapshot }
             }
             citadel_activities::ActivityEventInfo::WorkflowRunSucceeded { run_id, revision } => {
                 Self::WorkflowRunSucceeded { run_id, revision }

@@ -394,13 +394,26 @@ impl WorkflowRepository for PostgresWorkflows {
     }
     fn save<'a>(&'a self, r: &'a Run) -> ResultOf<'a, bool> {
         Box::pin(async move {
-            let update=sqlx::query("UPDATE workflowruns SET stage=$3,status=$4,failedstep=$5,reason=$6,snapshots=$7,
+            // A Stack edit or another Apply can commit between reading probes and
+            // recording success without changing the run revision. Lock the Stack
+            // only when first accepting health evidence. Later steps retain that
+            // result even when the Stack subsequently changes.
+            let update=sqlx::query("UPDATE workflowruns w SET stage=$3,status=$4,failedstep=$5,reason=$6,snapshots=$7,
                 releaseid=$8,healthafter=$9,healthyat=$10,alertstatus=CASE WHEN $11 THEN 'Pending' ELSE alertstatus END,
                 finishedat=CASE WHEN $12 THEN clock_timestamp() END,
                 nodeindex=$13,resumeat=$14,
                 plan=CASE WHEN $15::jsonb IS NULL THEN plan ELSE jsonb_set(plan,'{steps}',$15) END,
                 nextcheck=CASE WHEN $12 THEN clock_timestamp() ELSE coalesce($16,clock_timestamp()) END,
-                rowversion=rowversion+1 WHERE id=$1 AND rowversion=$2 AND finishedat IS NULL")
+                rowversion=rowversion+1 WHERE id=$1 AND rowversion=$2 AND finishedat IS NULL
+                AND ($10::timestamptz IS NULL OR w.healthyat IS NOT NULL OR EXISTS (
+                    SELECT FROM stacks s JOIN operationreceipts o ON o.targetid=s.id
+                    WHERE s.id=w.stackid AND s.controlstate='Idle' AND s.currentstackreleaseid=$8
+                      AND o.id=w.operationid AND o.actorid=w.actorid AND o.kind='Stack'
+                      AND o.releaseid=$8 AND o.status='Succeeded' AND o.finishedat=$9
+                      AND cardinality(w.deployedcontainers)>0
+                      AND s.rowversion=COALESCE(w.healthstackversion,o.claimversion+1)
+                    FOR SHARE OF s
+                ))")
                 .bind(r.id).bind(r.version).bind(r.step.as_str()).bind(r.outcome.as_str()).bind(r.failed_step.map(|s|s.as_str()))
                 .bind(&r.reason).bind(&r.snapshots).bind(r.release).bind(r.health_after).bind(r.healthy_at).bind(r.selected_rule().is_some())
                 .bind(r.outcome!=Outcome::Running).bind(r.cursor).bind(r.resume_at).bind(r.plan.as_ref().filter(|p|!p.steps.is_empty()).map(|p|sqlx::types::Json(&p.steps)))
@@ -451,10 +464,20 @@ impl WorkflowRepository for PostgresWorkflows {
     }
     fn settlement<'a>(&'a self, r: &'a Run) -> ResultOf<'a, Option<Settlement>> {
         Box::pin(async move {
-            let row=sqlx::query("SELECT o.status,o.releaseid,o.finishedat,o.claimversion+1 AS version,w.deployedcontainers
-                FROM operationreceipts o JOIN workflowruns w ON w.operationid=o.id WHERE o.id=$1 AND o.targetid=$2 AND o.actorid=$3
-                AND o.kind='Stack'")
-                .bind(&r.operation).bind(r.targets.stack).bind(r.actor.value()).fetch_optional(&self.0).await.map_err(storage)?;
+            let row = sqlx::query(
+                "SELECT o.status,o.releaseid,o.finishedat,
+                COALESCE(w.healthstackversion,o.claimversion+1) AS version,w.deployedcontainers
+                FROM operationreceipts o JOIN workflowruns w ON w.operationid=o.id
+                WHERE w.id=$1 AND w.stackid=$2 AND w.actorid=$3 AND o.id=$4
+                  AND o.targetid=w.stackid AND o.actorid=w.actorid AND o.kind='Stack'",
+            )
+            .bind(r.id)
+            .bind(r.targets.stack)
+            .bind(r.actor.value())
+            .bind(&r.operation)
+            .fetch_optional(&self.0)
+            .await
+            .map_err(storage)?;
             let Some(row) = row else {
                 return Err(Error::NotFound);
             };

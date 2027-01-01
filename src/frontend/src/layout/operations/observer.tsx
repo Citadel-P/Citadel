@@ -9,6 +9,7 @@ import type { RealtimeConnection } from '@/lib/realtime-connection';
 import { usePlatformInventory } from '@/lib/context/app-context';
 import { canShowCachedResource } from '@/lib/request-error';
 import { OperationScope, type OperationUpdate } from '@/lib/operations';
+import { WorkflowObserver } from './workflow-observer';
 import { ReceiptDetail } from './receipt-detail';
 import { OperationSheet } from '@/components/custom/task-sheet';
 import { updateCopyProgress } from '@/components/custom/resource-copies/useResourceCopyGroup';
@@ -80,6 +81,7 @@ function project(data: Snapshot): OperationUpdate {
 type Props = { showSaved: boolean; row: Row; remove: () => void; refresh: number; connection?: string };
 export function Observer(props: Props) {
   const { row } = props;
+  if (row.kind === 'workflow' && row.id) return <WorkflowObserver {...props} id={row.id} />;
   if (row.historical && row.kind === 'swarmService' && row.id) return <SwarmAction {...props} id={row.id} />;
   if (!row.id || !(row.kind in reads)) return row.live ? null : <Summary row={row} />;
   return <ObserveRun {...props} id={row.id} kind={row.kind as keyof typeof reads} />;

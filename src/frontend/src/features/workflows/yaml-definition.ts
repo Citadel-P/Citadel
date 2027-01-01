@@ -70,6 +70,27 @@ export function earlierSteps(previous: string, newStep: boolean): string[] {
   }
 }
 
+// In a flow list, replace only the ID being typed. Step IDs cannot
+// contain commas or quotes, even when YAML needs quotes around a scalar.
+export function dependencyCompletions(previous: string, newStep: boolean, typed: string, suffix: string) {
+  const ids = earlierSteps(previous, newStep);
+  if (!typed.startsWith('[')) {
+    return ['[]', ...ids.map((id) => JSON.stringify([id]))].map((label) => ({ offset: 0, label, insertText: label }));
+  }
+  if (typed.includes(']')) return [];
+  const parts = typed.slice(1).split(',');
+  const partial = parts.pop()!.trimStart();
+  const remaining = suffix.split(']', 1)[0].split(',').slice(1);
+  const used = new Set([...parts, ...remaining].map((part) => part.trim().replace(/^['"]|['"]$/g, '')));
+  return ids
+    .filter((id) => !used.has(id))
+    .map((id) => ({
+      offset: typed.length - partial.length,
+      label: id,
+      insertText: JSON.stringify(id) + (suffix.includes(']') ? '' : ']'),
+    }));
+}
+
 const specs = Object.values(registry);
 export const actions = specs.map((s) => s.yaml);
 export const fields = [
@@ -84,11 +105,13 @@ export const fields = [
   'alerts',
   'start',
   'steps',
-];
+] as const;
 
 // Resource IDs survive renames. Comments only help readers, and cannot
 // change the target of an action when a name is reused.
-export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog) {
+export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog, mode: 'editor' | 'activity' = 'editor') {
+  // History separates metadata from execution settings and ignores canvas placement.
+  const positions = mode === 'editor' ? def.positions : undefined;
   function reference(id: string | null | undefined, options: Option[]) {
     if (!id) return;
     const value = new Scalar(id);
@@ -105,8 +128,7 @@ export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog) {
   const alerts = Object.fromEntries(outcomes.map((key) => [key, reference(def[`${key}RuleId`], catalog.rules)]));
   const doc = new Document(
     {
-      name: def.name,
-      description: def.description ?? undefined,
+      ...(mode === 'editor' ? { name: def.name, description: def.description ?? undefined } : {}),
       enabled: def.enabled ?? true,
       parallelism: def.parallelism ?? defaultParallelism,
       schedule: def.schedule ?? undefined,
@@ -116,13 +138,13 @@ export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog) {
       stack: reference(def.stackId, catalog.stacks),
       backupPolicy: reference(def.backupPolicyId, catalog.policies),
       alerts: Object.values(alerts).some(Boolean) ? alerts : undefined,
-      start: def.positions?.[0],
+      start: positions?.[0],
       steps: def.nodes.map((node, i) => ({
         id: graph[i].id,
         ...action(node),
         needs: graph[i].needs,
         condition: graph[i].condition === WorkflowCondition.Success ? undefined : graph[i].condition,
-        at: def.positions?.[i + 1],
+        at: positions?.[i + 1],
       })),
     },
     { aliasDuplicateObjects: false },
@@ -139,10 +161,13 @@ export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog) {
   return doc.toString({ lineWidth: 0 });
 }
 
+class UnknownFieldError extends Error {}
+
 function object(value: unknown, allowed: readonly string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype)
     throw new Error('Expected a mapping of fields.');
-  for (const key of Object.keys(value)) if (!allowed.includes(key)) throw new Error('Unknown field “' + key + '”.');
+  for (const key of Object.keys(value))
+    if (!allowed.includes(key)) throw new UnknownFieldError('Unknown field “' + key + '”.');
   return value as Record<string, unknown>;
 }
 
@@ -189,13 +214,19 @@ function readAction(step: Record<string, unknown>, catalog: Catalog): Node {
 
 export type YamlTargets = { stacks: boolean; scripts: boolean; deployments: boolean; rules: boolean };
 
+export function yamlDocument(draft: WorkflowDefinitionView, catalog: Catalog, edits?: string) {
+  const initial = workflowYaml(draft, catalog);
+  const source = edits ?? initial;
+  return { initial, source, catalog, dirty: edits !== undefined, ...readWorkflowYaml(source, draft, catalog) };
+}
+
 export function readWorkflowYaml(
   source: string,
   draft: WorkflowDefinitionView,
   catalog: Catalog,
 ): { targets?: YamlTargets } & (
   | { definition: WorkflowDefinitionView; issue?: never }
-  | { issue: { lineNumber: number; message: string }; definition?: never }
+  | { issue: { lineNumber?: number; message: string }; definition?: never }
 ) {
   let targets: YamlTargets | undefined;
   const lines = new LineCounter();
@@ -320,6 +351,9 @@ export function readWorkflowYaml(
     def.positions = initialGraph(def.nodes, points, undefined, graph).map(({ position }) => [position.x, position.y]);
     return { definition: def, targets };
   } catch (error) {
+    // The schema marks unknown keys at their exact range. Block Apply
+    // without adding a second marker on the containing mapping.
+    if (error instanceof UnknownFieldError) return { targets, issue: { message: error.message } };
     return {
       targets,
       issue: { lineNumber, message: error instanceof Error ? error.message : 'Invalid workflow YAML.' },

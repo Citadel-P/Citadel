@@ -1,4 +1,5 @@
 import { ResourceFormView } from '@/pages/resource-form-view';
+import * as files from '@/components/custom/workload-file-editor';
 import { WorkflowFormComponents } from './form';
 import { act, fireEvent, screen, within, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
@@ -15,9 +16,25 @@ import { WorkflowMembership } from './definitions';
 import { nodeState } from './graph';
 
 vi.mock('@/lib/monaco', () => ({
-  MonacoEditor: ({ value, onValueChange }: { value: string; onValueChange: (value: string) => void }) => (
-    <textarea aria-label="Workflow YAML" value={value} onChange={(event) => onValueChange(event.target.value)} />
+  MonacoDiff: ({ original, modified }: { original: unknown; modified: unknown }) => (
+    <div data-testid="changes">
+      {String(original)} → {String(modified)}
+    </div>
   ),
+  MonacoEditor: ({
+    value,
+    onValueChange,
+    readOnly,
+  }: {
+    value: string;
+    onValueChange: (value: string) => void;
+    readOnly?: boolean;
+  }) =>
+    readOnly ? (
+      <pre aria-label="Executed workflow YAML">{value}</pre>
+    ) : (
+      <textarea aria-label="Workflow YAML" value={value} onChange={(event) => onValueChange(event.target.value)} />
+    ),
 }));
 
 const run: WorkflowRunView = {
@@ -109,6 +126,27 @@ function show(route = '/workflows') {
     },
   );
 }
+async function addStep(user: ReturnType<typeof show>['user'], name: string) {
+  await user.click(await screen.findByRole('button', { name: 'Add step' }));
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
+}
+
+async function moveDelayEarlier(user: ReturnType<typeof show>['user']) {
+  await user.click(screen.getByRole('button', { name: 'Move Delay' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Move earlier' }));
+}
+
+async function selectBackup(user: ReturnType<typeof show>['user']) {
+  await user.click(await screen.findByRole('button', { name: 'Go to step' }));
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Back up/ }));
+}
+
+async function openTechnicalDetails(user: ReturnType<typeof show>['user']) {
+  await user.click(await screen.findByRole('button', { name: 'Run actions' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Technical details' }));
+  expect(await screen.findByText('Run ID')).toBeVisible();
+}
+
 beforeEach(() => {
   failureStatus = 'Enabled';
   localStorage.clear();
@@ -124,6 +162,7 @@ beforeEach(() => {
   };
   server.use(
     http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
     ...definitionReads(() => undefined),
     http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.get('*/api/v1/operations/:id/logs', ({ params }) =>
@@ -219,7 +258,7 @@ it('filters policies and starts a manual run with a stable request ID on a retry
   await user.click(screen.getByRole('button', { name: 'Refresh settings' }));
   await waitFor(() => expect(start).toBeEnabled());
   await user.click(start);
-  expect(await screen.findByText('Run details')).toBeVisible();
+  expect(await screen.findByRole('tab', { name: 'Execution' })).toBeVisible();
   expect(keys[0]).toBeTruthy();
   expect(keys).toEqual([keys[0], keys[0]]);
 });
@@ -233,11 +272,13 @@ it('reopens the exact operation, reacts to owner invalidation and requests cance
   );
   const { user } = show('/workflows?run=run');
   const graph = within(await screen.findByRole('list', { name: 'Workflow steps' }));
-  expect(graph.getByText('View deployment logs')).toHaveAttribute(
-    'href',
-    '/activities?view=operations&operation=stack-stack-42',
-  );
-  expect(graph.getByText('View backup logs')).toHaveAttribute('href', '/activities?view=operations&operation=child');
+  expect(graph.queryByRole('link')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'View operation' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Deploy Stack/, pressed: true })).toBeVisible();
+  await user.click(graph.getByRole('button', { name: /Back up/ }));
+  expect(await screen.findByText('Backup output')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Copy step link' })).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'View backup' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Cancel run' }));
   expect(await screen.findByRole('button', { name: 'Cancellation requested' })).toBeDisabled();
   current = { ...current, status: 'Cancelled' };
@@ -290,8 +331,9 @@ it('opens an older run by ID and keeps cancellation available if a target catalo
   );
   show('/workflows?run=run');
   expect(await screen.findByRole('button', { name: 'Cancel run' })).toBeEnabled();
-  expect(screen.getByText(run.backupPolicyId!)).toBeVisible();
-  expect(screen.getByText('View deployment logs')).toBeVisible();
+  expect(screen.getByText('Backup policy unavailable')).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'View operation' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Deploy Stack/, pressed: true })).toBeVisible();
 });
 
 it('shows a completed deployment when cancellation skips health verification', () => {
@@ -436,7 +478,8 @@ it.each([
   ['SkippedOnUpgrade', /Notification skipped during upgrade/],
 ] as const)('explains %s without linking to a missing event', async (alertStatus, message) => {
   server.use(http.get('*/api/v1/workflows/runs', () => HttpResponse.json([{ ...run, alertStatus }])));
-  show('/workflows?run=run');
+  const { user } = show('/workflows?run=run');
+  await openTechnicalDetails(user);
   expect(await screen.findByText(message)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'View alert' })).not.toBeInTheDocument();
 });
@@ -449,8 +492,11 @@ it('reports alert creation independently from external delivery', async () => {
       ]),
     ),
   );
-  show('/workflows?run=run');
-  expect(await screen.findByRole('button', { name: 'View alert' })).toBeEnabled();
+  const { user } = show('/workflows?run=run');
+  await screen.findByRole('tab', { name: 'Execution' });
+  expect(screen.queryByText('View alert')).not.toBeInTheDocument();
+  expect(screen.queryByText('Alert created')).not.toBeInTheDocument();
+  await openTechnicalDetails(user);
   expect(screen.getByText('Alert created')).toBeVisible();
   expect(screen.queryByText('Delivered')).not.toBeInTheDocument();
 });
@@ -471,7 +517,7 @@ it('saves the reordered graph and runs the exact revision with its selected targ
   const { user } = show();
   await user.click(await screen.findByRole('button', { name: 'Add Workflow' }));
   expect(screen.queryByText('Back up and deploy')).not.toBeInTheDocument();
-  await user.click(await screen.findByRole('button', { name: 'Back up' }));
+  await addStep(user, 'Back up');
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Safe update');
   for (const [name, value] of [
     ['Stack', 'counter'],
@@ -480,12 +526,13 @@ it('saves the reordered graph and runs the exact revision with its selected targ
     await user.click(screen.getByRole('combobox', { name }));
     await user.click(await screen.findByRole('option', { name: value }));
   }
-  await user.click(screen.getByRole('button', { name: 'Deploy Stack' }));
-  await user.click(screen.getByRole('button', { name: 'Check health' }));
-  await user.click(screen.getByRole('button', { name: 'Add step' }));
-  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delay' }));
-  await user.click(screen.getByRole('button', { name: 'Move Delay up' }));
-  await user.click(screen.getByRole('button', { name: 'Move Delay up' }));
+  await addStep(user, 'Deploy Stack');
+  await addStep(user, 'Check health');
+  const designer = within(await screen.findByLabelText('Workflow designer'));
+  expect(designer.queryByRole('link', { name: 'React Flow attribution' })).not.toBeInTheDocument();
+  await addStep(user, 'Delay');
+  await moveDelayEarlier(user);
+  await moveDelayEarlier(user);
   await user.click(saveButton());
   await screen.findByRole('button', { name: 'Run workflow' });
   const start = () => screen.getByRole('button', { name: 'Run workflow' });
@@ -515,6 +562,9 @@ it('saves the reordered graph and runs the exact revision with its selected targ
 
 it('renders a saved run snapshot with distinct results for repeated steps and native logs', async () => {
   server.use(
+    http.get('*/api/v1/scripts/script/runs/child-script/logs', () =>
+      HttpResponse.json({ runId: 'child-script', logs: 'Output from child-script' }),
+    ),
     http.get('*/api/v1/scripts', () => HttpResponse.json({ scripts: [] })),
     http.get('*/api/v1/workflows/runs', () =>
       HttpResponse.json([
@@ -542,11 +592,9 @@ it('renders a saved run snapshot with distinct results for repeated steps and na
   const graph = within(await screen.findByRole('list', { name: 'Workflow steps' }));
   expect(graph.getByText('Failed')).toBeVisible();
   expect(graph.getByText('Skipped')).toBeVisible();
-  expect(graph.getAllByText('Succeeded')).toHaveLength(3);
-  expect(graph.getAllByText('View logs')[1]).toHaveAttribute(
-    'href',
-    '/activities?view=operations&operation=child-script',
-  );
+  expect(graph.getAllByText('Succeeded')).toHaveLength(2);
+  expect(await screen.findByText('Output from child-script')).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'View operation' })).not.toBeInTheDocument();
 });
 
 it('duplicates as a new definition and protects the active editor from concurrent updates', async () => {
@@ -642,8 +690,7 @@ it('limits the node pickers to enabled executable Scripts and applicable Deploym
     ['Run Script', 'Script', 'Smoke test'],
     ['Apply Deployment', 'Deployment', 'API · local'],
   ]) {
-    await user.click(await screen.findByRole('button', { name: 'Add step' }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: action }));
+    await addStep(user, action);
     await user.click(await screen.findByRole('combobox', { name: picker }));
     const choice = await screen.findByRole('option', { name });
     expect(screen.queryByRole('option', { name: /Disabled|Read only|Adopted/ })).not.toBeInTheDocument();
@@ -679,6 +726,55 @@ it('blocks execution of a saved workflow when a Script is no longer executable',
   show('/workflows?workflow=demo');
   expect(await screen.findByText(/Step 2 · This Script is unavailable/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
+});
+
+it('lists workflows without loading Stack names and shows one trigger per workflow', async () => {
+  let stackReads = 0;
+  server.use(
+    http.get('*/api/v1/stacks', () => {
+      stackReads++;
+      return HttpResponse.json({ stacks: [{ id: 'stack', name: 'workflow-test' }] });
+    }),
+    http.get('*/api/v1/workflows/definitions', () =>
+      HttpResponse.json([
+        { id: 'safe', version: 1, name: 'Safe deployment', stackId: 'stack', stepCount: 5 },
+        {
+          id: 'nightly',
+          version: 2,
+          name: 'Nightly',
+          description: 'Maintenance',
+          stepCount: 2,
+          enabled: false,
+          schedule: { cron: '0 2 * * *', timeZone: 'UTC' },
+        },
+        {
+          id: 'report',
+          version: 1,
+          name: 'Report',
+          stepCount: 1,
+          event: { scriptId: 'test', outcome: 'Failed' },
+          lastRun: { ...run, status: 'Unconfirmed' },
+        },
+      ]),
+    ),
+  );
+  show();
+  const manual = within(await screen.findByRole('row', { name: /Safe deployment/ }));
+  expect(manual.getByText('Manual')).toBeVisible();
+  expect(manual.getByText('No runs')).toBeVisible();
+  expect(manual.getByText('5')).toBeVisible();
+  expect(screen.queryByText('workflow-test')).not.toBeInTheDocument();
+  expect(stackReads).toBe(0);
+  const scheduled = within(screen.getByRole('row', { name: /Nightly/ }));
+  expect(scheduled.getByText('0 2 * * * · UTC')).toBeVisible();
+  expect(scheduled.getByText('Paused')).toBeVisible();
+  expect(scheduled.queryByText('Manual')).not.toBeInTheDocument();
+  expect(scheduled.queryByText('Maintenance')).not.toBeInTheDocument();
+  const event = within(screen.getByRole('row', { name: /Report/ }));
+  expect(event.getByText('On Script failure')).toBeVisible();
+  const status = event.getByRole('img', { name: 'Last run: Unconfirmed' });
+  expect(status.querySelector('svg')).toHaveClass('text-status-warning');
+  expect(status.closest('a')).toHaveAttribute('href', '/workflows?run=run');
 });
 
 it('keeps the last authorized run outside the recent window and follows a newer live result', async () => {
@@ -744,10 +840,38 @@ it('reconciles definition changes without downloading the recent runs list', asy
   expect(runs).toBe(0);
 });
 
+it('uses a searchable picker and keeps the same draft and undo stack when expanded', async () => {
+  const { user } = show('/workflows/add');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Editor test');
+  expect(screen.queryByRole('complementary', { name: 'Step settings' })).not.toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Add step' }));
+  await user.type(await screen.findByRole('textbox', { name: 'Search steps' }), 'delay');
+  expect(screen.queryByRole('button', { name: 'Run Script' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Delay' }));
+  const delay = await screen.findByRole('spinbutton', { name: 'Delay in seconds' });
+  await user.clear(delay);
+  await user.type(delay, '45');
+  await user.click(screen.getByRole('button', { name: 'Expand editor' }));
+  const full = within(await screen.findByRole('dialog', { name: 'Editor test' }));
+  expect(full.getByRole('spinbutton', { name: 'Delay in seconds' })).toHaveValue(45);
+  expect(full.getByRole('button', { name: 'Create Workflow' })).toBeDisabled();
+  fireEvent.keyDown(full.getByRole('button', { name: 'Add step' }), { ctrlKey: true, key: 'z' });
+  expect(full.getByRole('spinbutton', { name: 'Delay in seconds' })).toHaveValue(4);
+  fireEvent.keyDown(full.getByRole('button', { name: 'Add step' }), { ctrlKey: true, shiftKey: true, key: 'z' });
+  expect(full.getByRole('spinbutton', { name: 'Delay in seconds' })).toHaveValue(45);
+  await user.click(full.getByRole('button', { name: 'Undo' }));
+  expect(full.getByRole('spinbutton', { name: 'Delay in seconds' })).toHaveValue(4);
+  await user.click(full.getByRole('button', { name: 'Collapse editor' }));
+  await user.click(await screen.findByRole('button', { name: 'Redo' }));
+  expect(screen.getByRole('spinbutton', { name: 'Delay in seconds' })).toHaveValue(45);
+  await user.click(screen.getByRole('button', { name: 'Close step settings' }));
+  expect(screen.queryByRole('complementary', { name: 'Step settings' })).not.toBeInTheDocument();
+});
+
 it('restores the form and unsaved graph after reload and clears them on discard', async () => {
   const { user, router } = show('/workflows/add');
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Nightly backup');
-  await user.click(await screen.findByRole('button', { name: 'Delay' }));
+  await addStep(user, 'Delay');
   expect(saveButton()).toBeDisabled();
   await act(() => router.navigate('/workflows'));
   await act(() => router.navigate('/workflows/add'));
@@ -796,7 +920,7 @@ it('authors an independent Script workflow, repairs a detached path and starts t
   await user.click(await screen.findByRole('button', { name: 'Add Workflow' }));
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Audit');
   expect(screen.queryByRole('combobox', { name: 'Stack' })).not.toBeInTheDocument();
-  await user.click(await screen.findByRole('button', { name: 'Run Script' }));
+  await addStep(user, 'Run Script');
   await user.click(await screen.findByRole('combobox', { name: 'Script' }));
   await user.click(await screen.findByRole('option', { name: 'Smoke test' }));
   const save = saveButton();
@@ -809,7 +933,10 @@ it('authors an independent Script workflow, repairs a detached path and starts t
   expect(save).toBeDisabled();
   await user.click(screen.getByRole('combobox', { name: 'Connect after' }));
   await user.click(await screen.findByRole('option', { name: 'Manual start' }));
-  await user.click(save);
+  await user.click(screen.getByRole('button', { name: 'Expand editor' }));
+  await user.click(
+    within(await screen.findByRole('dialog', { name: 'Audit' })).getByRole('button', { name: 'Create Workflow' }),
+  );
   await screen.findByRole('button', { name: 'Run workflow' });
   const start = () => screen.getByRole('button', { name: 'Run workflow' });
   expect(saved?.nodes).toEqual([{ kind: 'Script', scriptId: 'script' }]);
@@ -823,7 +950,7 @@ it('authors an independent Script workflow, repairs a detached path and starts t
   expect(submitted).not.toHaveProperty('backupPolicyId');
   expect(submitted).not.toHaveProperty('stackVersion');
   expect(submitted).not.toHaveProperty('backupPolicyVersion');
-  expect(await screen.findByText('Run details')).toBeVisible();
+  expect(await screen.findByRole('tab', { name: 'Execution' })).toBeVisible();
   expect(stackReads).toEqual([]);
 });
 
@@ -853,8 +980,9 @@ it('starts a replacement backup empty and restores its original targets on undo'
   server.use(...definitionReads(() => backupWorkflow()));
   const { user } = show('/workflows?workflow=demo');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Run workflow' })).toBeEnabled());
+  await selectBackup(user);
   await user.click(screen.getByRole('button', { name: 'Remove Back up' }));
-  await user.click(await screen.findByRole('button', { name: 'Back up' }));
+  await addStep(user, 'Back up');
   expect(await screen.findByRole('combobox', { name: 'Stack' })).toHaveTextContent('Choose a Stack');
   expect(screen.getByRole('combobox', { name: 'Backup policy' })).toBeDisabled();
   expect(saveButton()).toBeDisabled();
@@ -874,12 +1002,12 @@ it('allows the same Script before and after a delay and saves each occurrence', 
   );
   const { user } = show('/workflows?workflow=new');
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Repeated checks');
-  await user.click(await screen.findByRole('button', { name: 'Run Script' }));
+  await addStep(user, 'Run Script');
   await user.click(await screen.findByRole('combobox', { name: 'Script' }));
   await user.click(await screen.findByRole('option', { name: 'Smoke test' }));
   await user.click(screen.getByRole('button', { name: 'Duplicate Run Script' }));
-  await user.click(screen.getByRole('button', { name: 'Delay' }));
-  await user.click(screen.getByRole('button', { name: 'Move Delay up' }));
+  await addStep(user, 'Delay');
+  await moveDelayEarlier(user);
   const save = saveButton();
   expect(save).toBeEnabled();
   await user.click(save);
@@ -902,11 +1030,11 @@ it('explains a disabled Save on hover and jumps to a duplicate Deployment for re
   const { user } = show('/workflows?workflow=new');
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Apply services');
   for (let i = 0; i < 2; i++) {
-    await user.click(await screen.findByRole('button', { name: 'Apply Deployment' }));
+    await addStep(user, 'Apply Deployment');
     await user.click(await screen.findByRole('combobox', { name: 'Deployment' }));
     await user.click(await screen.findByRole('option', { name: 'API' }));
   }
-  await user.click(screen.getByRole('button', { name: 'Delay' }));
+  await addStep(user, 'Delay');
   const save = saveButton();
   expect(save).toBeDisabled();
   expect(save).toHaveAttribute('aria-description', expect.stringMatching(/Step 2 · Step 1 already applies/));
@@ -958,6 +1086,7 @@ it('uses the resource table and keeps automation and parallelism on the same dra
   expect(await screen.findByText('No recent runs.')).toBeVisible();
   expect(screen.queryByRole('tab', { name: 'Designer' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: 'Config' }));
+  await selectBackup(user);
   expect(await screen.findByRole('combobox', { name: 'Stack' })).toHaveTextContent('counter');
   await user.click(saveButton());
   await waitFor(() =>
@@ -1131,6 +1260,77 @@ it('loads only the catalogs referenced by the YAML draft, including flow-style s
   expect(reads).toEqual(['deployments']);
 });
 
+it('restores invalid YAML, previews the actual text against the saved workflow and clears it on Reset', async () => {
+  server.use(...definitionReads(() => backupWorkflow(1, 'Nightly backup', 'demo')));
+  const { user, router } = show('/workflows/edit/demo/');
+  await user.click(await screen.findByRole('radio', { name: 'YAML' }));
+  const content = 'name: Editing\nste:\n  - backup: true\n# keep me';
+  const editor = () => screen.findByRole('textbox', { name: 'Workflow YAML' });
+  fireEvent.change(await editor(), { target: { value: content } });
+  await act(() => router.navigate('/workflows'));
+  await act(() => router.navigate('/workflows/edit/demo/'));
+  expect(await screen.findByText(/Restored your settings/)).toBeVisible();
+  expect(await editor()).toHaveValue(content);
+  expect(screen.getAllByRole('button', { name: 'Review errors' })[0]).toBeVisible();
+  await user.click(screen.getAllByRole('button', { name: 'Preview Changes' })[0]);
+  const diff = await screen.findByTestId('changes');
+  expect(diff).toHaveTextContent('name: Nightly backup');
+  expect(diff).toHaveTextContent('start: [ 0, 0 ]');
+  expect(diff).toHaveTextContent('name: Editing ste: - backup: true # keep me');
+  await user.keyboard('{Escape}');
+  await user.click(screen.getAllByRole('button', { name: 'Reset' })[0]);
+  expect(screen.queryByText(/Restored your settings/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Review errors' })).not.toBeInTheDocument();
+  expect(saveButton()).toBeDisabled();
+  await act(() => router.navigate('/workflows'));
+  await act(() => router.navigate('/workflows/edit/demo/'));
+  await user.click(await screen.findByRole('radio', { name: 'YAML' }));
+  expect(((await editor()) as HTMLTextAreaElement).value).toContain('name: Nightly backup');
+  expect(screen.queryByText(/Restored your settings/)).not.toBeInTheDocument();
+});
+
+it('uses the standard draft exclusions and Preview masking for YAML containing credentials', async () => {
+  server.use(...definitionReads(() => backupWorkflow()));
+  const { user, router } = show('/workflows/edit/demo/');
+  await user.click(await screen.findByRole('radio', { name: 'YAML' }));
+  const source = await screen.findByRole('textbox', { name: 'Workflow YAML' });
+  fireEvent.change(source, { target: { value: 'name: Private\npassword: test-only-value\n' } });
+  expect(JSON.stringify(localStorage)).not.toContain('test-only-value');
+  await user.click(screen.getAllByRole('button', { name: 'Preview Changes' })[0]);
+  const diff = await screen.findByTestId('changes');
+  expect(diff).toHaveTextContent('******');
+  expect(diff).not.toHaveTextContent('test-only-value');
+  await user.keyboard('{Escape}');
+  await act(() => router.navigate('/workflows'));
+  await act(() => router.navigate('/workflows/edit/demo/'));
+  expect(await screen.findByRole('radio', { name: 'Visual' })).toBeChecked();
+  expect(screen.queryByText(/Restored your settings/)).not.toBeInTheDocument();
+});
+
+it('restores a valid YAML draft on Add and transfers it to Visual without discarding changes', async () => {
+  server.use(scriptCatalog('script', 'Smoke test'));
+  const { user, router } = show('/workflows/add');
+  await user.click(await screen.findByRole('radio', { name: 'YAML' }));
+  const content = 'name: Script checks\nsteps:\n  - script: Smoke test\n';
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Workflow YAML' }), { target: { value: content } });
+  await act(() => router.navigate('/workflows'));
+  await act(() => router.navigate('/workflows/add'));
+  expect(await screen.findByRole('textbox', { name: 'Workflow YAML' })).toHaveValue(content);
+  const visual = screen.getByRole('radio', { name: 'Visual' });
+  await waitFor(() => expect(visual).toBeEnabled());
+  expect(screen.queryByRole('button', { name: 'Review errors' })).not.toBeInTheDocument();
+  await user.click(visual);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Script checks');
+  expect(screen.getByText('1 / 32 steps')).toBeVisible();
+  expect(saveButton()).toBeEnabled();
+  await act(() => router.navigate('/workflows'));
+  await act(() => router.navigate('/workflows/add'));
+  expect(await screen.findByText(/Restored your settings/)).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Script checks');
+  expect(screen.getByRole('radio', { name: 'Visual' })).toBeChecked();
+});
+
 it('keeps unapplied YAML out of saves and applies the edited graph, metadata and Script event in one revision', async () => {
   let saved: WorkflowDefinitionView | undefined;
   const workflow = backupWorkflow(1, 'Nightly backup', 'nightly');
@@ -1150,10 +1350,15 @@ it('keeps unapplied YAML out of saves and applies the edited graph, metadata and
   const source = await screen.findByRole('textbox', { name: 'Workflow YAML' });
   fireEvent.change(source, { target: { value: 'name: Incomplete' } });
   expect(screen.getByRole('button', { name: 'Apply YAML' })).toBeDisabled();
+  expect(screen.queryByText(/Apply YAML changes or discard/)).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Review errors' })[0]).toBeVisible();
+  expect(screen.queryByText(/Include 1–32 steps/)).not.toBeInTheDocument();
   expect(saveButton()).toBeDisabled();
+  expect(saveButton()).toHaveAttribute('aria-description', 'Fix the YAML errors before saving.');
   expect(screen.getByRole('tab', { name: 'History' })).toBeDisabled();
-  await user.click(screen.getByRole('radio', { name: 'Visual' }));
-  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('radio', { name: 'Visual' })).toBeDisabled();
+  await user.click(screen.getAllByRole('button', { name: 'Review errors' })[0]);
+  expect(source).toHaveFocus();
   expect(source).toHaveValue('name: Incomplete');
   let refresh!: () => void;
   const waiting = new Promise<void>((resolve) => {
@@ -1178,6 +1383,8 @@ it('keeps unapplied YAML out of saves and applies the edited graph, metadata and
     },
   });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Apply YAML' })).toBeEnabled());
+  expect(saveButton()).toBeDisabled();
+  expect(screen.queryByText(/Review errors/)).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Apply YAML' }));
   expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('On failure');
   expect(saved).toBeUndefined();
@@ -1248,7 +1455,7 @@ it('stops live output when access is revoked and never falls back to the full hi
   revoked = true;
   act(() => fake.emit('WorkflowRunsChanged', 'WorkflowRun'));
   await waitFor(() => expect(fake.listenerCount('OperationLogsUpdated')).toBe(0));
-  expect(screen.queryByText('Run details')).not.toBeInTheDocument();
+  expect(screen.queryByRole('tab', { name: 'Execution' })).not.toBeInTheDocument();
   expect(lookups).toEqual(['run', 'run']);
 });
 
@@ -1307,7 +1514,7 @@ it('keeps the selected run open if an earlier manual start finishes in the backg
   await user.click(await selectTargets(user));
   expect(await screen.findByRole('button', { name: 'Starting…' })).toBeDisabled();
   await act(() => router.navigate('/workflows?run=previous'));
-  expect(await screen.findByText('Run details')).toBeVisible();
+  expect(await screen.findByRole('tab', { name: 'Execution' })).toBeVisible();
   release();
   await waitFor(() =>
     expect(queryClient.getQueryData<{ data: WorkflowRunView[] }>(['listWorkflowRuns', {}])?.data[0]?.id).toBe('run'),
@@ -1327,7 +1534,7 @@ it('merges a committed run into a pending exact read without downloading the rec
       return HttpResponse.json([run]);
     }),
   );
-  show('/workflows?run=run');
+  const { user } = show('/workflows?run=run');
   await waitFor(() => {
     expect(reads).toBe(1);
     expect(fake.listenerCount('WorkflowRunUpdated')).toBe(1);
@@ -1335,12 +1542,13 @@ it('merges a committed run into a pending exact read without downloading the rec
   const finished = { ...run, status: 'Cancelled', cancelRequested: true, finishedAt: '2026-12-31T12:05:00Z' };
   act(() => fake.emit('WorkflowRunUpdated', finished));
   release();
-  expect(await screen.findByText('Run details')).toBeVisible();
+  expect(await screen.findByRole('tab', { name: 'Execution' })).toBeVisible();
   expect(screen.queryByText('Your recent runs')).not.toBeInTheDocument();
   expect(within(screen.getByRole('list', { name: 'Workflow steps' })).getByText('Cancelled')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
   act(() => fake.emit('WorkflowRunUpdated', run));
   expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
+  await openTechnicalDetails(user);
   act(() => fake.emit('WorkflowRunUpdated', { ...finished, alertStatus: 'Created', alertEventId: 'event' }));
   expect(await screen.findByText('Alert created')).toBeVisible();
   expect(reads).toBe(1);
@@ -1464,7 +1672,14 @@ it('loads the selected workflow runs across revisions and merges only matching l
     name: 'Nightly',
     nodes: [{ kind: 'Script', scriptId: 'test' }],
   };
-  const earlier = { ...run, id: 'previous', status: 'Succeeded', definition: { ...definition, version: 1 } };
+  const earlier = {
+    ...run,
+    id: 'previous',
+    status: 'Succeeded',
+    trigger: 'Event',
+    definition: { ...definition, version: 1 },
+    steps: [{ id: 'a', status: 'Succeeded' }],
+  };
   let reads = 0;
   server.use(
     ...definitionReads(() => definition),
@@ -1476,17 +1691,71 @@ it('loads the selected workflow runs across revisions and merges only matching l
     }),
   );
   show('/workflows/edit/nightly/#runs');
-  expect(await screen.findByRole('link', { name: /Succeeded.*Revision 1/ })).toHaveAttribute(
-    'href',
-    '/workflows?run=previous',
-  );
-  act(() => fake.emit('WorkflowRunUpdated', { ...run, definition }));
-  expect(await screen.findByRole('link', { name: /Running.*Revision 3/ })).toBeVisible();
+  const previous = await screen.findByRole('link', { name: /View succeeded run/ });
+  expect(previous).toHaveAttribute('href', '/workflows?run=previous');
+  const previousRow = within(previous.closest('tr')!);
+  expect(previousRow.getByText('Script event')).toBeVisible();
+  expect(previousRow.getByText('1/1 succeeded')).toBeVisible();
+  expect(previousRow.getByText('—')).toBeVisible();
+  expect(screen.queryByText(/Revision \d/)).not.toBeInTheDocument();
+  const active = { ...run, definition, steps: [{ id: 'a', status: 'Running' }] };
+  act(() => fake.emit('WorkflowRunUpdated', active));
+  const current = await screen.findByRole('link', { name: /View running run/ });
+  expect(current).toHaveTextContent('Step 1 · Run Script');
+  expect(current).toHaveAttribute('href', '/workflows?run=run');
+  act(() => fake.emit('WorkflowRunUpdated', { ...active, cancelRequested: true }));
+  expect(await screen.findByRole('link', { name: /View cancelling run/ })).toBeVisible();
   act(() =>
     fake.emit('WorkflowRunUpdated', { ...run, id: 'other', definition: { ...definition, id: 'other', version: 6 } }),
   );
-  expect(screen.queryByText('Revision 6')).not.toBeInTheDocument();
+  expect(screen.getAllByRole('link', { name: /View .* run,/ })).toHaveLength(2);
   expect(reads).toBe(1);
+});
+
+it('shows parallel progress and the failed step from the run snapshot', async () => {
+  const definition: WorkflowDefinitionView = {
+    id: 'nightly',
+    version: 2,
+    name: 'Nightly',
+    nodes: [{ kind: 'Delay', seconds: 10 }],
+  };
+  const active = {
+    ...run,
+    trigger: 'Schedule',
+    definition: {
+      ...definition,
+      version: 1,
+      nodes: [{ kind: 'Backup' }, { kind: 'Deploy' }, { kind: 'Health' }, { kind: 'Delay', seconds: 10 }],
+    },
+    steps: [
+      { id: 'a', status: 'Succeeded' },
+      { id: 'b', status: 'Succeeded' },
+      { id: 'c', status: 'Running' },
+      { id: 'd', status: 'Running' },
+    ],
+  };
+  server.use(
+    ...definitionReads(() => definition),
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([active])),
+  );
+  show('/workflows/edit/nightly/#runs');
+  const link = await screen.findByRole('link', { name: /View running run/ });
+  expect(link).toHaveTextContent('2 steps running');
+  expect(within(link.closest('tr')!).getByText('Schedule')).toBeVisible();
+  act(() =>
+    fake.emit('WorkflowRunUpdated', {
+      ...active,
+      status: 'Failed',
+      finishedAt: '2026-12-31T12:00:20Z',
+      steps: [...active.steps.slice(0, 2), { id: 'c', status: 'Failed' }, { id: 'd', status: 'Skipped' }],
+    }),
+  );
+  const failed = await screen.findByRole('link', { name: /View failed run/ });
+  expect(failed).toHaveTextContent('Step 3 · Check health');
+  const row = within(failed.closest('tr')!);
+  expect(row.getByText('2/4 succeeded')).toBeVisible();
+  expect(row.getByText(/1 skipped/)).toBeVisible();
+  expect(row.getByText('20s')).toBeVisible();
 });
 
 it('saves header edits and tags against the displayed revision and scopes History to that workflow', async () => {
@@ -1610,4 +1879,242 @@ it('requires every selected tag in the workflow resource list', async () => {
   expect(screen.queryByRole('link', { name: 'One tag' })).toBeNull();
   expect(screen.getByRole('checkbox', { name: 'Select Workflow' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Open menu' })).toBeVisible();
+});
+
+it('opens a selected step, shows its saved YAML and confirms the current saved workflow before running again', async () => {
+  const latest = backupWorkflow(4, 'Updated workflow');
+  const old = {
+    ...run,
+    status: 'Succeeded',
+    finishedAt: run.startedAt,
+    definition: backupWorkflow(2),
+    steps: [{ id: 'backup', status: 'Succeeded' }],
+  };
+  const submit = vi.fn();
+  server.use(
+    ...definitionReads(() => latest),
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([old])),
+    http.post('*/api/v1/workflows/runs', async ({ request }) => {
+      submit(await request.json());
+      return HttpResponse.json({ ...run, definition: latest });
+    }),
+  );
+  const { user } = show('/workflows?run=run&step=1');
+  expect(await screen.findByText('Backup output')).toBeVisible();
+  await user.click(screen.getByRole('tab', { name: 'Graph' }));
+  const graph = within(await screen.findByLabelText('Workflow run graph'));
+  expect(graph.queryByRole('link', { name: 'React Flow attribution' })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('tab', { name: 'YAML' }));
+  expect(await screen.findByLabelText('Executed workflow YAML')).toHaveTextContent('name: Maintenance');
+  await user.click(screen.getByRole('tab', { name: 'Execution' }));
+  expect(screen.getByRole('heading', { name: 'Maintenance' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: /Open workflow/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Copy run link' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Run actions' }));
+  const workflow = await screen.findByRole('menuitem', { name: 'Open workflow in new tab' });
+  expect(workflow).toHaveAttribute('href', '/workflows/edit/demo/#runs');
+  expect(workflow).toHaveAttribute('target', '_blank');
+  await user.click(screen.getByRole('menuitem', { name: 'Technical details' }));
+  expect(await screen.findByRole('link', { name: 'View backup' })).toHaveAttribute('target', '_blank');
+  expect(screen.getByRole('link', { name: 'View backup' })).toHaveAttribute(
+    'href',
+    '/backup-policies/edit/policy/?runId=child#runs',
+  );
+  await user.click(await screen.findByRole('button', { name: 'Run again' }));
+  expect(await screen.findByText('The workflow has changed since this run.')).toBeVisible();
+  expect(submit).not.toHaveBeenCalled();
+  const confirm = screen.getByRole('button', { name: 'Run workflow' });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  await user.click(confirm);
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ workflow: { id: 'demo', version: 4 }, stackVersion: 7, backupPolicyVersion: 4 }),
+    ),
+  );
+});
+
+it('downloads a finished run in step order and rejects output for a different child', async () => {
+  const save = vi.spyOn(files, 'downloadText').mockImplementation(() => {});
+  const old = {
+    ...run,
+    status: 'Succeeded',
+    finishedAt: run.startedAt,
+    definition: {
+      ...backupWorkflow(),
+      nodes: [{ kind: 'Backup' }, { kind: 'Script', scriptId: 'test' }, { kind: 'Deploy' }],
+    },
+    nodeOperations: { 1: 'script-run' },
+    steps: ['backup', 'script', 'deploy'].map((id) => ({ id, status: 'Succeeded' })),
+  };
+  let wrongChild = false;
+  const read = vi.fn();
+  server.use(
+    scriptCatalog('test', 'Test'),
+    ...definitionReads(() => old.definition as WorkflowDefinitionView),
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([old])),
+    http.get('*/api/v1/scripts/test/runs/script-run/logs', () => {
+      read();
+      return HttpResponse.json({ runId: wrongChild ? 'other' : 'script-run', logs: 'Script output' });
+    }),
+    http.get('*/api/v1/operations/stack-stack-42/logs', () =>
+      HttpResponse.json({ id: 'stack-stack-42', entries: [], expired: true, hasMore: false }),
+    ),
+  );
+  try {
+    const { user } = show('/workflows?run=run&step=1');
+    await screen.findByText('Backup output');
+    expect(read).not.toHaveBeenCalled();
+    const download = async () => {
+      await user.click(screen.getByRole('button', { name: 'Run actions' }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Download all logs' }));
+    };
+    await download();
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith(
+        'workflow-run.log',
+        expect.stringMatching(/Backup output[\s\S]*Script output[\s\S]*Saved logs expired/),
+      ),
+    );
+    wrongChild = true;
+    await download();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole('button', { name: 'Run actions' }));
+    await screen.findByRole('menuitem', { name: 'Download all logs' });
+    expect(save).toHaveBeenCalledTimes(1);
+  } finally {
+    save.mockRestore();
+  }
+});
+
+it('opens a successful run in a top sheet and fetches only selected output', async () => {
+  const reads = vi.fn();
+  const finishedAt = '2026-12-31T12:00:20Z';
+  const mid = '2026-12-31T12:00:10Z';
+  server.use(
+    http.get('*/api/v1/workflows/runs', () =>
+      HttpResponse.json([
+        {
+          ...run,
+          status: 'Succeeded',
+          step: 'Health',
+          finishedAt,
+          healthyAt: finishedAt,
+          releaseId: 'release',
+          steps: [
+            { id: 'backup', status: 'Succeeded', startedAt: run.startedAt, finishedAt: mid },
+            { id: 'deploy', status: 'Succeeded', startedAt: mid, finishedAt: '2026-12-31T12:00:15Z' },
+            { id: 'health', status: 'Succeeded', startedAt: '2026-12-31T12:00:15Z', finishedAt },
+          ],
+        },
+      ]),
+    ),
+    http.get('*/api/v1/backupRuns/child/logs', () => {
+      reads();
+      return HttpResponse.json({ runId: 'child', logs: 'First line\nSaved snapshot' });
+    }),
+  );
+  const { user, router } = show('/workflows?run=run');
+  const sheet = within(await screen.findByRole('dialog', { name: 'Back up and deploy' }));
+  expect(sheet.getByText('3/3 steps').parentElement).toHaveTextContent(/Manual · .* · 20s · 3\/3 steps/);
+  expect(sheet.queryByText('Started')).not.toBeInTheDocument();
+  expect(sheet.queryByText('Duration')).not.toBeInTheDocument();
+  expect(sheet.queryByText(/deployed and verified/)).not.toBeInTheDocument();
+  expect(within(sheet.getByRole('region', { name: 'Step details' })).queryByText('Succeeded')).not.toBeInTheDocument();
+  const list = within(screen.getByRole('list', { name: 'Workflow steps' }));
+  expect(screen.getByRole('dialog')).toHaveClass('top-0');
+  expect(list.getByRole('button', { name: /Back up.*10s/ })).toBeVisible();
+  expect(screen.queryByRole('tab', { name: 'Results' })).not.toBeInTheDocument();
+  expect(reads).not.toHaveBeenCalled();
+  await user.click(list.getByRole('button', { name: /Check health/ }));
+  expect(await screen.findByText('Fresh health checks verified.')).toBeVisible();
+  expect(reads).not.toHaveBeenCalled();
+  await user.click(list.getByRole('button', { name: /Back up/ }));
+  const details = within(screen.getByRole('region', { name: 'Step details' }));
+  expect(await details.findByText('Saved snapshot')).toBeVisible();
+  expect(reads).toHaveBeenCalledTimes(1);
+  expect(list.getByRole('button', { name: /Back up/, pressed: true })).toBeVisible();
+  await user.click(details.getByRole('button', { name: 'Copy link to line 2' }));
+  const link = new URL(await navigator.clipboard.readText());
+  expect(link.pathname + link.search).toBe('/workflows?run=run&step=1&line=2');
+  await act(() => router.navigate(link.pathname + link.search));
+  const linked = await screen.findByText('Saved snapshot');
+  expect(linked.closest('[data-index]')).toHaveClass('bg-primary/10');
+  expect(screen.queryByText('Fresh health checks verified.')).not.toBeInTheDocument();
+});
+
+it('reports a deployed Stack when health fails and jumps to the failure from a pinned step', async () => {
+  const checking = {
+    ...run,
+    step: 'Health',
+    releaseId: 'release',
+    steps: [
+      { id: 'backup', status: 'Succeeded' },
+      { id: 'deploy', status: 'Succeeded' },
+      { id: 'health', status: 'Running' },
+    ],
+  };
+  server.use(http.get('*/api/v1/workflows/runs', () => HttpResponse.json([checking])));
+  const { user } = show('/workflows?run=run');
+  const list = within(await screen.findByRole('list', { name: 'Workflow steps' }));
+  const health = list.getByRole('button', { name: /Check health/ });
+  expect(health).toHaveAttribute('aria-pressed', 'true');
+  await user.click(list.getByRole('button', { name: /Deploy Stack/ }));
+  expect(screen.queryByRole('link', { name: 'View releases' })).not.toBeInTheDocument();
+  await openTechnicalDetails(user);
+  const releases = screen.getByRole('link', { name: 'View releases' });
+  expect(releases).toHaveAttribute('href', '/stacks/edit/stack/#releases');
+  expect(releases).toHaveAttribute('target', '_blank');
+  act(() =>
+    fake.emit('WorkflowRunUpdated', {
+      ...checking,
+      status: 'Failed',
+      failedStep: 'Health',
+      steps: [...checking.steps.slice(0, 2), { id: 'health', status: 'Failed', reason: 'Health check timed out.' }],
+    }),
+  );
+  expect(await screen.findByText(/Failed step/)).toBeVisible();
+  expect(screen.getByText(/Stack deployed/)).toBeVisible();
+  expect(health).toHaveAttribute('aria-pressed', 'false');
+  await user.click(screen.getByRole('button', { name: '3. Check health' }));
+  expect(health).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByText('Health check timed out.')).toBeVisible();
+});
+
+it('resolves a linked deployment line against the full log instead of numbering the latest page', async () => {
+  const full = vi.fn();
+  const entries = ['Preparing Stack', 'Starting service', 'Stack ready'].map((message, index) => ({
+    message,
+    sequence: index + 1,
+    createdAt: run.startedAt,
+    kind: index === 2 ? 'terminal' : 'log',
+  }));
+  server.use(
+    http.get('*/api/v1/workflows/runs', () =>
+      HttpResponse.json([
+        {
+          ...run,
+          status: 'Succeeded',
+          step: 'Health',
+          healthyAt: run.startedAt,
+          finishedAt: run.startedAt,
+        },
+      ]),
+    ),
+    http.get('*/api/v1/operations/:id/logs', ({ request }) => {
+      const all = new URL(request.url).searchParams.has('all');
+      if (all) full();
+      return HttpResponse.json({
+        id: run.operationId,
+        entries: all ? entries : entries.slice(-1),
+        hasMore: !all,
+        expired: false,
+      });
+    }),
+  );
+  show('/workflows?run=run&step=2&line=1');
+  await waitFor(() => expect(full).toHaveBeenCalledTimes(1));
+  const first = await screen.findByText('Preparing Stack');
+  expect(first.closest('[data-index]')).toHaveClass('bg-primary/10');
+  expect(screen.getByText('Stack ready').closest('[data-index]')).not.toHaveClass('bg-primary/10');
+  expect(full).toHaveBeenCalledTimes(1);
 });

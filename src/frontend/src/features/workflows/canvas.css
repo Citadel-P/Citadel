@@ -30,3 +30,15 @@
 .workflow-designer .react-flow__handle:not(.connectable) {
   background: var(--muted-foreground);
 }
+.workflow-designer .react-flow__handle.connectable {
+  opacity: 0.45;
+  transition: opacity 120ms;
+}
+.workflow-designer .react-flow__node:is(:hover, :focus-within, .selected) .react-flow__handle,
+.workflow-designer .react-flow__handle.connectingto,
+.workflow-designer .react-flow__handle.connectingfrom {
+  opacity: 1;
+}
+.workflow-designer .react-flow__controls {
+  box-shadow: var(--shadow-xs);
+}
