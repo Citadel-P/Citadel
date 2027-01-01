@@ -1,4 +1,4 @@
-import type { ScriptInputContract } from '@/api/generated/api.types';
+import type { ScriptAnalysis, ScriptInputContract } from '@/api/generated/api.types';
 import { parameterTypes, parameterValueError } from '@/lib/parameters';
 
 export const parameterLimit = 16;
@@ -7,9 +7,19 @@ const reserved = ['constructor', 'prototype'];
 
 // Keep editable rows in FormBuilder so incomplete or duplicate names survive
 // draft restore and cannot overwrite a neighboring field before validation.
-export type Parameter = { name: string; type: string; inferred?: 'code' | 'default' };
-export function parameters(map?: Record<string, string>) {
-  return Object.entries(map ?? {}).map(([name, type]) => ({ name, type }));
+export type Parameter = { name: string; type: string; inferred?: 'code' | 'default' | 'saved' };
+export function isDraftInput(row: Parameter) {
+  return row.inferred === 'code' || row.inferred === 'default';
+}
+
+export function parameters(map?: Record<string, string>, analysis?: ScriptAnalysis | null): Parameter[] {
+  // The saved contract has no origin flag. Only follow the code when its
+  // complete analysis accounts for both the declared name and type.
+  return Object.entries(map ?? {}).map(([name, type]) =>
+    analysis && !analysis.truncated && analysis.inferredInputs?.[name] === type
+      ? { name, type, inferred: 'saved' }
+      : { name, type },
+  );
 }
 
 export function toContract({ inputs }: { inputs: Parameter[] }): ScriptInputContract {

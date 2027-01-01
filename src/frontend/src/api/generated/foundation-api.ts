@@ -514,6 +514,13 @@ export const workflowOutputFields = {
     "snapshotCount": "number",
     "snapshotIds": "string[]"
   },
+  "Build": {
+    "buildRunId": "string",
+    "commitSha": "string",
+    "image": "string",
+    "imageDigest": "string",
+    "imageReferences": "string[]"
+  },
   "Delay": {
     "seconds": "number"
   },

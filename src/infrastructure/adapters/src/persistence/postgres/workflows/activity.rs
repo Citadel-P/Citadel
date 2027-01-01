@@ -54,6 +54,9 @@ pub(super) async fn snapshot(
                 Node::Script { script_id } => {
                     keys.insert(("Script", script_id));
                 }
+                Node::Build { build_project_id } => {
+                    keys.insert(("Build", build_project_id));
+                }
                 Node::Deployment { deployment_id } => {
                     keys.insert(("Deployment", deployment_id));
                 }
@@ -66,6 +69,7 @@ pub(super) async fn snapshot(
         "SELECT kind,id,CASE kind
             WHEN 'Stack' THEN (SELECT name FROM stacks WHERE id=r.id)
             WHEN 'BackupPolicy' THEN (SELECT name FROM backuppolicies WHERE id=r.id)
+            WHEN 'Build' THEN (SELECT name FROM buildprojects WHERE id=r.id)
             WHEN 'Deployment' THEN (SELECT name FROM deployments WHERE id=r.id)
             WHEN 'Script' THEN (SELECT name FROM scripts WHERE id=r.id)
             WHEN 'AlertRule' THEN (SELECT name FROM alertrules WHERE id=r.id)

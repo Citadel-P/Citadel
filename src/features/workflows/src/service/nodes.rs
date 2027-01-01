@@ -53,6 +53,14 @@ impl WorkflowService {
                     ),
                 }
             }
+            NodeTarget::Build(id) => {
+                match self.builds.queue_workflow(run.actor, id, version, key).await {
+                    Ok(()) => return Ok(Transition::Committed),
+                    Err(citadel_builds::BuildError::Storage(e)) => return Err(Error::Storage(e)),
+                    Err(citadel_builds::BuildError::LicenseRequired(_)) => run.block("This Build Pool requires Elastic Build Execution."),
+                    Err(_) => run.block("Build could not start. Check whether the project changed, is disabled or already has an active run."),
+                }
+            }
             NodeTarget::Script(script_id) => {
                 match self
                     .scripts
@@ -97,6 +105,12 @@ impl WorkflowService {
             .and_then(Node::target)
             .ok_or(Error::NotFound)?;
         let result = match target {
+            NodeTarget::Build(id) => {
+                let child = child.parse().map_err(|_| Error::NotFound)?;
+                self.store
+                    .build_result(run.actor, run.id, id, child)
+                    .await?
+            }
             NodeTarget::StackAction(stack_id, action) => self
                 .store
                 .stack_state_status(run.actor, run.id, run.cursor, stack_id, child)
@@ -130,6 +144,7 @@ impl WorkflowService {
                 NodeTarget::StackAction(..) => {
                     "Stack state change failed. Check Stack History and the current container states."
                 }
+                NodeTarget::Build(_) => "Build did not succeed. Review the Build Run logs.",
                 NodeTarget::Script(_) => "Script failed. Review the Script run and exit code.",
                 NodeTarget::Deployment(_) => "Deployment failed. Review the operation logs.",
             }),
@@ -144,6 +159,11 @@ impl WorkflowService {
             NodeTarget::StackAction(id, _) => self
                 .identity
                 .require_resource::<citadel_stacks::permissions::ChangeStackState>(p, id)
+                .await
+                .map_err(access)?,
+            NodeTarget::Build(id) => self
+                .identity
+                .require_resource::<citadel_builds::permissions::QueueBuildRun>(p, id)
                 .await
                 .map_err(access)?,
             NodeTarget::Script(script_id) => self
@@ -198,6 +218,22 @@ impl WorkflowService {
                 continue;
             }
             let version = match target {
+                NodeTarget::Build(id) => {
+                    self.builds
+                        .workflow_project(id)
+                        .await
+                        .map_err(|error| match error {
+                            citadel_builds::BuildError::Storage(e) => Error::Storage(e),
+                            citadel_builds::BuildError::LicenseRequired(_) => {
+                                Error::Invalid("This Build Pool requires Elastic Build Execution.")
+                            }
+                            citadel_builds::BuildError::NotFound => Error::NotFound,
+                            _ => Error::Invalid(
+                                "Choose an enabled Build Project with an available builder.",
+                            ),
+                        })?
+                        .row_version
+                }
                 NodeTarget::StackAction(id, _) => {
                     let stack = self
                         .stacks

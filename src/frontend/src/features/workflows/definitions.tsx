@@ -65,7 +65,11 @@ export function useCommitDefinition() {
 }
 
 type MembershipTarget =
-  { stackId: string } | { deploymentId: string } | { scriptId: string } | { backupPolicyId: string };
+  | { stackId: string }
+  | { deploymentId: string }
+  | { buildProjectId: string }
+  | { scriptId: string }
+  | { backupPolicyId: string };
 
 export function WorkflowMembership(target: MembershipTarget) {
   useDefinitionChanges(true);

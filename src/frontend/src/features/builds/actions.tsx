@@ -7,7 +7,6 @@ import { Play } from 'lucide-react';
 import { Operations } from '@/lib/operations';
 import { useContext, useRef } from 'react';
 import { useNavigate } from 'react-router';
-import { toast } from 'sonner';
 import { isBuildProjectActive } from './build-run-state';
 
 const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
@@ -23,7 +22,7 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
     type: 'command',
     emphasized: true,
     icon: Play,
-    requiredCapabilities: ['canExecute'],
+    requiredCapabilities: ['canRead', 'canApply'],
     useHandler: ({ resources, title }) => {
       const { selected, multiSelect } = singleSelection(resources);
       const operations = useContext(Operations);
@@ -56,7 +55,6 @@ const { dropdown, group, info } = createActionsBuilder<AuthorizedProject>()
               data: { trigger: QueueBuildTrigger.Manual },
             } as any);
             if (!operations) navigate(`/builds/edit/${selected.id}?runId=${queuedRun.data.id}#runs`);
-            toast.success(`Build run queued for "${selected.name}"`);
           } finally {
             startPendingRef.current = false;
           }

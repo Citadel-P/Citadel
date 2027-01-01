@@ -1,7 +1,5 @@
 import { WorkflowRunAnchor } from '@/components/custom/sheet-link-actions';
-import { useState, useEffect } from 'react';
 import { useMutate } from '@/lib/hooks';
-import { formatRunDuration } from '@/lib/date-time';
 import { StateBadge } from '@/components/custom/state-badge';
 import { useWorkflowTargets, useNodeTargets } from './targets';
 import { WorkflowMembership } from './definitions';
@@ -29,17 +27,6 @@ export function ActiveStackWorkflow({ stackId }: { stackId: string }) {
 
 export function RunStatus({ value }: { value: string }) {
   return <StateBadge kind="run" value={value} />;
-}
-
-export function Elapsed({ start, end }: { start: string; end?: string | null }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (end) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [end]);
-  const ms = (end ? Date.parse(end) : now) - Date.parse(start);
-  return <span className="tabular-nums">{Number.isFinite(ms) ? formatRunDuration(Math.max(0, ms)) : '—'}</span>;
 }
 
 export function useRunLabels(run: WorkflowRunView) {

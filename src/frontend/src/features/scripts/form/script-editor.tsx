@@ -27,12 +27,13 @@ function locations(references: ScriptReference[] | undefined, output: boolean) {
 
 type Props = InputSettings & {
   code: string;
+  inputSession: string;
   onCode: (value: string) => void;
   detected: Detection;
   saved?: Record<string, string>;
 };
 
-export function ScriptEditor({ code, onCode, detected, saved, ...settings }: Props) {
+export function ScriptEditor({ code, inputSession, onCode, detected, saved, ...settings }: Props) {
   const [expanded, setExpanded] = useState(false);
   const [editor, setEditor] = useState<Monaco.IStandaloneCodeEditor>();
   const { inputs, disabled } = settings;
@@ -42,7 +43,7 @@ export function ScriptEditor({ code, onCode, detected, saved, ...settings }: Pro
   const outputLines = useMemo(() => locations(refs, true), [refs]);
   const names = [...new Set([...outputLines.keys(), ...Object.keys(outputs ?? {})])];
   const changes =
-    !issue && !analysis?.issue && outputs
+    code.trim() && !issue && !analysis?.issue && outputs
       ? Object.entries(saved ?? {}).filter(([key, type]) => outputs[key] !== type)
       : [];
   const diagnostic = issue?.match(/^Line (\d+) · (.+)$/);
@@ -120,10 +121,11 @@ export function ScriptEditor({ code, onCode, detected, saved, ...settings }: Pro
         </p>
       )}
       <Parameters
+        key={inputSession}
         {...settings}
         locations={inputLines}
         hints={analysis?.inferredInputs}
-        canInfer={!analysis?.truncated && !detected.pending && (!code.includes('args') || !!analysis)}
+        canInfer={!analysis?.truncated && (!!analysis || (!detected.pending && !code.includes('args')))}
         goTo={goTo}
       />
       <ReferenceSection

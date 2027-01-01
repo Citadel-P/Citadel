@@ -2622,7 +2622,7 @@ it('links Stack lifecycle targets from realtime run snapshots even without a bac
   await waitFor(() => expect(screen.queryByRole('link', { name: 'View active workflow' })).not.toBeInTheDocument());
 });
 
-it.each([{ scriptId: 'source' }, { backupPolicyId: 'policy' }])(
+it.each([{ scriptId: 'source' }, { backupPolicyId: 'policy' }, { buildProjectId: 'project' }])(
   'queries linked workflows only for the target %o',
   async (target) => {
     const requests: string[] = [];
@@ -2639,3 +2639,127 @@ it.each([{ scriptId: 'source' }, { backupPolicyId: 'policy' }])(
     expect(requests).toEqual(['?' + key + '=' + id]);
   },
 );
+
+it('allows manual Platform builds and Script bindings in Community while protecting Build Pools', async () => {
+  let reads = 0;
+  server.use(
+    http.get('*/api/v1/license/entitlements', () => HttpResponse.json({ capabilities: [] })),
+    http.get('*/api/v1/scripts', () =>
+      HttpResponse.json({
+        scripts: [
+          {
+            id: 'verify',
+            name: 'verify-build',
+            enabled: true,
+            capabilities: { canExecute: true },
+            contract: {
+              inputs: { image: 'string', commitSha: 'string', buildRunId: 'string', imageReferences: 'string[]' },
+              outputs: {},
+            },
+          },
+        ],
+      }),
+    ),
+    http.get('*/api/v1/buildProjects', () => {
+      reads++;
+      return HttpResponse.json({
+        projects: [
+          {
+            id: 'app',
+            name: 'Application',
+            builderKind: 'Platform',
+            enabled: true,
+            capabilities: { canApply: true, canExecute: false },
+          },
+          {
+            id: 'pool',
+            name: 'Pooled',
+            builderKind: 'BuildAgentPool',
+            enabled: true,
+            capabilities: { canApply: true },
+          },
+          { id: 'disabled', name: 'Disabled', enabled: false, capabilities: { canApply: true, canExecute: false } },
+          { id: 'denied', name: 'Read only', enabled: true, capabilities: { canApply: false, canExecute: true } },
+        ],
+      });
+    }),
+  );
+  const { user } = show('/workflows?workflow=new');
+  await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Build-app');
+  expect(reads).toBe(0);
+  await addStep(user, 'Run Build');
+  await user.click(await screen.findByRole('combobox', { name: 'Build Project' }));
+  const pool = await screen.findByRole('option', { name: 'Pooled' });
+  expect(screen.queryByRole('option', { name: 'Read only' })).toBeNull();
+  expect(screen.queryByRole('option', { name: 'Disabled' })).toBeNull();
+  await user.click(pool);
+  expect((await screen.findAllByText(/requires Elastic Build Execution/)).length).toBeGreaterThan(0);
+  expect(saveButton()).toBeDisabled();
+  await user.click(screen.getByRole('combobox', { name: 'Build Project' }));
+  await user.click(await screen.findByRole('option', { name: 'Application' }));
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  expect(reads).toBeGreaterThan(0);
+  await addStep(user, 'Run Script');
+  await user.click(await screen.findByRole('combobox', { name: 'Script' }));
+  await user.click(await screen.findByRole('option', { name: 'verify-build' }));
+  expect(screen.getAllByText('Auto-linked')).toHaveLength(4);
+  expect(saveButton()).toBeEnabled();
+});
+
+it('streams the exact build and reloads the persisted tail and artifacts on completion', async () => {
+  let done = false;
+  server.use(
+    http.get('*/api/v1/buildProjects', () => HttpResponse.json({ projects: [] })),
+    http.get('*/api/v1/buildRuns/build-child/logs', () =>
+      HttpResponse.json({
+        runId: 'build-child',
+        logs: done
+          ? [
+              {
+                id: 'one',
+                buildRunId: 'build-child',
+                stream: 'stdout',
+                createdAt: run.startedAt,
+                message: 'Build finished',
+              },
+            ]
+          : [],
+      }),
+    ),
+    http.get('*/api/v1/workflows/runs', () =>
+      HttpResponse.json([
+        {
+          id: run.id,
+          status: done ? 'Succeeded' : 'Running',
+          step: 'Build',
+          snapshotIds: [],
+          startedAt: run.startedAt,
+          cursor: 0,
+          nodeOperations: { 0: 'build-child' },
+          steps: [
+            {
+              id: 'publish',
+              status: done ? 'Succeeded' : 'Running',
+              output: done ? { kind: 'Build', buildRunId: 'build-child', image: 'app:42' } : undefined,
+            },
+          ],
+          definition: { id: 'saved', name: 'Build-app', nodes: [{ kind: 'Build', buildProjectId: 'app' }] },
+        },
+      ]),
+    ),
+  );
+  show('/workflows?run=run');
+  await waitFor(() => expect(fake.listenerCount('BuildRunLogsAppended')).toBe(1));
+  const line = { id: 'one', stream: 'stdout', createdAt: run.startedAt };
+  act(() => {
+    fake.emit('BuildRunLogsAppended', 'other', [{ ...line, message: 'Different build' }]);
+    fake.emit('BuildRunLogsAppended', 'build-child', [{ ...line, message: 'Building image' }]);
+  });
+  expect(await screen.findByText(/Building image/)).toBeVisible();
+  expect(screen.queryByText(/Different build/)).toBeNull();
+  done = true;
+  act(() => fake.emit('WorkflowRunsChanged', 'WorkflowRun'));
+  expect(await screen.findByText(/Build finished/)).toBeVisible();
+  expect(fake.listenerCount('BuildRunLogsAppended')).toBe(0);
+  expect(screen.getByText(/app:42/)).toBeInTheDocument();
+});

@@ -203,14 +203,7 @@ async fn list_workflow_definitions(
     )?;
     let rows = result(
         s.workflows
-            .definitions(
-                actor,
-                &tags,
-                scope.stack_id,
-                scope.deployment_id,
-                scope.script_id,
-                scope.backup_policy_id,
-            )
+            .definitions(actor, &tags, result(scope.target(), &h)?)
             .await,
         &h,
     )?;

@@ -7,7 +7,15 @@ export default function RunYaml({ definition, expanded }: { definition: Workflow
   // Current catalog names and draft text may have changed since this run.
   const source = useMemo(
     () =>
-      workflowYaml(definition, { stacks: [], actionStacks: [], scripts: [], deployments: [], policies: [], rules: [] }),
+      workflowYaml(definition, {
+        stacks: [],
+        actionStacks: [],
+        scripts: [],
+        builds: [],
+        deployments: [],
+        policies: [],
+        rules: [],
+      }),
     [definition],
   );
   return (

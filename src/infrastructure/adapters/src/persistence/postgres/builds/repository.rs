@@ -56,7 +56,10 @@ impl BuildRepository for PostgresBuildRepository {
         ids: &'a [Uuid],
     ) -> BoxFuture<
         'a,
-        Result<std::collections::BTreeMap<Uuid, citadel_primitives::PermissionLevel>, BuildError>,
+        Result<
+            std::collections::BTreeMap<Uuid, citadel_primitives::EffectivePermission>,
+            BuildError,
+        >,
     > {
         self.project_permissions_impl(actor, ids)
     }
@@ -175,6 +178,15 @@ impl BuildRepository for PostgresBuildRepository {
         self.enqueue_impl(actor, id, trigger)
     }
 
+    fn enqueue_workflow(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        revision: i64,
+        step: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<BuildRun, BuildError>> {
+        self.enqueue_run(actor, id, "Workflow", Some(revision), None, Some(step))
+    }
     fn enqueue_webhook<'a>(
         &'a self,
         current: &'a BuildProject,

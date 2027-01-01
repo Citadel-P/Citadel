@@ -98,7 +98,14 @@ manual choice.
 The visual form seeds each new input from a source hint or, if absent, a
 valid JSON default. Editing a default never changes a declared type. An
 incomplete numeric default blocks saving. Ambiguous inputs require a type
-choice. Manual changes take precedence. Existing untyped Scripts require an
+choice. Manual changes take precedence. A saved input follows source edits
+only when complete analysis infers its declared type. The form removes
+orphaned detected inputs and their defaults together. Removed settings stay
+in memory for undo during the edit session and are excluded from the saved
+draft. Unreferenced manual declarations remain available for dynamic access.
+Deleting a declaration removes its default unless a remaining row uses the
+same name. Switching to free-form JSON preserves defaults. An empty editor
+suppresses output removal warnings. Existing untyped Scripts require an
 explicit choice to enable typed inputs. Monaco uses the active form's input types for TypeScript
 diagnostics and completions, retaining JSON types for undeclared fields.
 The editor disposes the input declarations on unmount. HTTP and realtime

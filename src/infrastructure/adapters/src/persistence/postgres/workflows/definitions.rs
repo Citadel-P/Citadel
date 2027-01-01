@@ -109,6 +109,7 @@ impl WorkflowDefinitions for PostgresWorkflows {
             if let Some(target) = target {
                 let (kind, id) = match target {
                     WorkflowTarget::Stack(id) => (ResourceType::Stack, id),
+                    WorkflowTarget::Build(id) => (ResourceType::Build, id),
                     WorkflowTarget::Deployment(id) => (ResourceType::Deployment, id),
                     WorkflowTarget::Script(id) => (ResourceType::Script, id),
                     WorkflowTarget::BackupPolicy(id) => (ResourceType::BackupPolicy, id),

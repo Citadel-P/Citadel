@@ -7,13 +7,12 @@ import type { WorkflowRunView } from '@/api/generated/api.types';
 import { DataTable } from '@/components/ui/data-table';
 import { runTriggerColumn } from '@/components/custom/run-columns';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
-import { Timestamp } from '@/components/custom/timestamp';
+import { Elapsed, Timestamp } from '@/components/custom/timestamp';
 import type { DateTimeFormatter } from '@/lib/date-time';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import SortableCell from '@/components/custom/sortable-cell';
 import { useRead } from '@/lib/hooks';
 import { progress, nodeTitle } from '../nodes';
-import { Elapsed } from '../runs';
 
 function runRow(run: WorkflowRunView) {
   const status = run.cancelRequested && run.status === 'Running' ? 'Cancelling' : run.status;

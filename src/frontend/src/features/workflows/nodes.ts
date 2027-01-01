@@ -60,7 +60,7 @@ type NodeSpec<K extends Kind> = {
   | {
       input: 'target';
       conflict: string;
-      catalog: 'scripts' | 'deployments';
+      catalog: 'scripts' | 'deployments' | 'builds';
       bindings?: true;
       label: string;
       allLabel: string;
@@ -132,6 +132,22 @@ export const registry = {
     unavailable: 'This Script is unavailable. Choose an enabled Script you can execute.',
     select: (scriptId) => ({ kind: 'Script', scriptId }),
   },
+  Build: {
+    group: 'Automation',
+    color: resourceColor('builds'),
+    title: 'Run Build',
+    Icon: CitadelIcons.Build,
+    initial: { kind: 'Build', buildProjectId: '' },
+    input: 'target',
+    yaml: 'build',
+    catalog: 'builds',
+    label: 'Build Project',
+    conflict: 'runs this Build Project',
+    allLabel: 'Enabled Build Projects',
+    help: 'Build the saved branch and wait for the result. The project controls publishing and automatic redeploys.',
+    unavailable: 'Choose an enabled Build Project you can queue.',
+    select: (buildProjectId) => ({ kind: 'Build', buildProjectId }),
+  },
   Deployment: {
     group: 'Workloads',
     color: resourceColor('deployments'),
@@ -175,6 +191,7 @@ export function nodeTarget(node: Node) {
       select: (stackId: string) => ({ ...node, stackId }),
     };
   if (node.kind === 'Script') return { spec: registry.Script, id: node.scriptId, select: registry.Script.select };
+  if (node.kind === 'Build') return { spec: registry.Build, id: node.buildProjectId, select: registry.Build.select };
   if (node.kind === 'Deployment')
     return { spec: registry.Deployment, id: node.deploymentId, select: registry.Deployment.select };
 }
@@ -284,7 +301,7 @@ export function stepIssues(
     if (node.kind === 'Delay') {
       if (!Number.isInteger(node.seconds) || node.seconds < 1 || node.seconds > maxDelay)
         return 'Enter a whole number between 1 and 86,400 seconds.';
-      if (onlyDelays) return 'Add a Stack action, backup, Script or Deployment.';
+      if (onlyDelays) return 'Add a Stack action, backup, Build, Script or Deployment.';
     }
     const target = nodeTarget(node);
     if (target) {
@@ -298,6 +315,7 @@ export function stepIssues(
         return 'Back up already protects this Stack. Choose a different Stack for this action.';
       const key = node.kind + ':' + id;
       const previous = repeated.get(key) ?? [];
+      if (node.kind === 'Build' && previous.length) return 'Choose a different Build Project for each Build step.';
       const concurrent = previous.find((i) => !parents.has(i));
       repeated.set(key, [...previous, index]);
       if (concurrent !== undefined) {

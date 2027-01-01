@@ -12,6 +12,8 @@ WITH candidates AS MATERIALIZED (
       AND NOT EXISTS (SELECT 1 FROM buildcompletionqueue q WHERE q.buildrunid=c.id)
       AND NOT EXISTS (SELECT 1 FROM buildprojects p WHERE p.currentrunid=c.id)
       AND NOT EXISTS (SELECT 1 FROM buildspecassignments ref WHERE ref.referenceid=c.id)
+      AND NOT EXISTS (SELECT FROM workflowstepclaims step JOIN workflowruns w ON w.id=step.runid
+                      WHERE step.kind='Build' AND step.operationid=c.id::text AND w.finishedat IS NULL)
     RETURNING r.id
 )
 SELECT (SELECT count(*) FROM removed) AS deleted, last.completedat, last.id

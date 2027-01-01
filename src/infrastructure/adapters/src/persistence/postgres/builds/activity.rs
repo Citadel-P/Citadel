@@ -38,7 +38,7 @@ pub(super) async fn record_project_activity(
         .map_err(storage)
 }
 
-pub(super) async fn record_run_activity(
+pub(super) async fn record_run_transition(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<(), BuildError> {
@@ -53,9 +53,24 @@ pub(super) async fn record_run_activity(
         .map_err(storage)?
         .parse()
         .map_err(storage)?;
-    let trigger = row.try_get("trigger").map_err(storage)?;
+    let trigger: String = row.try_get("trigger").map_err(storage)?;
     let started_at: Option<DateTime<Utc>> = row.try_get("startedat").map_err(storage)?;
     let completed_at: Option<DateTime<Utc>> = row.try_get("completedat").map_err(storage)?;
+    // All terminal paths, including queue cancellation and recovery, use
+    // this transaction. Wake the dispatcher without settling the parent here.
+    if completed_at.is_some() && trigger == "Workflow" {
+        sqlx::query(
+            "UPDATE workflowruns w SET nextcheck=clock_timestamp(),rowversion=rowversion+1
+             FROM workflowstepclaims c
+             WHERE c.kind='Build' AND c.operationid=$1::uuid::text
+               AND w.id=c.runid AND w.finishedat IS NULL
+             RETURNING pg_notify('citadel_workflow_work','')",
+        )
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(storage)?;
+    }
     let duration_ms = started_at
         .zip(completed_at)
         .map(|(start, end)| (end - start).num_milliseconds().max(0));

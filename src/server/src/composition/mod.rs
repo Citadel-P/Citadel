@@ -379,6 +379,7 @@ impl ServerComponents {
         let agent_updates = agent_updates.with_core(checker.clone(), update_installation.clone());
         let checker = checker.with_agents(agent_updates.clone());
         let workflows = Arc::new(citadel_workflows::WorkflowService {
+            builds: builds.clone(),
             notifier: Arc::new(
                 citadel_server::realtime::notifiers::WorkflowsRealtimeNotifier::new(
                     realtime_hub.clone(),

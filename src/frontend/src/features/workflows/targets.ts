@@ -1,6 +1,7 @@
 import type { YamlTargets } from './yaml-definition';
 import { useMemo } from 'react';
-import type { StartWorkflowInput } from '@/api/generated/api.types';
+import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
+import { LicenseCapability, type StartWorkflowInput } from '@/api/generated/api.types';
 import { registry, nodeTarget, type Node } from './nodes';
 import { canShowCachedResource } from '@/lib/request-error';
 import { useCollectionSubscription } from '@/hooks/useCollectionSubscription';
@@ -85,6 +86,19 @@ export function useNodeTargets(
   yaml?: YamlTargets,
 ) {
   const wantsScripts = eventEnabled || nodes.some((n) => n.kind === 'Script');
+  const { hasCapability } = useLicenseEntitlements();
+  const wantsBuilds = nodes.some((n) => n.kind === 'Build');
+  const buildRead = useCollectionQuery('listBuildProjects', undefined, {
+    enabled: wantsBuilds || yaml?.builds === true,
+    structuralSharing: useCollectionStructuralSharing('build-projects'),
+  });
+  const buildList = useCollectionSubscription({
+    groupName: 'build-projects',
+    eventName: 'BuildProjectInfoUpdated',
+    field: 'projects',
+    read: buildRead,
+  });
+  const buildRows = canShowCachedResource(buildRead.query.error) ? buildList : undefined;
   const wantsDeployments = nodes.some((n) => n.kind === 'Deployment');
   const scriptRead = useCollectionQuery('listScripts', undefined, {
     enabled: wantsScripts || yaml?.scripts === true,
@@ -109,6 +123,10 @@ export function useNodeTargets(
   const deploymentRows = canShowCachedResource(deploymentRead.query.error) ? deploymentList : undefined;
   const { names, options } = useMemo(() => {
     const scripts = scriptRows ?? [];
+    const builds = buildRows ?? [];
+    const buildOptions = builds
+      .filter((b) => b.enabled && b.capabilities?.canApply && !b.archivedAt)
+      .map((b) => ({ label: b.name, value: b.id, icon: registry.Build.Icon }));
     const deployments = deploymentRows ?? [];
     const scriptOptions = scripts
       .filter((s) => s.enabled && s.capabilities.canExecute)
@@ -137,15 +155,17 @@ export function useNodeTargets(
         value: s.id,
         icon: registry.StackAction.Icon,
       }));
-    const options = { scripts: scriptOptions, deployments: deploymentOptions, actionStacks };
+    const options = { builds: buildOptions, scripts: scriptOptions, deployments: deploymentOptions, actionStacks };
     const names = {
       actionStacks: new Map(stackList.map((s) => [s.id, s.name])),
+      builds: new Map(builds.map((b) => [b.id, b.name])),
       scripts: new Map(scripts.map((s) => [s.id, s.name])),
       deployments: new Map(deployments.map((d) => [d.id, d.name])),
     };
     return { names, options };
-  }, [scriptRows, deploymentRows, stackList]);
+  }, [scriptRows, deploymentRows, buildRows, stackList]);
   const reads = [
+    ...(wantsBuilds ? [buildRead.query] : []),
     ...(wantsScripts ? [scriptRead.query] : []),
     ...(wantsDeployments ? [deploymentRead.query] : []),
     ...(actionRead ? [actionRead] : []),
@@ -154,6 +174,13 @@ export function useNodeTargets(
   const pending = reads.some((read) => read.isPending);
   const issue = failed ? 'Could not load workflow targets.' : pending ? 'Checking workflow targets…' : undefined;
   function targetIssue(node: Node) {
+    if (node.kind === 'Build') {
+      if (
+        buildRows?.find((b) => b.id === node.buildProjectId)?.builderKind === 'BuildAgentPool' &&
+        !hasCapability(LicenseCapability.ElasticBuildExecution)
+      )
+        return 'This Build Pool requires Elastic Build Execution.';
+    }
     const target = nodeTarget(node);
     if (!issue && target && !options[target.spec.catalog].some((o) => o.value === target.id))
       return target.spec.unavailable;

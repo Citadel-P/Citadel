@@ -111,6 +111,16 @@ Your manual selections take priority over later code changes. If a code
 edit removes the only clue to an input’s type, choose its type before
 saving. An incomplete preview keeps your current inputs while you edit.
 
+Removing the last reference to a detected input also removes its default
+from the draft. Undoing the code edit in the same session restores both.
+For saved Scripts, Citadel treats inputs with a matching inferred type as
+detected. Other declarations stay in **Inputs** and show **Unused** when
+there is no direct reference. Check for dynamic access such as `args[key]`
+before deleting them. Deleting an input also deletes its default. Switching
+to **Use free-form JSON** keeps your defaults.
+Clearing the editor hides output removal warnings
+until you enter replacement code. Changes take effect when you save.
+
 For an existing Script with no declared inputs, choose **Use detected inputs**
 to configure the detected names together. If the code suggests different
 types for existing inputs, review the suggestions and select **Apply

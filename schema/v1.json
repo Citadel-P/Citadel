@@ -1914,7 +1914,7 @@
           {
             "properties": {
               "capabilities": {
-                "$ref": "#/components/schemas/ResourceCapabilitiesView"
+                "$ref": "#/components/schemas/BuildProjectCapabilities"
               }
             },
             "required": [
@@ -4522,6 +4522,24 @@
         ],
         "type": "string"
       },
+      "BuildProjectCapabilities": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ResourceCapabilitiesView"
+          },
+          {
+            "properties": {
+              "canApply": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "canApply"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "BuildProjectDuplicateDraftView": {
         "properties": {
           "draft": {
@@ -4935,6 +4953,7 @@
       },
       "BuildRunTrigger": {
         "enum": [
+          "Workflow",
           "Manual",
           "Script",
           "Schedule",
@@ -36826,6 +36845,25 @@
           },
           {
             "properties": {
+              "buildProjectId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "Build"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "buildProjectId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "deploymentId": {
                 "format": "uuid",
                 "type": "string"
@@ -37101,6 +37139,52 @@
       "WorkflowStepOutput": {
         "description": "Public fields are deliberately limited to typed results from the exact native attempt.",
         "oneOf": [
+          {
+            "properties": {
+              "buildRunId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "commitSha": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "image": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "imageDigest": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "imageReferences": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "kind": {
+                "enum": [
+                  "Build"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "buildRunId",
+              "kind"
+            ],
+            "type": "object"
+          },
           {
             "properties": {
               "exitCode": {
@@ -95894,6 +95978,15 @@
           {
             "in": "query",
             "name": "deploymentId",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "buildProjectId",
             "required": false,
             "schema": {
               "format": "uuid",

@@ -36,7 +36,7 @@ pub(crate) async fn link_child<P: PermissionPolicy>(
         WHERE id=$1 AND actorid=$2 AND stage=$3 AND nodeindex=$4 AND status='Running'
         AND NOT cancelrequested AND NOT (children ? nodeindex::text)
         AND plan->'definition'->'nodes'->nodeindex->>'kind'=stage
-        AND plan->'definition'->'nodes'->nodeindex->>(CASE stage WHEN 'StackAction' THEN 'stackId' ELSE lower(stage)||'Id' END)=$5::uuid::text
+        AND plan->'definition'->'nodes'->nodeindex->>(CASE stage WHEN 'StackAction' THEN 'stackId' WHEN 'Build' THEN 'buildProjectId' ELSE lower(stage)||'Id' END)=$5::uuid::text
         AND plan->'definition'->'nodes'->nodeindex->>'action' IS NOT DISTINCT FROM $8
         AND plan->'revisions'->>nodeindex::text=$7::bigint::text
         AND (plan->'steps'->nodeindex->>'withinHealthWindow'='false' OR healthyat IS NOT NULL OR healthafter IS NULL OR healthafter+interval '5 minutes'>clock_timestamp())",
@@ -46,6 +46,7 @@ pub(crate) async fn link_child<P: PermissionPolicy>(
     .bind(match required.resource_type{
         citadel_primitives::ResourceType::Stack if action.is_some() => "StackAction",
         citadel_primitives::ResourceType::Script=>"Script",
+        citadel_primitives::ResourceType::Build=>"Build",
         citadel_primitives::ResourceType::Deployment=>"Deployment",
         _=>return Ok(false),
     })

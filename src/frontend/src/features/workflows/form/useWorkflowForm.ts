@@ -124,7 +124,7 @@ export function useWorkflowForm(editId?: string) {
   const problem =
     (invalidConfig && 'Config · ' + invalidConfig) ||
     (definitions.isError && 'Refresh this workflow before saving or running.') ||
-    (!nodes.length && 'Add a Stack action, backup, Script or Deployment.') ||
+    (!nodes.length && 'Add a Stack action, backup, Build, Script or Deployment.') ||
     (invalidStep && stepLabel + ' · ' + errors.get(invalidStep.id)) ||
     nodeTargets.issue ||
     (needsStack && details.targetIssue) ||

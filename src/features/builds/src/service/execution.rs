@@ -2,6 +2,34 @@ use super::*;
 use crate::runs::logs;
 
 impl BuildService {
+    pub async fn workflow_project(&self, id: Uuid) -> Result<BuildProject, BuildError> {
+        let project = self.store.get(id).await?;
+        if !project.enabled {
+            return Err(BuildError::Conflict("Build Project is disabled.".into()));
+        }
+        // Workflows checks the actual trigger at admission and dispatch.
+        self.ensure_builder_entitlements(&project).await?;
+        Ok(project)
+    }
+
+    pub async fn queue_workflow(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        revision: i64,
+        step: (Uuid, i32),
+    ) -> Result<(), BuildError> {
+        let project = self.workflow_project(id).await?;
+        if project.row_version != revision {
+            return Err(BuildError::Conflict("Build Project changed.".into()));
+        }
+        self.store
+            .enqueue_workflow(actor, id, revision, step)
+            .await?;
+        self.changed(BuildChange::ProjectRuns(id));
+        Ok(())
+    }
+
     pub async fn next_retry_at(&self) -> Result<Option<chrono::DateTime<chrono::Utc>>, BuildError> {
         self.store.next_retry_at().await
     }
@@ -40,10 +68,13 @@ impl BuildService {
             self.on_log.clone(),
         );
         let execution = async {
-            if let Err(error) = self
-                .ensure_execution_entitlements(&claim.project, &claim.run.trigger)
-                .await
-            {
+            let access = if claim.manual_workflow {
+                self.ensure_builder_entitlements(&claim.project).await
+            } else {
+                self.ensure_execution_entitlements(&claim.project, &claim.run.trigger)
+                    .await
+            };
+            if let Err(error) = access {
                 return BuildExecutionResult {
                     status: crate::BuildRunStatus::Failed,
                     exit_code: None,

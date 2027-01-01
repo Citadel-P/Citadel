@@ -20,7 +20,10 @@ pub trait BuildRepository: Send + Sync {
         ids: &'a [Uuid],
     ) -> BoxFuture<
         'a,
-        Result<std::collections::BTreeMap<Uuid, citadel_primitives::PermissionLevel>, BuildError>,
+        Result<
+            std::collections::BTreeMap<Uuid, citadel_primitives::EffectivePermission>,
+            BuildError,
+        >,
     >;
     fn create_pool<'a>(
         &'a self,
@@ -97,6 +100,13 @@ pub trait BuildRepository: Send + Sync {
         id: Uuid,
         trigger: &'a str,
     ) -> BoxFuture<'a, Result<BuildRun, BuildError>>;
+    fn enqueue_workflow(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        revision: i64,
+        step: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<BuildRun, BuildError>>;
     fn enqueue_webhook<'a>(
         &'a self,
         current: &'a BuildProject,

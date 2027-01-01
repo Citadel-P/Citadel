@@ -327,10 +327,18 @@ pub(crate) struct Projects {
 }
 
 #[derive(Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BuildProjectCapabilities {
+    #[serde(flatten)]
+    pub(crate) resource: ResourceCapabilitiesView,
+    pub(crate) can_apply: bool,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
 pub(crate) struct AuthorizedProject {
     #[serde(flatten)]
     pub(crate) project: BuildProjectView,
-    pub(crate) capabilities: ResourceCapabilitiesView,
+    pub(crate) capabilities: BuildProjectCapabilities,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]

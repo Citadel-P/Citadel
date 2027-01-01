@@ -952,6 +952,7 @@ export enum CheckConfiguration {
 }
 
 export enum BuildRunTrigger {
+  Workflow = "Workflow",
   Manual = "Manual",
   Script = "Script",
   Schedule = "Schedule",
@@ -1875,7 +1876,7 @@ export type AuthorizedPool = BuildAgentPoolView & {
 };
 
 export type AuthorizedProject = BuildProjectView & {
-  capabilities: ResourceCapabilitiesView;
+  capabilities: BuildProjectCapabilities;
 };
 
 export type AuthorizedRegistryView = RegistryView & {
@@ -2540,6 +2541,10 @@ export interface BuildProjectActivitySnapshot {
   timeoutSeconds: number;
   webhook?: WebhookConfig | null;
 }
+
+export type BuildProjectCapabilities = ResourceCapabilitiesView & {
+  canApply: boolean;
+};
 
 export interface BuildProjectDuplicateDraftView {
   draft: BuildProjectInput;
@@ -10869,6 +10874,11 @@ export type WorkflowNodeSchema =
     }
   | {
       /** @format uuid */
+      buildProjectId: string;
+      kind: "Build";
+    }
+  | {
+      /** @format uuid */
       deploymentId: string;
       kind: "Deployment";
     }
@@ -10944,6 +10954,15 @@ export interface WorkflowScriptEvent {
 
 /** Public fields are deliberately limited to typed results from the exact native attempt. */
 export type WorkflowStepOutput =
+  | {
+      /** @format uuid */
+      buildRunId: string;
+      commitSha?: string | null;
+      image?: string | null;
+      imageDigest?: string | null;
+      imageReferences?: string[] | null;
+      kind: "Build";
+    }
   | {
       /** @format int32 */
       exitCode?: number | null;
@@ -26309,6 +26328,8 @@ export class Api<
         stackId?: string;
         /** @format uuid */
         deploymentId?: string;
+        /** @format uuid */
+        buildProjectId?: string;
         /**
          * Match both Script steps and the source of a Script event.
          * @format uuid

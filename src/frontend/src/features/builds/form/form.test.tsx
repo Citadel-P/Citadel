@@ -32,7 +32,7 @@ const project = {
   timeoutSeconds: 1800,
   retentionRunCount: 20,
   rowVersion: 1,
-  capabilities: { canRead: true, canWrite: true, canExecute: true },
+  capabilities: { canApply: true, canRead: true, canWrite: true, canExecute: true },
   normalizedName: 'APP-IMAGE',
   description: null,
   target: null,
@@ -81,7 +81,7 @@ it('shows existing secret references without loading secret definitions for view
             disabled
             resource={{
               ...project,
-              capabilities: { canRead: true, canWrite: false, canExecute: false },
+              capabilities: { canApply: false, canRead: true, canWrite: false, canExecute: false },
               buildSecrets: [{ id: 'npmrc', secretId }],
             }}
           />

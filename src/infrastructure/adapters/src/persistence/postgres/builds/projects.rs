@@ -8,17 +8,27 @@ impl PostgresBuildRepository {
         ids: &'a [Uuid],
     ) -> BoxFuture<
         'a,
-        Result<std::collections::BTreeMap<Uuid, citadel_primitives::PermissionLevel>, BuildError>,
+        Result<
+            std::collections::BTreeMap<Uuid, citadel_primitives::EffectivePermission>,
+            BuildError,
+        >,
     > {
         Box::pin(async move {
-            crate::persistence::postgres::permissions::levels_for_resources(
-                &self.pool,
-                actor,
-                ResourceType::Build,
-                ids,
-            )
-            .await
-            .map_err(storage)
+            let grants = crate::persistence::postgres::identity::authorization_cache::AuthorizationCache::attach(&self.pool)
+                .resources(&self.pool, actor, ResourceType::Build, ids).await.map_err(storage)?;
+            Ok(grants
+                .into_iter()
+                .filter_map(|(id, grant)| {
+                    let grant = grant?;
+                    Some((
+                        id,
+                        citadel_primitives::EffectivePermission::Granted {
+                            level: grant.level,
+                            specifics: grant.specifics,
+                        },
+                    ))
+                })
+                .collect())
         })
     }
 }

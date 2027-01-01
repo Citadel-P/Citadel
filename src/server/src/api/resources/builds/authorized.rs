@@ -1,10 +1,13 @@
 use super::{
     capabilities::{granted, pool_capabilities, project_capabilities},
-    views::{AuthorizedPool, AuthorizedProject, BuildAgentPoolView, BuildProjectView},
+    views::{
+        AuthorizedPool, AuthorizedProject, BuildAgentPoolView, BuildProjectCapabilities,
+        BuildProjectView,
+    },
 };
 use citadel_builds::BuildError;
 use citadel_identity::ActorPrincipal;
-use citadel_primitives::{EffectivePermission, PermissionLevel};
+use citadel_primitives::{EffectivePermission, PermissionLevel, PermissionPolicy};
 pub(crate) async fn authorized_pools(
     store: &dyn citadel_builds::BuildRepository,
     principal: &ActorPrincipal,
@@ -53,17 +56,19 @@ pub(crate) async fn authorized_projects(
             let level = if principal.is_administrator() {
                 EffectivePermission::Administrator
             } else {
-                granted(
-                    permissions
-                        .get(&project.id)
-                        .copied()
-                        .unwrap_or(PermissionLevel::None),
-                )
+                permissions
+                    .get(&project.id)
+                    .copied()
+                    .unwrap_or_else(|| granted(PermissionLevel::None))
             };
             Ok(AuthorizedProject {
                 project: BuildProjectView::try_from(project)
                     .map_err(|e| BuildError::Storage(e.to_string()))?,
-                capabilities: project_capabilities(level),
+                capabilities: BuildProjectCapabilities {
+                    resource: project_capabilities(level),
+                    can_apply: level
+                        .allows(citadel_builds::permissions::QueueBuildRun::REQUIREMENT),
+                },
             })
         })
         .collect()

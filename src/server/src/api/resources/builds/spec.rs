@@ -68,6 +68,7 @@ impl BuildProjectBuilderKind {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
 pub enum BuildRunTrigger {
+    Workflow,
     Manual,
     Script,
     Schedule,

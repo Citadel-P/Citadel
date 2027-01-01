@@ -40,6 +40,13 @@ pub trait WorkflowRepository: WorkflowDefinitions + crate::WorkflowTriggers {
         target: Uuid,
         operation: &'a str,
     ) -> ResultOf<'a, Option<crate::Outcome>>;
+    fn build_result(
+        &self,
+        actor: ActorId,
+        workflow: Uuid,
+        project: Uuid,
+        run: Uuid,
+    ) -> ResultOf<'_, Option<crate::Completion>>;
     fn script_result(
         &self,
         actor: ActorId,

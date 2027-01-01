@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { ArrowUpRight, CalendarClock, Clock, Server, User, Zap } from 'lucide-react';
 import { Link } from 'react-router';
 import { targetPath } from '@/components/custom/common';
@@ -6,23 +6,42 @@ import { PolicyFindings } from '@/components/custom/policy-findings';
 import { OperationField, OperationHeader, OperationMetadata } from '@/components/custom/operation-header';
 import { OperationOutput } from '@/components/custom/task-progress';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
-import { formatRunDuration } from '@/lib/date-time';
+import { Elapsed } from '@/components/custom/timestamp';
 import { useRead } from '@/lib/hooks';
 import { OperationScope, type StreamDetails } from '@/lib/operations';
 import { active, failed, historyKinds, labels, type Row } from './model';
 
-function Duration({ started, finished }: { started: number; finished?: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (finished != null) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [finished]);
-  return <span className="tabular-nums">{formatRunDuration(Math.max(0, (finished ?? now) - started))}</span>;
-}
-
 // History already has the authorized actor and target. Other entry points resolve
 // that same projection only while inspecting one attempt, never for the feed.
+export function useOperationHistory(row: Row, enabled = true) {
+  const history = useRead(
+    'listOperations',
+    { query: { id: row.id, pageSize: 1 } },
+    {
+      enabled: enabled && !!row.id && !row.historyItem && row.kind !== 'swarmService',
+      gcTime: 0,
+      retry: false,
+      meta: { suppressErrorToast: true },
+    },
+  );
+  return (
+    row.historyItem ??
+    (!history.error && row.id
+      ? history.data?.data.items.find((entry) => entry.id === row.id && historyKinds[entry.kind] === row.kind)
+      : undefined)
+  );
+}
+
+export function OperationResourceLink({ item }: { item?: Row['historyItem'] }) {
+  const scope = useContext(OperationScope);
+  const path = item?.resourceName && targetPath({ ...item, resourceName: item.resourceName });
+  return path ? (
+    <Link className="inline-flex items-center gap-1 text-primary hover:underline" to={path} onClick={scope?.close}>
+      {item.kind === 'Copy' ? 'Open source' : 'Open resource'} <ArrowUpRight aria-hidden className="size-3.5" />
+    </Link>
+  ) : null;
+}
+
 export function OperationDetails({
   row,
   children,
@@ -34,24 +53,8 @@ export function OperationDetails({
   actions?: ReactNode;
   trigger?: string;
 }) {
-  const scope = useContext(OperationScope);
   const format = useProfileDateTimeFormatter();
-  const history = useRead(
-    'listOperations',
-    { query: { id: row.id, pageSize: 1 } },
-    {
-      enabled: !!row.id && !row.historyItem && row.kind !== 'swarmService',
-      gcTime: 0,
-      retry: false,
-      meta: { suppressErrorToast: true },
-    },
-  );
-  const item =
-    row.historyItem ??
-    (!history.error && row.id
-      ? history.data?.data.items.find((entry) => entry.id === row.id && historyKinds[entry.kind] === row.kind)
-      : undefined);
-  const path = item?.resourceName && targetPath({ ...item, resourceName: item.resourceName });
+  const item = useOperationHistory(row);
   const platform = row.platform ?? item?.platformName;
   const origin = item?.trigger ?? trigger;
   const status = row.status === 'Succeeded' && row.warning ? 'SucceededWithWarnings' : row.status;
@@ -65,15 +68,7 @@ export function OperationDetails({
           actions={
             <>
               {actions}
-              {path && (
-                <Link
-                  className="inline-flex items-center gap-1 text-primary hover:underline"
-                  to={path}
-                  onClick={scope?.close}>
-                  {row.kind === 'copy' ? 'Open source' : 'Open resource'}{' '}
-                  <ArrowUpRight aria-hidden className="size-3.5" />
-                </Link>
-              )}
+              <OperationResourceLink item={item} />
             </>
           }>
           <OperationField icon={User} label="User">
@@ -94,7 +89,7 @@ export function OperationDetails({
           </OperationField>
           <OperationField icon={Clock} label="Duration">
             {row.kind !== 'swarmService' && (active(row) || finished != null) ? (
-              <Duration started={started} finished={finished} />
+              <Elapsed start={started} end={finished} />
             ) : (
               '—'
             )}

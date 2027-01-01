@@ -15,6 +15,7 @@ vi.mock('@/lib/monaco', () => ({
 
 const catalog = {
   scripts: [{ value: 'check', label: 'Verify' }],
+  builds: [],
   deployments: [],
   policies: [],
   rules: [],

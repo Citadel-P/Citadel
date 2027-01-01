@@ -146,7 +146,12 @@ impl Run {
         self.outcome == Outcome::Running
             && matches!(
                 self.step,
-                Step::Backup | Step::Deploy | Step::Deployment | Step::Script | Step::StackAction
+                Step::Backup
+                    | Step::Deploy
+                    | Step::Build
+                    | Step::Deployment
+                    | Step::Script
+                    | Step::StackAction
             )
             && !self.awaiting_child()
     }
@@ -175,7 +180,7 @@ impl Run {
         let claimed = match step {
             Step::Backup => self.backup.is_some(),
             Step::Deploy => self.operation.is_some(),
-            Step::Deployment | Step::StackAction | Step::Script => {
+            Step::Build | Step::Deployment | Step::StackAction | Step::Script => {
                 self.children.contains_key(&(index as i32))
             }
             Step::Delay => state.resume_at.is_some_and(|at| at <= Utc::now()),

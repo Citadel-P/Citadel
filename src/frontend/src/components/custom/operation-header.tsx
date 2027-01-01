@@ -1,6 +1,6 @@
 import type { ComponentType, ReactNode } from 'react';
 import { Clock } from 'lucide-react';
-import { SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { formatRunDuration } from '@/lib/date-time';
 import { cn } from '@/lib/utils';
 import { resourceColor } from './category-colors';
@@ -91,5 +91,44 @@ export function OperationField({
       </dt>
       <dd className="text-sm wrap-anywhere">{children}</dd>
     </div>
+  );
+}
+
+export function OperationSheetFrame({
+  onClose,
+  onMinimize,
+  side = 'top',
+  children,
+}: {
+  onClose: () => void;
+  onMinimize?: () => void;
+  side?: 'top' | 'bottom';
+  children: ReactNode;
+}) {
+  return (
+    <Sheet
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}>
+      <SheetContent
+        onOpenAutoFocus={(event) => {
+          // Keep the first log action's tooltip from intercepting Escape.
+          event.preventDefault();
+          if (event.target instanceof HTMLElement) event.target.focus();
+        }}
+        onEscapeKeyDown={(event) => {
+          if (event.target instanceof Element && event.target.closest('[data-slot="log-search"]'))
+            event.preventDefault();
+        }}
+        onMinimize={onMinimize}
+        side={side}
+        className={cn(
+          'outline-none mx-auto max-h-[90dvh] w-300 max-w-full overflow-y-auto motion-reduce:animate-none',
+          side === 'top' ? 'rounded-b-md' : 'rounded-t-md',
+        )}>
+        {children}
+      </SheetContent>
+    </Sheet>
   );
 }

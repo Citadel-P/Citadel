@@ -1,3 +1,4 @@
+import { Elapsed } from '@/components/custom/timestamp';
 import { lazy, Suspense, useState } from 'react';
 import { Link } from 'react-router';
 import {
@@ -33,7 +34,7 @@ import { cn } from '@/lib/utils';
 
 import { useDefinition } from './definitions';
 import { WorkflowAlertResult } from './alerts';
-import { CancelRun, Elapsed, useRunLabels } from './runs';
+import { CancelRun, useRunLabels } from './runs';
 import { WorkflowExecution, useStepSelection } from './steps';
 import { RunAgain } from './run-again';
 import { useRunDownload } from './run-download';

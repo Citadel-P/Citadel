@@ -1,4 +1,6 @@
+import { Elapsed } from '@/components/custom/timestamp';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BuildOutput } from '@/features/builds/build-output';
 import { SheetLinkActions } from '@/components/custom/sheet-link-actions';
 import type { LogViewerProps } from '@/components/custom/log-viewer';
 import { Ban, CheckCircle2, Circle, CircleAlert, CircleX, LoaderCircle, SkipForward } from 'lucide-react';
@@ -13,7 +15,7 @@ import { OperationOutput } from '@/components/custom/task-progress';
 import { emptyTail, mergeOutput, type OutputFrame } from './output';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { useRead } from '@/lib/hooks';
-import { Elapsed, RunStatus } from './runs';
+import { RunStatus } from './runs';
 import { nodeState } from './graph';
 import { cn } from '@/lib/utils';
 import { defaultNodes, nodeTitle, progress, describe, type Labels, type Node } from './nodes';
@@ -121,6 +123,10 @@ export function WorkflowExecution({
     output?.kind === 'Backup' ? output.snapshotCount : (run.snapshotCount ?? run.snapshotIds.length);
   const verifiedAt = output?.kind === 'Health' ? output.verifiedAt : run.healthyAt;
   const log = operationId(run, node, selected);
+  const outputs =
+    output?.kind === 'Build'
+      ? Object.entries(output).filter(([name, value]) => name !== 'kind' && value != null)
+      : Object.entries(output?.kind === 'Script' ? (output.outputs ?? {}) : {});
   const issue =
     step?.reason ||
     ((state === 'Failed' || state === 'Unconfirmed') && (run.cursor == null || run.cursor === selected)
@@ -203,11 +209,11 @@ export function WorkflowExecution({
             )}
           </div>
         </div>
-        {output?.kind === 'Script' && output.outputs && Object.keys(output.outputs).length > 0 && (
+        {outputs.length > 0 && (
           <details className="text-sm" key={selected}>
-            <summary className="cursor-pointer font-medium">Outputs ({Object.keys(output.outputs).length})</summary>
+            <summary className="cursor-pointer font-medium">Outputs ({outputs.length})</summary>
             <dl className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-2 rounded-md border p-3 text-xs wrap-anywhere">
-              {Object.entries(output.outputs).map(([name, value]) => (
+              {outputs.map(([name, value]) => (
                 <div key={name} className="contents">
                   <dt className="text-muted-foreground">{name}</dt>
                   <dd className="font-mono whitespace-pre-wrap">{JSON.stringify(value)}</dd>
@@ -345,6 +351,17 @@ function StepOutput({
   const [denied, setDenied] = useState(false);
   const running = status === 'Running' || status === 'Cancelling';
   if (denied) return <p role="status">Logs unavailable.</p>;
+  if (node.kind === 'Build')
+    // Remount on completion to read the persisted tail even if the last live frame was missed.
+    return (
+      <BuildOutput
+        key={running ? 'live' : 'saved'}
+        id={id}
+        running={running}
+        failed={status === 'Failed'}
+        lineLink={lineLink}
+      />
+    );
   if (node.kind === 'Script' || node.kind === 'Backup') {
     if (running) return <LiveOutput id={id} node={node} />;
     return (

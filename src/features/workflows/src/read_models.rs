@@ -5,6 +5,7 @@ use uuid::Uuid;
 #[derive(Clone, Copy)]
 pub enum WorkflowTarget {
     Stack(Uuid),
+    Build(Uuid),
     Deployment(Uuid),
     Script(Uuid),
     BackupPolicy(Uuid),
