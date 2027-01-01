@@ -354,7 +354,9 @@ export function useDesigner(state: ReturnType<typeof resolveDesignerInputs>, onC
     duplicate: (step: Step) =>
       step.node &&
       add(
-        step.node.kind === 'Deployment' || step.node.kind === 'Build' ? registry[step.node.kind].initial : step.node,
+        step.node.kind === 'Deployment' || step.node.kind === 'Build' || step.node.kind === 'GitSync'
+          ? registry[step.node.kind].initial
+          : step.node,
         step.id,
         undefined,
         undefined,

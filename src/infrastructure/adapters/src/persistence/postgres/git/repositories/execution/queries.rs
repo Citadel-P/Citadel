@@ -2,26 +2,42 @@ use super::*;
 use crate::persistence::postgres::protected_fields::open_webhook;
 use citadel_primitives::WebhookConfig;
 
+pub(super) enum Request<'a> {
+    Manual,
+    Webhook(&'a WebhookConfig),
+    Apply,
+    Build(i64),
+    Workflow { revision: i64, step: (Uuid, i32) },
+}
+
 impl PostgresGitRepositoryExecutionPersistence {
     pub(super) fn enqueue<'a>(
         &'a self,
         actor_id: ActorId,
         id: Uuid,
         branch: Option<&'a str>,
-        expected: Option<&'a WebhookConfig>,
-        trigger: &'a str,
-        build_version: Option<i64>,
+        request: Request<'a>,
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
         Box::pin(async move {
             let mut transaction = self.pool.begin().await.map_err(storage)?;
             let row = sqlx::query(
-                "SELECT defaultbranch,webhook,associationversion,controlstate FROM gitrepositories WHERE id=$1 FOR NO KEY UPDATE",
+                "SELECT rowversion,defaultbranch,webhook,associationversion,controlstate FROM gitrepositories WHERE id=$1 FOR NO KEY UPDATE",
             )
             .bind(id)
             .fetch_optional(&mut *transaction)
             .await
             .map_err(storage)?
             .ok_or(GitRepositoryExecutionError::NotFound)?;
+            let trigger = match request {
+                Request::Manual => "Manual",
+                Request::Webhook(_) => "Webhook",
+                Request::Apply | Request::Build(_) | Request::Workflow { .. } => "Apply",
+            };
+            let build_version = if let Request::Build(version) = request {
+                Some(version)
+            } else {
+                None
+            };
             if let Some(version) = build_version
                 && row
                     .try_get::<i64, _>("associationversion")
@@ -30,7 +46,7 @@ impl PostgresGitRepositoryExecutionPersistence {
             {
                 return Err(GitRepositoryExecutionError::Conflict);
             }
-            if let Some(expected) = expected {
+            if let Request::Webhook(expected) = request {
                 let value = row.try_get::<Option<sqlx::types::Json<Option<citadel_primitives::WebhookConfig>>>, _>("webhook").map_err(storage)?.and_then(|v| v.0);
                 let value = open_webhook(self.protector.as_deref(), value).map_err(storage)?;
                 if value.as_ref() != Some(expected) {
@@ -50,6 +66,31 @@ impl PostgresGitRepositoryExecutionPersistence {
                 if needs_review {
                     return Err(GitRepositoryExecutionError::Validation("Review repository hook side effects and run Sync manually before retrying this branch.".into()));
                 }
+            }
+            if let Request::Workflow { revision, step } = request {
+                // A workflow needs its own post-admission observation, never a
+                // pre-existing in-flight fetch or a future read of the ref.
+                if row.try_get::<i64, _>("rowversion").map_err(storage)? != revision
+                    || row.try_get::<&str, _>("controlstate").map_err(storage)? != "Idle"
+                    || !crate::persistence::postgres::workflows::link_child::<
+                        citadel_git::permissions::ExecuteGitRepository,
+                    >(
+                        &mut transaction,
+                        actor_id,
+                        step,
+                        id,
+                        revision,
+                        &Uuid::now_v7().to_string(),
+                        None,
+                    )
+                    .await
+                    .map_err(storage)?
+                {
+                    return Err(GitRepositoryExecutionError::Conflict);
+                }
+                sqlx::query("UPDATE workflowstepclaims SET gitbranch=$3,gitassociationversion=$4 WHERE runid=$1 AND nodeindex=$2")
+                    .bind(step.0).bind(step.1).bind(branch).bind(row.try_get::<i64,_>("associationversion").map_err(storage)?)
+                    .execute(&mut *transaction).await.map_err(storage)?;
             }
             let currently_syncing = sqlx::query_scalar::<_, bool>(
                 "SELECT EXISTS(SELECT 1 FROM gitrepositoryrefs WHERE gitrepositoryid=$1 AND branch=$2 AND status='Syncing')",
@@ -118,7 +159,7 @@ impl PostgresGitRepositoryExecutionPersistence {
         id: Uuid,
         branch: &'a str,
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
-        self.enqueue(actor_id, id, Some(branch), None, "Apply", None)
+        self.enqueue(actor_id, id, Some(branch), Request::Apply)
     }
 }
 

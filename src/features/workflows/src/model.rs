@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use citadel_primitives::{ActorId, status_enum};
 use uuid::Uuid;
 
-status_enum! {pub enum Step { Backup, Deploy, Health, Delay, Build, Deployment, StackAction, Script, Notify, Delivering }}
+status_enum! {pub enum Step { Backup, Deploy, Health, Delay, GitSync, Build, Deployment, StackAction, Script, Notify, Delivering }}
 status_enum! {pub enum Outcome { Running, Succeeded, Failed, Cancelled, Unconfirmed }}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

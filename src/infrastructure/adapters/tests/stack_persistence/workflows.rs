@@ -2744,20 +2744,9 @@ async fn workflow_build_claim_is_atomic_authorized_and_recovers_exact_artifacts(
     use citadel_primitives::SpecificPermission;
     use citadel_workflows::StepOutput;
 
-    let (pool, _, actor, stack) = concurrency_fixture().await;
+    let (pool, actor, _, project, targets) = build_fixture().await;
     let workflows = PostgresWorkflows(pool.clone());
     let builds = PostgresBuildRepository::new(pool.clone());
-    let project = Uuid::now_v7();
-    let repo = Uuid::now_v7();
-    sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url) VALUES($1,$2,'main',$1::uuid::text,'Healthy','Manual','https://example.invalid/repo')")
-        .bind(repo).bind(actor.value()).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO buildprojects(id,branch,createdbyactorid,gitrepositoryid,imagerepository,name,normalizedname,platformid,pushtoregistry) VALUES($1,'main',$2,$3,'team/app',$1::uuid::text,upper($1::uuid::text),$4,false)")
-        .bind(project).bind(actor.value()).bind(repo).bind(stack.resource.platform_id).execute(&pool).await.unwrap();
-    let targets = Targets {
-        stack: None,
-        policy: None,
-        rules: Default::default(),
-    };
     let node = Node::Build {
         build_project_id: project,
     };
@@ -2994,4 +2983,246 @@ async fn workflow_build_claim_is_atomic_authorized_and_recovers_exact_artifacts(
         builds.get_run(child.id).await,
         Err(citadel_builds::BuildError::NotFound)
     ));
+}
+
+async fn build_fixture() -> (sqlx::PgPool, ActorId, Uuid, Uuid, Targets) {
+    let (pool, _, actor, stack) = concurrency_fixture().await;
+    let project = Uuid::now_v7();
+    let repo = Uuid::now_v7();
+    sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url) VALUES($1,$2,'main',$1::uuid::text,'Healthy','Manual','https://example.invalid/repo')")
+        .bind(repo).bind(actor.value()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO buildprojects(id,branch,createdbyactorid,gitrepositoryid,imagerepository,name,normalizedname,platformid,pushtoregistry) VALUES($1,'main',$2,$3,'team/app',$1::uuid::text,upper($1::uuid::text),$4,false)")
+        .bind(project).bind(actor.value()).bind(repo).bind(stack.resource.platform_id).execute(&pool).await.unwrap();
+    let targets = Targets {
+        stack: None,
+        policy: None,
+        rules: Default::default(),
+    };
+
+    (pool, actor, repo, project, targets)
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_git_sync_pins_the_observed_commit_for_a_direct_build() {
+    use citadel_adapters::persistence::postgres::{
+        builds::PostgresBuildRepository,
+        git::repositories::PostgresGitRepositoryExecutionPersistence,
+    };
+    use citadel_builds::BuildRepository;
+    use citadel_git::{GitRepositoryExecutionPersistence, SyncResult};
+    use citadel_workflows::StepOutput;
+
+    let (pool, actor, repo, project, targets) = build_fixture().await;
+    let workflows = PostgresWorkflows(pool.clone());
+    let git = PostgresGitRepositoryExecutionPersistence::new(pool.clone());
+    let builds = PostgresBuildRepository::new(pool.clone());
+    let node = Node::GitSync {
+        git_repository_id: repo,
+    };
+    let mut definition = definition_fixture("Sync-and-build", targets);
+    definition.nodes = vec![node, node];
+    assert!(definition.validate().is_err());
+    definition.nodes[1] = Node::Build {
+        build_project_id: project,
+    };
+    definition.graph = serde_json::from_value(json!([
+        {"id":"source","needs":[],"condition":"Success"},
+        {"id":"build","needs":["source"],"condition":"Success"}
+    ]))
+    .unwrap();
+    let saved = workflows.put(actor, definition).await.unwrap();
+    let id = Uuid::now_v7();
+    let version = workflows.git_revision(repo).await.unwrap();
+    let plan = Plan {
+        definition: saved.clone(),
+        steps: vec![],
+        revisions: [(0, version), (1, 0)].into(),
+        trigger: None,
+    };
+    let run = workflows
+        .insert_plan(id, actor, targets, 0, 0, Some(plan))
+        .await
+        .unwrap();
+    assert_eq!(run.step, Step::GitSync);
+    use citadel_activities::{ActivityAccess, ActivityQueryStore};
+    use citadel_adapters::persistence::postgres::activities::store::PostgresActivityStore;
+    let history = PostgresActivityStore::new(pool.clone());
+    let activity_id = sqlx::query_scalar(
+        "SELECT id FROM activityevents WHERE resourceid=$1 AND eventtype='WorkflowCreated'",
+    )
+    .bind(saved.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let access = ActivityAccess {
+        actor_id: actor,
+        administrator: false,
+    };
+    let has_snapshot = async || {
+        history
+            .get_authorized(&access, activity_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .info_json
+            .contains("Snapshot")
+    };
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(uuidv7(),$1,1,$2,$3,$4)")
+        .bind(actor.value()).bind(project).bind(ResourceType::Build as i32).bind(citadel_primitives::SpecificPermission::Apply as i32).execute(&pool).await.unwrap();
+    assert!(
+        workflows
+            .definition(actor, false, saved.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(!has_snapshot().await);
+    assert!(
+        git.enqueue_workflow(actor, repo, version, (id, 0))
+            .await
+            .is_err()
+    );
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(uuidv7(),$1,4,$2,$3,0)")
+        .bind(actor.value()).bind(repo).bind(ResourceType::GitRepository as i32).execute(&pool).await.unwrap();
+    assert!(has_snapshot().await);
+    let linked = workflows
+        .catalog(actor, false, Some(WorkflowTarget::GitRepository(repo)), &[])
+        .await
+        .unwrap();
+    assert_eq!(linked[0].id, saved.id);
+    assert!(
+        git.enqueue_workflow(actor, repo, version + 1, (id, 0))
+            .await
+            .is_err()
+    );
+    git.enqueue_workflow(actor, repo, version, (id, 0))
+        .await
+        .unwrap();
+    assert!(
+        git.enqueue_workflow(actor, repo, version, (id, 0))
+            .await
+            .is_err()
+    );
+    let run = workflows.find(actor, id).await.unwrap().unwrap();
+    assert!(run.awaiting_child());
+    let result = || workflows.git_result(actor, id, 0, repo, &run.children[&0]);
+    assert!(result().await.unwrap().is_none());
+    let claim = git
+        .claim_next(chrono::Utc::now() - chrono::Duration::minutes(10))
+        .await
+        .unwrap()
+        .unwrap();
+    // A worker restarted before the fetch finished. Only its new attempt
+    // can publish this workflow's result.
+    let retry = PostgresGitRepositoryExecutionPersistence::new(pool.clone())
+        .claim_next(claim.started_at + chrono::Duration::seconds(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(git.fail(&claim, "stale worker").await.is_err());
+    assert!(result().await.unwrap().is_none());
+    let claim = retry;
+    assert_eq!(claim.branch, "main");
+    let commit = "a".repeat(40);
+    git.complete(
+        &claim,
+        &SyncResult {
+            commit: commit.clone(),
+            cloned: true,
+        },
+    )
+    .await
+    .unwrap();
+    // A later poll moving the ref cannot rewrite the recorded result.
+    sqlx::query("UPDATE gitrepositoryrefs SET resolvedcommitsha=$2 WHERE id=$1")
+        .bind(claim.reference_id)
+        .bind("b".repeat(40))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let completed = result().await.unwrap().unwrap();
+    assert_eq!(completed.outcome, Outcome::Succeeded);
+    assert_eq!(
+        completed.output,
+        Some(StepOutput::GitSync {
+            branch: "main".into(),
+            commit_sha: commit.clone(),
+            changed: true
+        })
+    );
+    let mut resumed = workflows.find(actor, id).await.unwrap().unwrap();
+    resumed.step = Step::Build;
+    resumed.cursor = 1;
+    let now = chrono::Utc::now();
+    resumed.plan.as_mut().unwrap().steps = serde_json::from_value(json!([
+        {"id":"source","status":"Succeeded","withinHealthWindow":false,"output":completed.output,
+         "startedAt":resumed.started_at,"finishedAt":now},
+        {"id":"build","status":"Running","withinHealthWindow":false,"startedAt":now}
+    ]))
+    .unwrap();
+    assert!(workflows.save(&resumed).await.unwrap());
+    let build = builds
+        .enqueue_workflow(actor, project, 0, (id, 1))
+        .await
+        .unwrap();
+    assert_eq!(build.resolved_commit_sha.as_deref(), Some(commit.as_str()));
+}
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_git_sync_interrupted_hook_requires_review() {
+    use citadel_adapters::persistence::postgres::git::repositories::PostgresGitRepositoryExecutionPersistence;
+    use citadel_git::GitRepositoryExecutionPersistence;
+    let (pool, actor, repo, _, targets) = build_fixture().await;
+    let workflows = PostgresWorkflows(pool.clone());
+    let git = PostgresGitRepositoryExecutionPersistence::new(pool.clone());
+    sqlx::query("UPDATE gitrepositories SET onpull=$2 WHERE id=$1")
+        .bind(repo)
+        .bind(json!({"commands":["echo hook"]}).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(uuidv7(),$1,4,$2,$3,0)")
+        .bind(actor.value()).bind(repo).bind(ResourceType::GitRepository as i32).execute(&pool).await.unwrap();
+    let mut definition = definition_fixture("Sync-hook", targets);
+    definition.nodes = vec![Node::GitSync {
+        git_repository_id: repo,
+    }];
+    let version = workflows.git_revision(repo).await.unwrap();
+    let plan = Plan {
+        definition: workflows.put(actor, definition).await.unwrap(),
+        steps: vec![],
+        revisions: [(0, version)].into(),
+        trigger: None,
+    };
+    let id = Uuid::now_v7();
+    workflows
+        .insert_plan(id, actor, targets, 0, 0, Some(plan))
+        .await
+        .unwrap();
+    git.enqueue_workflow(actor, repo, version, (id, 0))
+        .await
+        .unwrap();
+    let claim = git
+        .claim_next(chrono::Utc::now() - chrono::Duration::minutes(10))
+        .await
+        .unwrap()
+        .unwrap();
+    let recovered = PostgresGitRepositoryExecutionPersistence::new(pool.clone());
+    assert!(
+        recovered
+            .claim_next(claim.started_at + chrono::Duration::seconds(1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let run = workflows.find(actor, id).await.unwrap().unwrap();
+    let result = workflows
+        .git_result(actor, id, 0, repo, &run.children[&0])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.outcome, Outcome::Unconfirmed);
+    assert!(result.output.is_none());
 }

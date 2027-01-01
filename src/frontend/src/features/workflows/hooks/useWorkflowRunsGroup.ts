@@ -145,7 +145,14 @@ function applyRun(client: QueryClient, run: WorkflowRunView, source: RunChange) 
     writes.push(update({ definitionId, summary: true }));
     for (const page of cache.findAll({ queryKey: ['listWorkflowDefinitions'], type: 'active' })) {
       const query = (page.queryKey[1] as ResourceArgs<'listWorkflowDefinitions'> | undefined)?.query;
-      if (query?.stackId || query?.deploymentId || query?.buildProjectId || query?.scriptId || query?.backupPolicyId)
+      if (
+        query?.stackId ||
+        query?.deploymentId ||
+        query?.gitRepositoryId ||
+        query?.buildProjectId ||
+        query?.scriptId ||
+        query?.backupPolicyId
+      )
         continue;
       writes.push(
         patchPage<Catalog>(client, page, (previous) => {

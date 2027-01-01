@@ -20,6 +20,13 @@ pub trait GitRepositoryExecutionPersistence: Send + Sync {
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
         self.enqueue_sync(actor_id, id, Some(branch))
     }
+    fn enqueue_workflow(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        revision: i64,
+        step: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<(), GitRepositoryExecutionError>>;
     fn enqueue_build<'a>(
         &'a self,
         actor: ActorId,

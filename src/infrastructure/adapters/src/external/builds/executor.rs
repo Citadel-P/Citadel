@@ -1212,6 +1212,15 @@ async fn synchronize_input(
         Ok(())
     };
     check_source().await?;
+    if claim.run.trigger == "Workflow" && claim.run.resolved_commit_sha.is_some() {
+        logs.append(
+            "system",
+            "Using the Git commit pinned for this workflow build.",
+        )
+        .await
+        .map_err(|error| BuildFailure::Io(error.to_string()))?;
+        return Ok(claim.clone());
+    }
     logs.append("system", "Synchronizing Build Git source...")
         .await
         .map_err(|error| BuildFailure::Io(error.to_string()))?;

@@ -28683,6 +28683,25 @@
           },
           {
             "properties": {
+              "gitRepositoryId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "GitSync"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "gitRepositoryId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
               "buildProjectId": {
                 "format": "uuid",
                 "type": "string"

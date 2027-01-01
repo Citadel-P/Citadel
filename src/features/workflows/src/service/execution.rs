@@ -28,6 +28,7 @@ pub(super) enum Transition {
 }
 
 pub struct WorkflowService {
+    pub git: Arc<citadel_git::GitRepositoryExecutionService>,
     pub builds: Arc<citadel_builds::BuildService>,
     pub scripts: Arc<citadel_scripts::ScriptService>,
     pub deployments: Arc<citadel_deployments::DeploymentService>,
@@ -392,9 +393,11 @@ impl WorkflowService {
                         Step::Deploy => {
                             self.observe_release(run, false).await?;
                         }
-                        Step::Script | Step::StackAction | Step::Build | Step::Deployment => {
-                            self.observe_node(run).await?
-                        }
+                        Step::Script
+                        | Step::StackAction
+                        | Step::GitSync
+                        | Step::Build
+                        | Step::Deployment => self.observe_node(run).await?,
                         _ => unreachable!(),
                     }
                 }
@@ -452,9 +455,12 @@ impl WorkflowService {
             Step::Backup => self.backup(run, admin).await,
             Step::Deploy if run.operation.is_none() => self.deploy(run, admin, stop).await,
             Step::Deploy | Step::Health => self.observe_release(run, admin).await,
-            Step::Script | Step::StackAction | Step::Build | Step::Deployment | Step::Delay => {
-                self.execute_node(run, admin).await
-            }
+            Step::Script
+            | Step::StackAction
+            | Step::GitSync
+            | Step::Build
+            | Step::Deployment
+            | Step::Delay => self.execute_node(run, admin).await,
             Step::Notify | Step::Delivering => {
                 unreachable!("migration settles direct notifications")
             }

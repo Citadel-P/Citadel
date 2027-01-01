@@ -49,7 +49,38 @@ impl PostgresBuildRepository {
             {
                 return Err(BuildError::Conflict("Workflow step no longer active.".into()));
             }
-            let platform = serde_json::json!({"gitAssociationVersion":project.try_get::<i64,_>("gitversion").map_err(storage)?,"id":project.try_get::<Option<Uuid>,_>("platformid").map_err(storage)?,"name":project.try_get::<Option<String>,_>("platformname").map_err(storage)?,"address":project.try_get::<Option<String>,_>("platformaddress").map_err(storage)?,"builderKind":project.try_get::<String,_>("builderkind").map_err(storage)?,"buildAgentPoolId":project.try_get::<Option<Uuid>,_>("buildagentpoolid").map_err(storage)?});
+            let pin = if let Some((workflow_id, index)) = workflow {
+                // A direct dependency on a successful sync of this same branch
+                // pins the observed commit. Parallel steps and other branches
+                // still synchronize the Build Project's own source normally.
+                sqlx::query_as::<_,(i64,String)>(
+                    "SELECT c.gitassociationversion,c.gitcommitsha
+                     FROM workflowstepclaims c JOIN workflowruns w ON w.id=c.runid
+                     WHERE c.runid=$1 AND c.nodeindex<$2 AND c.kind='GitSync'
+                       AND c.outcome='Succeeded' AND c.targetid=$3 AND c.gitbranch=$4
+                       AND w.plan->'steps'->c.nodeindex->>'status'='Succeeded'
+                       AND CASE WHEN w.plan->'definition' ? 'graph'
+                           THEN w.plan->'definition'->'graph'->$2::int->'needs' ? (w.plan->'steps'->c.nodeindex->>'id')
+                           ELSE c.nodeindex=$2-1 END")
+                    .bind(workflow_id).bind(index).bind(project.try_get::<Uuid,_>("gitrepositoryid").map_err(storage)?)
+                    .bind(&branch).fetch_optional(&mut *tx).await.map_err(storage)?
+            } else {
+                None
+            };
+            let git_version: i64 = project.try_get("gitversion").map_err(storage)?;
+            if pin
+                .as_ref()
+                .is_some_and(|(version, _)| *version != git_version)
+            {
+                return Err(BuildError::Conflict(
+                    "Git source changed after synchronization.".into(),
+                ));
+            }
+            let commit = pin
+                .as_ref()
+                .map(|(_, sha)| sha.as_str())
+                .or(commit.flatten());
+            let platform = serde_json::json!({"gitAssociationVersion":git_version,"id":project.try_get::<Option<Uuid>,_>("platformid").map_err(storage)?,"name":project.try_get::<Option<String>,_>("platformname").map_err(storage)?,"address":project.try_get::<Option<String>,_>("platformaddress").map_err(storage)?,"builderKind":project.try_get::<String,_>("builderkind").map_err(storage)?,"buildAgentPoolId":project.try_get::<Option<Uuid>,_>("buildagentpoolid").map_err(storage)?});
             let registry = if project
                 .try_get::<bool, _>("pushtoregistry")
                 .map_err(storage)?
@@ -82,7 +113,7 @@ impl PostgresBuildRepository {
                 .bind(project.try_get::<String,_>("contextpath").map_err(storage)?).bind(project.try_get::<String,_>("dockerfilepath").map_err(storage)?)
                 .bind(project.try_get::<Option<String>,_>("target").map_err(storage)?).bind(project.try_get::<serde_json::Value,_>("buildargs").map_err(storage)?)
                 .bind(serde_json::to_value(secret_ids).map_err(storage)?).bind(platform).bind(registry).bind(image_repository)
-                .bind(project.try_get::<serde_json::Value,_>("tagtemplates").map_err(storage)?).bind(trigger).bind(project.try_get::<i32,_>("timeoutseconds").map_err(storage)?).bind(actor.value()).bind(commit.flatten()).bind(workflow.map(|step|step.0))
+                .bind(project.try_get::<serde_json::Value,_>("tagtemplates").map_err(storage)?).bind(trigger).bind(project.try_get::<i32,_>("timeoutseconds").map_err(storage)?).bind(actor.value()).bind(commit).bind(workflow.map(|step|step.0))
                 .execute(&mut *tx).await.map_err(database)?;
             sqlx::query("SELECT pg_notify('citadel_build_work','')")
                 .execute(&mut *tx)

@@ -69,6 +69,7 @@ impl WorkflowAlerts for PostgresAlertRepository {
                 "SELECT CASE $3::text
                     WHEN 'Workflow' THEN w.plan->'definition'->>'name'
                     WHEN 'Stack' THEN (SELECT name FROM stacks WHERE id=$4)
+                    WHEN 'GitRepository' THEN (SELECT name FROM gitrepositories WHERE id=$4)
                     WHEN 'Build' THEN (SELECT name FROM buildprojects WHERE id=$4)
                     WHEN 'Script' THEN (SELECT name FROM scripts WHERE id=$4)
                     WHEN 'Deployment' THEN (SELECT name FROM deployments WHERE id=$4)

@@ -87,6 +87,18 @@ export function useNodeTargets(
 ) {
   const wantsScripts = eventEnabled || nodes.some((n) => n.kind === 'Script');
   const { hasCapability } = useLicenseEntitlements();
+  const wantsGit = nodes.some((n) => n.kind === 'GitSync');
+  const gitRead = useCollectionQuery('listGitRepositories', undefined, {
+    enabled: wantsGit || yaml?.gitRepositories === true,
+    structuralSharing: useCollectionStructuralSharing('git-repositories'),
+  });
+  const gitList = useCollectionSubscription({
+    groupName: 'git-repositories',
+    eventName: 'GitRepositoryInfoUpdated',
+    field: 'gitRepositories',
+    read: gitRead,
+  });
+  const gitRows = canShowCachedResource(gitRead.query.error) ? gitList : undefined;
   const wantsBuilds = nodes.some((n) => n.kind === 'Build');
   const buildRead = useCollectionQuery('listBuildProjects', undefined, {
     enabled: wantsBuilds || yaml?.builds === true,
@@ -123,6 +135,15 @@ export function useNodeTargets(
   const deploymentRows = canShowCachedResource(deploymentRead.query.error) ? deploymentList : undefined;
   const { names, options } = useMemo(() => {
     const scripts = scriptRows ?? [];
+    const repositories = gitRows ?? [];
+    const gitRepositories = repositories
+      .filter((r) => r.capabilities.canExecute)
+      .map((r) => ({
+        name: r.name,
+        label: r.name + ' · ' + r.defaultBranch,
+        value: r.id,
+        icon: registry.GitSync.Icon,
+      }));
     const builds = buildRows ?? [];
     const buildOptions = builds
       .filter((b) => b.enabled && b.capabilities?.canApply && !b.archivedAt)
@@ -155,16 +176,24 @@ export function useNodeTargets(
         value: s.id,
         icon: registry.StackAction.Icon,
       }));
-    const options = { builds: buildOptions, scripts: scriptOptions, deployments: deploymentOptions, actionStacks };
+    const options = {
+      gitRepositories,
+      builds: buildOptions,
+      scripts: scriptOptions,
+      deployments: deploymentOptions,
+      actionStacks,
+    };
     const names = {
       actionStacks: new Map(stackList.map((s) => [s.id, s.name])),
+      gitRepositories: new Map(repositories.map((r) => [r.id, r.name])),
       builds: new Map(builds.map((b) => [b.id, b.name])),
       scripts: new Map(scripts.map((s) => [s.id, s.name])),
       deployments: new Map(deployments.map((d) => [d.id, d.name])),
     };
     return { names, options };
-  }, [scriptRows, deploymentRows, buildRows, stackList]);
+  }, [scriptRows, deploymentRows, gitRows, buildRows, stackList]);
   const reads = [
+    ...(wantsGit ? [gitRead.query] : []),
     ...(wantsBuilds ? [buildRead.query] : []),
     ...(wantsScripts ? [scriptRead.query] : []),
     ...(wantsDeployments ? [deploymentRead.query] : []),

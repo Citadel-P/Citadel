@@ -134,6 +134,22 @@ Check [schedule dispatch](../../src/server/src/workers/schedules/tests.rs)
 and [Script execution](../../src/infrastructure/adapters/tests/script_execution.rs)
 when changing trigger handling.
 
+## Workflow Git synchronization
+
+`gitSync` targets the saved default branch once per repository per run.
+Preparation requires Execute. The [queue transaction](../../src/infrastructure/adapters/src/persistence/postgres/git/repositories/execution/queries.rs)
+checks the current grant, repository version, idle state and active workflow
+step before linking the claim and queuing the ref. It uses the automated
+sync path so a workflow cannot retry an interrupted hook that needs manual review.
+
+The worker settles the claim under the native attempt timestamp fence
+before requeuing any later requests. It records the branch, source association
+version, commit and whether the previous successful SHA differed. The first
+successful sync counts as changed. Cancellation waits for admitted work.
+Stale attempts without hooks follow normal Git recovery. Interrupted hooks
+leave the outcome unconfirmed. The [workflow persistence regression](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs)
+checks admission and the [Build handoff](builds-and-build-pools.md#workflow-builds).
+
 ## Workflow triggers
 
 New workflows and renames follow Deployment naming rules (1–64 ASCII

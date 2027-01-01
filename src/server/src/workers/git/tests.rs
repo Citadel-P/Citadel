@@ -18,6 +18,15 @@ struct SlowStore {
     schedules: AtomicUsize,
 }
 impl GitRepositoryExecutionPersistence for SlowStore {
+    fn enqueue_workflow(
+        &self,
+        _actor: ActorId,
+        _id: Uuid,
+        _revision: i64,
+        _step: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<(), GitRepositoryExecutionError>> {
+        unreachable!()
+    }
     fn enqueue_build<'a>(
         &'a self,
         _: ActorId,

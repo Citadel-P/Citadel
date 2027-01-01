@@ -52,6 +52,21 @@ impl GitRepositoryExecutionPersistence for PostgresGitRepositoryExecutionPersist
         self.enqueue_apply_impl(actor_id, id, branch)
     }
 
+    fn enqueue_workflow(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        revision: i64,
+        step: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<(), GitRepositoryExecutionError>> {
+        self.enqueue(
+            actor,
+            id,
+            None,
+            queries::Request::Workflow { revision, step },
+        )
+    }
+
     fn enqueue_build<'a>(
         &'a self,
         actor: ActorId,
@@ -63,9 +78,7 @@ impl GitRepositoryExecutionPersistence for PostgresGitRepositoryExecutionPersist
             actor,
             id,
             Some(branch),
-            None,
-            "Apply",
-            Some(association_version),
+            queries::Request::Build(association_version),
         )
     }
 

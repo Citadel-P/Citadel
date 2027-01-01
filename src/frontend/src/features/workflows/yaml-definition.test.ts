@@ -22,6 +22,7 @@ const catalog: Catalog = {
     { label: 'Example', value: 'stack-id' },
   ],
   policies: [{ label: 'Files', value: 'policy-id' }],
+  gitRepositories: [],
   builds: [],
   deployments: [{ label: 'Demo · Local', value: 'deployment-id' }],
   scripts: [{ label: 'Verify', value: 'script-id' }],
@@ -450,4 +451,40 @@ it('round trips a Build Project and validates its typed outputs as Script inputs
   expect(readWorkflowYaml(source + '\n  - build: Application', draft, options).issue?.message).toMatch(
     /different Build Project/,
   );
+});
+
+it('round trips a Git sync and binds typed results to a downstream Script', () => {
+  const options = {
+    ...catalog,
+    gitRepositories: [{ name: 'Source', label: 'Source · main', value: 'repo' }],
+    scripts: [
+      {
+        label: 'Verify',
+        value: 'verify',
+        contract: { inputs: { commitSha: 'string', changed: 'boolean', branch: 'string' }, outputs: {} },
+      },
+    ],
+  };
+  const source = [
+    'name: Sync-and-verify',
+    'steps:',
+    '  - id: source',
+    '    gitSync: Source',
+    '  - script: Verify',
+    '    inputs:',
+    '      branch: ${{ steps.source.outputs.branch }}',
+    '      commitSha: ${{ steps.source.outputs.commitSha }}',
+    '      changed: ${{ steps.source.outputs.changed }}',
+  ].join('\n');
+  const result = readWorkflowYaml(source, draft, options);
+  expect(result.issue).toBeUndefined();
+  expect(result.targets?.gitRepositories).toBe(true);
+  expect(result.definition?.nodes[0]).toEqual({ kind: 'GitSync', gitRepositoryId: 'repo' });
+  expect(readWorkflowYaml(workflowYaml(result.definition!, options), draft, options).definition).toEqual(
+    result.definition,
+  );
+  expect(
+    readWorkflowYaml(source.replace('outputs.changed', 'outputs.branch'), draft, options).issue?.message,
+  ).toContain('boolean');
+  expect(readWorkflowYaml(source + '\n  - gitSync: Source', draft, options).issue?.message).toContain('only once');
 });

@@ -8,7 +8,7 @@ impl PostgresGitRepositoryExecutionPersistence {
         id: Uuid,
         branch: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
-        self.enqueue(actor_id, id, branch, None, "Manual", None)
+        self.enqueue(actor_id, id, branch, queries::Request::Manual)
     }
 }
 
@@ -20,7 +20,12 @@ impl PostgresGitRepositoryExecutionPersistence {
         branch: &'a str,
         expected: &'a WebhookConfig,
     ) -> BoxFuture<'a, Result<(), GitRepositoryExecutionError>> {
-        self.enqueue(actor_id, id, Some(branch), Some(expected), "Webhook", None)
+        self.enqueue(
+            actor_id,
+            id,
+            Some(branch),
+            queries::Request::Webhook(expected),
+        )
     }
 }
 
@@ -187,7 +192,16 @@ WITH candidates AS MATERIALIZED (
       lasterror=CASE WHEN candidates.hooks THEN 'Synchronization interrupted. Review hook side effects and run Sync manually.' ELSE 'Previous synchronization was interrupted.' END
   FROM candidates WHERE reference.gitrepositoryid=candidates.id
     AND reference.status='Syncing' AND reference.lastsyncedat<$1
-  RETURNING reference.gitrepositoryid, candidates.hooks
+  RETURNING reference.gitrepositoryid,reference.branch, candidates.hooks
+), interrupted AS (
+  UPDATE workflowstepclaims c SET outcome='Unconfirmed',finishedat=clock_timestamp()
+  FROM stale WHERE stale.hooks AND c.kind='GitSync' AND c.outcome IS NULL
+    AND c.targetid=stale.gitrepositoryid AND c.gitbranch=stale.branch
+  RETURNING c.runid
+), wake AS (
+  UPDATE workflowruns SET nextcheck=clock_timestamp(),rowversion=rowversion+1
+  WHERE id IN (SELECT runid FROM interrupted) AND finishedat IS NULL
+  RETURNING pg_notify('citadel_workflow_work','')
 )
 UPDATE gitrepositories
 SET controlstate=CASE WHEN stale.hooks AND NOT EXISTS (SELECT 1 FROM gitrepositoryrefs pending WHERE pending.gitrepositoryid=gitrepositories.id AND pending.status='Pending') THEN 'Idle' ELSE 'Queued' END,

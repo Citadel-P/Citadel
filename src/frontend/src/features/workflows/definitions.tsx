@@ -67,6 +67,7 @@ export function useCommitDefinition() {
 type MembershipTarget =
   | { stackId: string }
   | { deploymentId: string }
+  | { gitRepositoryId: string }
   | { buildProjectId: string }
   | { scriptId: string }
   | { backupPolicyId: string };
@@ -79,7 +80,12 @@ export function WorkflowMembership(target: MembershipTarget) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-8" aria-label="Linked workflows" title="Linked workflows">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8 last:mr-2"
+          aria-label="Linked workflows"
+          title="Linked workflows">
           <CitadelIcons.Workflow />
         </Button>
       </PopoverTrigger>

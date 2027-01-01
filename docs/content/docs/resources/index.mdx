@@ -199,6 +199,33 @@ after edits or deletion. If a target changes before its step starts,
 Citadel can block that step. If another tab saves changes, open the latest
 version and review it before running.
 
+### Synchronize Git source
+
+Choose **Add step → Sync Git Repository** and select a repository you can
+execute. The picker shows its default branch. Each repository can appear
+in one sync step per workflow. If a sync is already running when the step
+starts, wait for it to finish before retrying.
+
+Use this step when a Script needs the branch or commit, or when several
+Build Projects should use the same source revision. A successful sync
+provides `branch` and `commitSha` as Text and `changed` as Boolean.
+`changed` is true on the first successful sync or when the branch moved
+since its last successful sync. An unchanged branch still counts as success.
+
+```yaml
+name: sync-and-build
+steps:
+  - id: source
+    gitSync: storefront
+  - build: app
+    needs: [source]
+```
+
+A directly connected **Run Build** uses this exact commit when the project
+uses the same repository and branch. Other builds synchronize their own
+branch as usual. For a single build that just needs the latest source,
+**Run Build** is enough. Cancelling a workflow lets an admitted sync finish.
+
 ### Build an image and use it in a Script
 
 Choose **Run Build** and select an enabled [Build Project](/resources/builds).
@@ -256,7 +283,7 @@ Open the run and select a Stack action to review the target, timing and result. 
 
 ### Find linked workflows
 
-Look for the workflow icon on the tab bar of a Stack, Deployment, Build Project, Script or Backup Policy. It appears when the resource belongs to a workflow you can view. Script links include both steps and event triggers. On a Stack with an active workflow, the icon opens the run directly.
+Look for the workflow icon on the tab bar of a Stack, Deployment, Git Repository, Build Project, Script or Backup Policy. It appears when the resource belongs to a workflow you can view. Script links include both steps and event triggers. On a Stack with an active workflow, the icon opens the run directly.
 
 ### Review step results
 
