@@ -31,7 +31,10 @@ applied. Copies start with automation paused.
 Config contains the designer. The shared header saves metadata and tags
 against the displayed revision once Config is clean. Edit and Duplicate load
 one authorized definition. The header sends only changed metadata and the
-version. The server applies all selected tags before returning the list. Runs lists the selected
+version. Successful header edits clear the old revision from the URL and
+preserve the active tab. The server applies all selected tags before
+returning workflow summaries. Stack and Deployment membership lookups
+request summaries scoped to the workload. Runs lists the selected
 workflow's executions across revisions. History scopes activities to that
 workflow. One-time Stack runs and run links open independently of the form.
 

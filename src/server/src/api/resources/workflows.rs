@@ -136,6 +136,62 @@ pub enum WorkflowNodeSchema {
     },
 }
 
+#[derive(serde::Deserialize, utoipa::IntoParams)]
+#[serde(rename_all = "camelCase")]
+#[into_params(parameter_in=Query,rename_all="camelCase")]
+pub(crate) struct WorkflowCatalogQuery {
+    pub stack_id: Option<Uuid>,
+    pub deployment_id: Option<Uuid>,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowLastRunView {
+    id: Uuid,
+    started_at: DateTime<Utc>,
+    status: String,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowSummaryView {
+    id: Uuid,
+    version: i64,
+    name: String,
+    description: Option<String>,
+    tag_ids: Vec<Uuid>,
+    stack_id: Option<Uuid>,
+    enabled: Option<bool>,
+    #[schema(value_type=Option<WorkflowSchedule>)]
+    schedule: Option<citadel_workflows::Schedule>,
+    #[schema(value_type=Option<WorkflowScriptEvent>)]
+    event: Option<citadel_workflows::ScriptEvent>,
+    step_count: u32,
+    last_run: Option<WorkflowLastRunView>,
+}
+
+impl From<citadel_workflows::WorkflowSummary> for WorkflowSummaryView {
+    fn from(row: citadel_workflows::WorkflowSummary) -> Self {
+        Self {
+            id: row.id,
+            version: row.version,
+            name: row.name,
+            description: row.description,
+            tag_ids: row.tag_ids,
+            enabled: row.enabled,
+            stack_id: row.stack_id,
+            schedule: row.schedule,
+            event: row.event,
+            step_count: row.step_count,
+            last_run: row.last_run.map(|run| WorkflowLastRunView {
+                id: run.id,
+                status: run.status.to_string(),
+                started_at: run.started_at,
+            }),
+        }
+    }
+}
+
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDefinitionView {

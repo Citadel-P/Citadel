@@ -5249,16 +5249,13 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
         .await
         .unwrap();
     assert_eq!(
-        workflows
-            .definitions(actor, true, Some(d.id))
-            .await
-            .unwrap(),
-        vec![d.clone()]
+        workflows.definition(actor, true, d.id).await.unwrap(),
+        Some(d.clone())
     );
     let other = ActorId::new(Uuid::now_v7());
     assert!(
         workflows
-            .definitions(other, true, None)
+            .catalog(other, true, None, &[])
             .await
             .unwrap()
             .is_empty()
@@ -5280,23 +5277,49 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
     assert_eq!(usage(actor).await, 1);
     assert_eq!(usage(other).await, 0);
     let name = tag.to_string().to_uppercase();
-    assert_eq!(
-        workflows
-            .filtered_definitions(actor, true, None, std::slice::from_ref(&name))
+    use citadel_workflows::WorkflowTarget;
+    let tagged = workflows
+        .catalog(actor, true, None, std::slice::from_ref(&name))
+        .await
+        .unwrap();
+    assert_eq!(tagged.len(), 1);
+    assert_eq!(tagged[0].id, d.id);
+    assert_eq!(tagged[0].step_count, 4);
+    assert_eq!(tagged[0].tag_ids, [tag]);
+    assert!(tagged[0].last_run.is_none());
+    for target in [
+        WorkflowTarget::Stack(stack.id),
+        WorkflowTarget::Deployment(deployment),
+    ] {
+        let linked = workflows
+            .catalog(actor, true, Some(target), &[])
             .await
-            .unwrap(),
-        vec![d.clone()]
-    );
+            .unwrap();
+        assert_eq!(linked.len(), 1);
+        assert_eq!(linked[0].id, d.id);
+    }
     assert!(
         workflows
-            .filtered_definitions(other, true, None, std::slice::from_ref(&name))
+            .catalog(
+                actor,
+                true,
+                Some(WorkflowTarget::Deployment(Uuid::now_v7())),
+                &[]
+            )
             .await
             .unwrap()
             .is_empty()
     );
     assert!(
         workflows
-            .filtered_definitions(actor, true, None, &[name, "missing".into()])
+            .catalog(other, true, None, std::slice::from_ref(&name))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        workflows
+            .catalog(actor, true, None, &[name, "missing".into()])
             .await
             .unwrap()
             .is_empty()
@@ -5327,11 +5350,8 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
     invalid_tag.tag_ids = vec![Uuid::now_v7()];
     assert!(workflows.put(actor, invalid_tag).await.is_err());
     assert_eq!(
-        workflows
-            .definitions(actor, true, Some(d.id))
-            .await
-            .unwrap(),
-        vec![d.clone()]
+        workflows.definition(actor, true, d.id).await.unwrap(),
+        Some(d.clone())
     );
     let mut edit = d.clone();
     edit.name = "Edited".into();
@@ -5378,10 +5398,10 @@ async fn workflow_definition_revision_and_native_script_claim_are_durable() {
     );
     assert!(
         workflows
-            .definitions(actor, true, Some(d.id))
+            .definition(actor, true, d.id)
             .await
             .unwrap()
-            .is_empty()
+            .is_none()
     );
     assert!(workflows.put(actor, create_retry).await.is_err());
     assert!(workflows.put(actor, updated).await.is_err());
@@ -5674,19 +5694,16 @@ async fn workflow_without_stack_reserves_the_definition_and_checks_script_access
     );
     assert!(
         workflows
-            .definitions(actor, false, Some(d.id))
+            .definition(actor, false, d.id)
             .await
             .unwrap()
-            .is_empty()
+            .is_none()
     );
     sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions)
       VALUES(gen_random_uuid(),$1,4,$2,13,0)").bind(actor.value()).bind(script).execute(&pool).await.unwrap();
     assert_eq!(
-        workflows
-            .definitions(actor, false, Some(d.id))
-            .await
-            .unwrap(),
-        vec![d]
+        workflows.definition(actor, false, d.id).await.unwrap(),
+        Some(d)
     );
     let read = workflows
         .list(actor, false, Some(id), None)
@@ -5916,15 +5933,15 @@ async fn workflow_trigger_admission_is_private_durable_and_fenced_by_definition_
     let id = definition.id;
     assert!(
         workflows
-            .definitions(actor, false, Some(id))
+            .definition(actor, false, id)
             .await
             .unwrap()
-            .is_empty()
+            .is_none()
     );
     grant(source).await;
     assert_eq!(
-        workflows.definitions(actor, false, Some(id)).await.unwrap(),
-        vec![definition.clone()]
+        workflows.definition(actor, false, id).await.unwrap(),
+        Some(definition.clone())
     );
 
     let finish = async |trigger: &str, status: &str, uncertain: bool| {
@@ -6182,7 +6199,20 @@ async fn workflow_history_limits_visible_runs_after_authorization_and_keeps_old_
         [&active[..], &hidden_active[..], &hidden[..97]].concat()
     );
     let outside_page = visible[109];
-    for (run_id, allowed) in [(outside_page, true), (hidden[0], false)] {
+    // A previous revision can have a different target. Pick the latest
+    // authorized run even beyond the global window and exclude hidden rows.
+    use citadel_workflows::WorkflowDefinitions;
+    sqlx::query("INSERT INTO workflowdefinitions(id,actorid,rowversion,definition)
+        SELECT (plan->'definition'->>'id')::uuid,actorid,1,plan->'definition' FROM workflowruns WHERE id=$1")
+        .bind(outside_page).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE workflowruns SET plan=jsonb_set(plan,'{definition,id}',(SELECT plan->'definition'->'id' FROM workflowruns WHERE id=$1)) WHERE id=$2")
+        .bind(outside_page).bind(hidden[0]).execute(&pool).await.unwrap();
+    for (admin, expected) in [(false, outside_page), (true, hidden[0])] {
+        let catalog = store.catalog(owner, admin, None, &[]).await.unwrap();
+        assert_eq!(catalog.len(), 1);
+        assert_eq!(catalog[0].last_run.as_ref().unwrap().id, expected);
+    }
+    for (run_id, allowed) in [(outside_page, true), (hidden[1], false)] {
         let definition = sqlx::query_scalar::<_, Uuid>(
             "SELECT (plan->'definition'->>'id')::uuid FROM workflowruns WHERE id=$1",
         )
@@ -6226,11 +6256,49 @@ async fn workflow_history_limits_visible_runs_after_authorization_and_keeps_old_
             .unwrap()
             .is_empty()
     );
+    // A type-wide read grant can make the newer revision visible, but
+    // granting access to a different resource type must have no effect.
+    let role = Uuid::now_v7();
+    sqlx::query("INSERT INTO roles(id,name,roletype) VALUES($1,$1::text,'Custom')")
+        .bind(role)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO actorroles(actorid,roleid) VALUES($1,$2)")
+        .bind(owner.value())
+        .bind(role)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (kind, expected) in [
+        (ResourceType::Deployment, outside_page),
+        (ResourceType::Script, hidden[0]),
+    ] {
+        sqlx::query(
+            "INSERT INTO permissions(id,permissionlevel,resourcetype,roleid,specificpermissions)
+            VALUES(uuidv7(),1,$1,$2,0)",
+        )
+        .bind(kind as i32)
+        .bind(role)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let catalog = store.catalog(owner, false, None, &[]).await.unwrap();
+        assert_eq!(catalog[0].last_run.as_ref().unwrap().id, expected);
+    }
+    assert_eq!(recent(false).await, recent(true).await);
     sqlx::query("UPDATE actors SET isenabled=false WHERE id=$1")
         .bind(owner.value())
         .execute(&pool)
         .await
         .unwrap();
+    assert!(
+        store
+            .catalog(owner, false, None, &[])
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(recent(true).await.is_empty());
     assert!(
         store
@@ -6269,8 +6337,42 @@ async fn workflow_dispatch_excludes_busy_runs_and_preserves_a_short_delay() {
             VALUES($1,$2,0,0,'Script',jsonb_set($3,'{steps,1,resumeAt}',to_jsonb(clock_timestamp()+interval '3 seconds')),now()-interval '1 minute')")
             .bind(id).bind(actor.value()).bind(plan).execute(&pool).await.unwrap();
     }
-    let a = store.due(&busy).await.unwrap().unwrap();
+    let pending = Uuid::now_v7();
+    let failed = json!({
+        "definition": {"id":pending,"version":1,"name":"Alert queue",
+            "targets":{"rules":{"failure":Uuid::now_v7()}},
+            "nodes":[{"kind":"Script","scriptId":Uuid::now_v7()}]},
+        "steps":[{"id":"one","status":"Failed","withinHealthWindow":false}],
+        "revisions":{"0":1}
+    });
+    let deadline = sqlx::query_scalar::<_, chrono::DateTime<chrono::Utc>>(
+        "INSERT INTO workflowruns(id,actorid,stackversion,policyversion,stage,status,plan,finishedat,alertstatus,nextcheck)
+        VALUES($1,$2,0,0,'Script','Failed',$3,now(),'Pending',now()-interval '2 minutes') RETURNING nextcheck"
+    )
+    .bind(pending)
+    .bind(actor.value())
+    .bind(failed)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(store.next_check(&busy).await.unwrap(), Some(deadline));
+    // A locked alert cannot stall unrelated active work. Once available,
+    // the older alert must still win over the other ready run.
+    let mut held = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM workflowruns WHERE id=$1 FOR UPDATE")
+        .bind(pending)
+        .execute(&mut *held)
+        .await
+        .unwrap();
+    let a = tokio::time::timeout(std::time::Duration::from_secs(2), store.due(&busy))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     assert_eq!(a.id, first);
+    held.rollback().await.unwrap();
+    assert_eq!(store.due(&busy).await.unwrap().unwrap().id, pending);
+    busy.push(pending);
     busy.push(a.id);
     // Cancellation resets the deadline even if a controller is still reconciling.
     store.cancel(actor, a.id).await.unwrap();

@@ -714,6 +714,10 @@ mod graphs {
         r.resume_at = Some(deadline);
         tick(&mut r, Outcome::Running);
         assert_eq!((r.cursor, r.resume_at), (1, None));
+        assert!(
+            !r.select_observation(0),
+            "a future delay needs no sibling observation"
+        );
         tick(&mut r, Outcome::Succeeded);
         assert_eq!((r.cursor, r.resume_at), (0, Some(deadline)));
         r.cancel_requested = true;
@@ -815,6 +819,51 @@ mod graphs {
         for expected in [2, 1, 3, 4] {
             tick(&mut r, Outcome::Succeeded);
             assert_eq!(r.cursor, expected);
+        }
+    }
+
+    #[test]
+    fn failed_verification_prerequisite_skips_deploy_but_allows_cleanup() {
+        for condition in [Success, Always] {
+            let mut d = definition(vec![
+                Backup {},
+                Deploy {},
+                script(),
+                Delay { seconds: 1 },
+                Health {},
+                script(),
+            ]);
+            d.parallelism = Some(1);
+            d.graph = vec![
+                link("backup", &[], Success),
+                link("deploy", &["backup"], Success),
+                link("preflight", &[], Success),
+                link("join", &["preflight", "deploy"], condition),
+                link("verify", &["deploy", "join"], Success),
+                link("cleanup", &["verify"], Always),
+            ];
+            d.validate().unwrap();
+            let mut r = run();
+            r.plan = Some(Plan {
+                steps: d.initial_steps(Utc::now()).unwrap(),
+                definition: d,
+                trigger: None,
+                revisions: Default::default(),
+            });
+            tick(&mut r, Outcome::Succeeded);
+            assert_eq!(r.cursor, 2);
+            tick(&mut r, Outcome::Failed);
+            if condition == Always {
+                assert_eq!(r.cursor, 1);
+            } else {
+                assert_eq!(r.cursor, 5);
+                let steps = &r.plan.as_ref().unwrap().steps;
+                assert_eq!(steps[1].status, Skipped);
+                assert!(steps[1].started_at.is_none());
+                assert_eq!(steps[4].status, Skipped);
+                tick(&mut r, Outcome::Succeeded);
+                assert_eq!(r.outcome, Outcome::Failed);
+            }
         }
     }
 

@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import {
   LicenseCapability,
   type WorkflowDefinitionView,
@@ -37,6 +37,7 @@ export function workflowFields(d?: WorkflowDefinitionView, copy = false, templat
 export function useWorkflowForm(editId?: string) {
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const { hash } = useLocation();
   const copyId = editId ? null : params.get('duplicateFrom');
   const template = !editId && params.get('template') === 'stack';
   const definitions = useDefinition(editId ?? copyId);
@@ -172,15 +173,27 @@ export function useWorkflowForm(editId?: string) {
   }
   async function saveDefinition() {
     if (disabledReason || busy) throw new Error(disabledReason ?? 'Please wait for the pending action.');
-    const { data } = await save.mutateAsync({ data: draft });
-    reset(data);
+    // The mutation commits to the shared cache even after unmount. Only
+    // the editor that submitted the change should navigate on success.
+    await save.mutateAsync({ data: draft }, { onSuccess: ({ data }) => reset(data) });
   }
   async function saveHeader(patch: Partial<Pick<WorkflowDefinitionView, 'name' | 'description' | 'tagIds'>>) {
     if (!base || busy || stale || dirty || yamlDirty)
       throw new Error('Save or discard your pending configuration before editing workflow details.');
-    const { data } = await metadata.mutateAsync({ id: base.id, data: { version: base.version, ...patch } });
-    pin(data);
-    newRequest(randomUuid());
+    await metadata.mutateAsync(
+      { id: base.id, data: { version: base.version, ...patch } },
+      {
+        onSuccess: ({ data }) => {
+          if (params.has('revision')) {
+            const next = new URLSearchParams(params);
+            next.delete('revision');
+            navigate({ search: next.toString(), hash }, { replace: true });
+          }
+          pin(data);
+          newRequest(randomUuid());
+        },
+      },
+    );
   }
   function run() {
     if (!runIssue && details.ready && !busy)

@@ -172,9 +172,8 @@ impl WorkflowService {
         let mut plan = if let Some((key, version)) = saved {
             let d = self
                 .store
-                .definitions(actor, p.is_administrator(), Some(key))
+                .definition(actor, p.is_administrator(), key)
                 .await?
-                .pop()
                 .ok_or(Error::NotFound)?;
             if d.version != version || t != d.targets {
                 return Err(Error::Changed);
@@ -305,7 +304,11 @@ impl WorkflowService {
             return Ok(());
         }
         let graph = run.current_state().is_some();
-        let transition = self.transition(&mut run, stop).await?;
+        // A pass can admit only the persisted cursor. Reuse its identity,
+        // Stack and trigger checks for read-only sibling observations, but
+        // still check the grant of every native target individually.
+        let mut scope = None;
+        let transition = self.transition(&mut run, stop, &mut scope).await?;
         if transition == Transition::Committed {
             self.notifier.run_changed(actor, run.id);
             return Ok(());
@@ -319,7 +322,7 @@ impl WorkflowService {
                     continue;
                 }
                 let step = run.step;
-                let observation = self.transition(&mut run, stop).await?;
+                let observation = self.transition(&mut run, stop, &mut scope).await?;
                 debug_assert!(observation != Transition::Committed);
                 run.record_graph(step, observation == Transition::Revoked, Utc::now());
             }
@@ -344,12 +347,17 @@ impl WorkflowService {
         &self,
         run: &mut Run,
         stop: &CancellationToken,
+        scope: &mut Option<ActorPrincipal>,
     ) -> Result<Transition, Error> {
         if run.cancel_requested && !run.awaiting_child() {
             run.stop_remaining();
             return Ok(Transition::Local);
         }
-        let principal = match self.dispatch_principal(run).await {
+        // Cancelling a native backup is a mutation even for a sibling.
+        if run.cancel_requested && run.step == Step::Backup {
+            *scope = None;
+        }
+        let admin = match self.step_access(run, scope).await {
             Ok(p) => p,
             Err(Error::Forbidden) => {
                 // Finish observing committed native work even after the
@@ -374,9 +382,7 @@ impl WorkflowService {
             return Ok(Transition::Local);
         }
         let observing = run.awaiting_child();
-        let transition = self
-            .execute(run, principal.is_administrator(), stop)
-            .await?;
+        let transition = self.execute(run, admin, stop).await?;
         // A rejected native claim may be a changed run or a revoked grant.
         // Recheck before permitting a conditional recovery action.
         if transition == Transition::Local
@@ -384,7 +390,7 @@ impl WorkflowService {
             && run.outcome == Outcome::Failed
             && run.current_state().is_some()
         {
-            match self.dispatch_principal(run).await {
+            match self.step_access(run, &mut None).await {
                 Err(Error::Forbidden) => return Ok(Transition::Revoked),
                 Err(error) => return Err(error),
                 Ok(_) => {}
@@ -393,13 +399,22 @@ impl WorkflowService {
         Ok(transition)
     }
 
-    async fn dispatch_principal(&self, run: &Run) -> Result<ActorPrincipal, Error> {
-        let p = self.authorize(run.actor, run.targets).await?;
-        self.check_dispatch(&p, run).await?;
+    async fn step_access(
+        &self,
+        run: &Run,
+        scope: &mut Option<ActorPrincipal>,
+    ) -> Result<bool, Error> {
+        let principal = if let Some(p) = scope.as_ref() {
+            p
+        } else {
+            let p = self.authorize(run.actor, run.targets).await?;
+            self.check_dispatch(&p, run).await?;
+            scope.insert(p)
+        };
         if let Some(node) = run.current_node() {
-            self.authorize_node(&p, node).await?;
+            self.authorize_node(principal, node).await?;
         }
-        Ok(p)
+        Ok(principal.is_administrator())
     }
 
     async fn execute(
@@ -530,7 +545,7 @@ impl WorkflowService {
         }
         // Preview can perform remote I/O. Recheck grants after it and use
         // the current principal when entering the native claim.
-        let principal = match self.dispatch_principal(run).await {
+        let admin = match self.step_access(run, &mut None).await {
             Ok(p) => p,
             Err(Error::Forbidden) => {
                 return Ok(Transition::Revoked);
@@ -547,7 +562,7 @@ impl WorkflowService {
             run.block("Backup coverage changed or could not be verified. Deployment blocked.");
             return Ok(Transition::Local);
         }
-        if !self.stack_ready(run, principal.is_administrator()).await {
+        if !self.stack_ready(run, admin).await {
             run.block("The Stack changed or is no longer healthy. Deployment blocked.");
             return Ok(Transition::Local);
         }
@@ -564,12 +579,7 @@ impl WorkflowService {
         };
         match self
             .stacks
-            .apply_selected_tracked(
-                run.actor,
-                principal.is_administrator(),
-                t.stack.ok_or(Error::NotFound)?,
-                options,
-            )
+            .apply_selected_tracked(run.actor, admin, t.stack.ok_or(Error::NotFound)?, options)
             .await
         {
             Ok(_) => return Ok(Transition::Committed),

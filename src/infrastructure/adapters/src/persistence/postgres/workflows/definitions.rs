@@ -2,36 +2,94 @@ use super::super::{activities::store::insert_activity, tags::links};
 use super::runs::{PostgresWorkflows, storage};
 use citadel_activities::{ActivityEvent, ActivityEventInfo};
 use citadel_primitives::{ActorId, ResourceType};
-use citadel_workflows::{Definition, ResultOf, WorkflowDefinitions, WorkflowError};
+use citadel_workflows::{
+    Definition, ResultOf, WorkflowDefinitions, WorkflowError, WorkflowSummary, WorkflowTarget,
+};
 use sqlx::types::Json;
 use uuid::Uuid;
 
+macro_rules! visible_definitions {
+    () => {
+        concat!(" FROM workflowdefinitions d JOIN enabled_actor e ON d.actorid=e.id
+            CROSS JOIN LATERAL (SELECT (definition->'targets'->>'stack')::uuid AS stackid,
+            (definition->'targets'->>'policy')::uuid AS policyid, definition->'nodes' AS nodes, (definition->'event'->>'scriptId')::uuid AS sourceid) t
+            WHERE NOT (d.definition ? 'deleted') ", include_str!("accessible.sql"))
+    };
+}
+
+macro_rules! definition_tags {
+    () => {"ARRAY(SELECT tagid FROM resourcetags WHERE resourcetype='Workflow' AND resourceid=d.id ORDER BY tagid)"};
+}
+
 impl WorkflowDefinitions for PostgresWorkflows {
-    fn filtered_definitions<'a>(
+    fn definition(
+        &self,
+        actor: ActorId,
+        admin: bool,
+        id: Uuid,
+    ) -> ResultOf<'_, Option<Definition>> {
+        Box::pin(async move {
+            let row = sqlx::query_scalar::<_, Json<Definition>>(concat!(
+                include_str!("../enabled_actor_scope.sql"),
+                " SELECT d.definition || jsonb_build_object('tagIds',",
+                definition_tags!(),
+                ")",
+                visible_definitions!(),
+                " AND d.id=$7"
+            ))
+            .bind(actor.value())
+            .bind(admin)
+            .bind(ResourceType::Stack as i32)
+            .bind(ResourceType::BackupPolicy as i32)
+            .bind(ResourceType::Script as i32)
+            .bind(ResourceType::Deployment as i32)
+            .bind(id)
+            .fetch_optional(&self.0)
+            .await
+            .map_err(storage)?;
+            Ok(row.map(|Json(d)| d))
+        })
+    }
+
+    fn catalog<'a>(
         &'a self,
         actor: ActorId,
         admin: bool,
-        id: Option<Uuid>,
+        target: Option<WorkflowTarget>,
         tags: &'a [String],
-    ) -> ResultOf<'a, Vec<Definition>> {
+    ) -> ResultOf<'a, Vec<WorkflowSummary>> {
         Box::pin(async move {
-            let rows=sqlx::query_scalar::<_,Json<Definition>>(concat!(
+            let (stack, deployment) = match target {
+                Some(WorkflowTarget::Stack(id)) => (Some(id), None),
+                Some(WorkflowTarget::Deployment(id)) => (None, Some(id)),
+                None => (None, None),
+            };
+            // Use the definition history index for each visible row. A previous
+            // revision can reference different targets, so authorize it separately.
+            let rows=sqlx::query_scalar::<_,Json<WorkflowSummary>>(concat!(
                 include_str!("../enabled_actor_scope.sql"),
-                " SELECT d.definition || jsonb_build_object('tagIds',ARRAY(
-                    SELECT tagid FROM resourcetags WHERE resourcetype='Workflow' AND resourceid=d.id ORDER BY tagid
-                )) FROM workflowdefinitions d JOIN enabled_actor e ON d.actorid=e.id
-                CROSS JOIN LATERAL (SELECT (definition->'targets'->>'stack')::uuid AS stackid,
-                (definition->'targets'->>'policy')::uuid AS policyid, definition->'nodes' AS nodes, (definition->'event'->>'scriptId')::uuid AS sourceid) t
-                WHERE NOT (d.definition ? 'deleted') AND ($7::uuid IS NULL OR d.id=$7) ",
-                include_str!("accessible.sql"),
-                " AND (cardinality($8::text[])=0 OR (",
-                super::super::authorization::all_requested_tags!("d.id","'Workflow'","$8"),
-                ")) ORDER BY lower(definition->>'name'),d.id"))
+                " SELECT jsonb_build_object(
+                    'id',d.id,'version',d.rowversion,'name',d.definition->'name','description',d.definition->'description',
+                    'stack_id',t.stackid,'enabled',d.definition->'enabled','schedule',d.definition->'schedule',
+                    'event',d.definition->'event','step_count',jsonb_array_length(t.nodes),
+                    'tag_ids',",definition_tags!(),",
+                    'last_run',(SELECT jsonb_build_object('id',r.id,'status',r.status,'started_at',r.startedat) FROM (",
+                        include_str!("list.sql"),
+                        " AND w.plan IS NOT NULL AND w.plan->'definition'->>'id'=d.id::text ",
+                        include_str!("accessible.sql"),
+                        " ORDER BY w.startedat DESC, w.id DESC LIMIT 1) r)) ",
+                visible_definitions!(),
+                " AND (cardinality($7::text[])=0 OR (",
+                super::super::authorization::all_requested_tags!("d.id","'Workflow'","$7"),
+                ")) AND ($8::uuid IS NULL OR t.stackid=$8)
+                AND ($9::uuid IS NULL OR t.nodes @> jsonb_build_array(jsonb_build_object('kind','Deployment','deploymentId',$9::uuid)))
+                ORDER BY lower(d.definition->>'name'),d.id"))
                 .bind(actor.value()).bind(admin).bind(ResourceType::Stack as i32)
                 .bind(ResourceType::BackupPolicy as i32)
-                .bind(ResourceType::Script as i32).bind(ResourceType::Deployment as i32).bind(id).bind(tags)
+                .bind(ResourceType::Script as i32).bind(ResourceType::Deployment as i32)
+                .bind(tags).bind(stack).bind(deployment)
                 .fetch_all(&self.0).await.map_err(storage)?;
-            Ok(rows.into_iter().map(|Json(d)| d).collect())
+            Ok(rows.into_iter().map(|Json(row)| row).collect())
         })
     }
 

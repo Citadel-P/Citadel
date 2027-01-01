@@ -10710,6 +10710,14 @@ export interface WorkflowDefinitionView {
   version: number;
 }
 
+export interface WorkflowLastRunView {
+  /** @format uuid */
+  id: string;
+  /** @format date-time */
+  startedAt: string;
+  status: string;
+}
+
 export interface WorkflowLink {
   condition: WorkflowCondition;
   id: string;
@@ -10810,6 +10818,27 @@ export interface WorkflowStepView {
   /** @format date-time */
   startedAt?: string | null;
   status: string;
+}
+
+export interface WorkflowSummaryView {
+  description?: string | null;
+  enabled?: boolean | null;
+  event?: WorkflowScriptEvent | null;
+  /** @format uuid */
+  id: string;
+  lastRun?: WorkflowLastRunView | null;
+  name: string;
+  schedule?: WorkflowSchedule | null;
+  /** @format uuid */
+  stackId?: string | null;
+  /**
+   * @format int32
+   * @min 0
+   */
+  stepCount: number;
+  tagIds: string[];
+  /** @format int64 */
+  version: number;
 }
 
 export interface WorkloadHealth {
@@ -26036,7 +26065,7 @@ export class Api<
      * @name ListWorkflowDefinitions
      * @request GET:/api/v1/workflows/definitions
      * @secure
-     * @response `200` `(WorkflowDefinitionView)[]` List personal workflow definitions
+     * @response `200` `(WorkflowSummaryView)[]` List personal workflow definitions
      * @response `400` `ProblemDetails` Bad Request
      * @response `401` `ProblemDetails` Unauthorized
      * @response `403` `ProblemDetails` Forbidden
@@ -26046,12 +26075,16 @@ export class Api<
      */
     listWorkflowDefinitions: (
       query?: {
+        /** @format uuid */
+        stackId?: string;
+        /** @format uuid */
+        deploymentId?: string;
         /** Repeat to match all tag names, case-insensitively. An unknown name matches no resources. */
         tags?: string[];
       },
       params: RequestParams = {},
     ) =>
-      this.request<WorkflowDefinitionView[], ProblemDetails>({
+      this.request<WorkflowSummaryView[], ProblemDetails>({
         path: `/api/v1/workflows/definitions`,
         method: "GET",
         query: query,

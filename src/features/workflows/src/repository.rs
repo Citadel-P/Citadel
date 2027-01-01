@@ -15,21 +15,19 @@ pub trait WorkflowEntitlements: Send + Sync {
 }
 
 pub trait WorkflowDefinitions: Send + Sync {
-    fn definitions(
+    fn definition(
         &self,
         actor: ActorId,
         admin: bool,
-        id: Option<Uuid>,
-    ) -> ResultOf<'_, Vec<crate::Definition>> {
-        self.filtered_definitions(actor, admin, id, &[])
-    }
-    fn filtered_definitions<'a>(
+        id: Uuid,
+    ) -> ResultOf<'_, Option<crate::Definition>>;
+    fn catalog<'a>(
         &'a self,
         actor: ActorId,
         admin: bool,
-        id: Option<Uuid>,
+        target: Option<crate::WorkflowTarget>,
         tags: &'a [String],
-    ) -> ResultOf<'a, Vec<crate::Definition>>;
+    ) -> ResultOf<'a, Vec<crate::WorkflowSummary>>;
     fn put(&self, actor: ActorId, d: crate::Definition) -> ResultOf<'_, crate::Definition>;
     fn remove(&self, actor: ActorId, id: Uuid, version: i64) -> ResultOf<'_, ()>;
 }

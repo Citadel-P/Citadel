@@ -8,14 +8,26 @@ impl WorkflowService {
         &self,
         actor: ActorId,
         tags: &[String],
-    ) -> Result<Vec<Definition>, Error> {
+        stack: Option<Uuid>,
+        deployment: Option<Uuid>,
+    ) -> Result<Vec<crate::WorkflowSummary>, Error> {
+        let target = match (stack, deployment) {
+            (Some(id), None) => Some(crate::WorkflowTarget::Stack(id)),
+            (None, Some(id)) => Some(crate::WorkflowTarget::Deployment(id)),
+            (None, None) => None,
+            _ => {
+                return Err(Error::Invalid(
+                    "Filter by one Stack or Deployment at a time.",
+                ));
+            }
+        };
         let p = self
             .identity
             .execution_principal(actor)
             .await
             .map_err(access)?;
         self.store
-            .filtered_definitions(actor, p.is_administrator(), None, tags)
+            .catalog(actor, p.is_administrator(), target, tags)
             .await
     }
 
@@ -95,9 +107,8 @@ impl WorkflowService {
             .await
             .map_err(access)?;
         self.store
-            .definitions(actor, p.is_administrator(), Some(id))
+            .definition(actor, p.is_administrator(), id)
             .await?
-            .pop()
             .ok_or(Error::NotFound)
     }
 

@@ -346,8 +346,10 @@ impl WorkflowRepository for PostgresWorkflows {
     ) -> ResultOf<'a, Option<chrono::DateTime<chrono::Utc>>> {
         Box::pin(async move {
             sqlx::query_scalar(
-                "SELECT min(nextcheck) FROM workflowruns
-                WHERE (finishedat IS NULL OR alertstatus='Pending') AND id <> ALL($1)",
+                "SELECT least(
+                    (SELECT min(nextcheck) FROM workflowruns WHERE finishedat IS NULL AND id <> ALL($1)),
+                    (SELECT min(nextcheck) FROM workflowruns WHERE alertstatus='Pending' AND id <> ALL($1))
+                )",
             )
             .bind(busy)
             .fetch_one(&self.0)
@@ -362,14 +364,24 @@ impl WorkflowRepository for PostgresWorkflows {
             // must not postpone a shorter delay. Child completion, cancellation
             // and new work may move the deadline forward at any time.
             sqlx::query(
-                "UPDATE workflowruns SET nextcheck=least(clock_timestamp()+interval '5 seconds',
+                // Keep the predicates separate so each queue can stop at its
+                // first indexed entry. Only the earlier candidate is reserved.
+                "WITH active AS (
+                    SELECT id,nextcheck FROM workflowruns
+                    WHERE finishedat IS NULL AND nextcheck<=now() AND id <> ALL($1)
+                    ORDER BY nextcheck,id LIMIT 1 FOR UPDATE SKIP LOCKED
+                ), pending AS (
+                    SELECT id,nextcheck FROM workflowruns
+                    WHERE alertstatus='Pending' AND nextcheck<=now() AND id <> ALL($1)
+                    ORDER BY nextcheck,id LIMIT 1 FOR UPDATE SKIP LOCKED
+                )
+                UPDATE workflowruns SET nextcheck=least(clock_timestamp()+interval '5 seconds',
                     (SELECT min((s->>'resumeAt')::timestamptz)
                        FROM jsonb_array_elements(plan->'steps') s
                       WHERE (s->>'resumeAt')::timestamptz > now()))
-                WHERE id=(SELECT id FROM workflowruns
-                    WHERE (finishedat IS NULL OR alertstatus='Pending') AND nextcheck<=now()
-                    AND id <> ALL($1)
-                    ORDER BY nextcheck,id LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *",
+                WHERE id=(SELECT id FROM (
+                    SELECT * FROM active UNION ALL SELECT * FROM pending
+                ) candidates ORDER BY nextcheck,id LIMIT 1) RETURNING *",
             )
             .bind(busy)
             .fetch_optional(&self.0)

@@ -3,15 +3,17 @@ import { createActionsBuilder } from '@/components/custom/actions-builder';
 import { duplicateAction, editAction, removeEachAction } from '@/components/custom/resource-actions';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 
+type WorkflowIdentity = Pick<WorkflowDefinitionView, 'id' | 'name' | 'version'>;
+
 export const {
   dropdown: WorkflowDropdownActions,
   group: WorkflowGroupActions,
   info: WorkflowActions,
-} = createActionsBuilder<WorkflowDefinitionView>()
+} = createActionsBuilder<WorkflowIdentity>()
   .addAction(editAction((id) => '/workflows/edit/' + id + '/'))
   .addAction(duplicateAction({ path: '/workflows/add', useCanCreate: () => true }))
   .addAction({
-    ...removeEachAction<'deleteWorkflowDefinition', WorkflowDefinitionView>({
+    ...removeEachAction<'deleteWorkflowDefinition', WorkflowIdentity>({
       type: 'Workflow',
       mutateKey: 'deleteWorkflowDefinition',
       listPath: '/workflows',

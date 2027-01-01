@@ -119,8 +119,10 @@ a working health check. Stacks with host commands are excluded.
 
 ### Save a workflow
 
-Open **Automation → Workflows** to search your workflows, check recent
-results, or filter by tag. Use the row menu to edit, duplicate or delete a
+Open **Automation → Workflows** to search your workflows, filter by tag
+or see the latest run you can access for each workflow. This includes runs
+from earlier revisions and runs outside **Your recent runs**.
+Use the row menu to edit, duplicate or delete a
 workflow. Select several rows to delete them together. Deleting a workflow
 preserves existing runs.
 
@@ -180,7 +182,9 @@ For example, two three-minute delays between deployment and health
 verification need at least two slots and separate branches. Citadel gives
 ready health checks priority. If a health check also needs an independent
 branch, Citadel waits for that branch before deploying so it does not use up
-the five-minute verification window. Running actions keep their slots.
+the five-minute verification window. If that branch fails and the health
+check requires its success, Citadel skips the Stack deployment. Cleanup
+steps still follow their configured conditions. Running actions keep their slots.
 Connect repeated uses of the same Script in sequence. Citadel cannot tell
 if two different Scripts modify the same external service, so order those
 steps explicitly when they must run separately.

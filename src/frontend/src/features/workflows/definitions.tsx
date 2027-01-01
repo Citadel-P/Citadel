@@ -65,12 +65,11 @@ export function useCommitDefinition() {
 }
 
 export function WorkflowMembership({ stackId, deploymentId }: { stackId?: string; deploymentId?: string }) {
-  const read = useDefinitions();
-  const linked = read.data?.data.filter(
-    (d) =>
-      (!!stackId && d.stackId === stackId) ||
-      d.nodes.some((n) => n.kind === 'Deployment' && n.deploymentId === deploymentId),
-  );
+  const target = stackId ? { stackId } : { deploymentId };
+  const enabled = !!(stackId || deploymentId);
+  useDefinitionChanges(enabled);
+  const read = useRead('listWorkflowDefinitions', { query: target }, { enabled, refetchOnWindowFocus: true });
+  const linked = read.data?.data;
   if (read.isError || !linked?.length) return null;
   return (
     <Popover>

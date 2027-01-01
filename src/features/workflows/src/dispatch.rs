@@ -11,35 +11,51 @@ impl StepState {
     }
 }
 
+enum HealthJoin {
+    Pending,
+    Blocked,
+    Ready,
+}
+
 impl Plan {
     // Finish independent prerequisites of the health join before starting
     // the deployment clock. A node inside the window may itself be a join.
-    fn health_join_pending(&self, links: &[crate::WorkflowLink], deploy: usize) -> bool {
+    fn health_join(&self, links: &[crate::WorkflowLink], deploy: usize) -> HealthJoin {
         let Some(health) = self
             .definition
             .nodes
             .iter()
             .position(|node| node.step() == Step::Health)
         else {
-            return false;
+            return HealthJoin::Ready;
         };
         let mut visit = 1u32 << health;
+        let mut required = visit;
         for i in (0..=health).rev() {
             if visit & (1 << i) == 0 {
                 continue;
             }
+            // Always and Failure branches can still complete successfully
+            // when their own dependencies fail or are skipped.
+            let needs_success =
+                required & (1 << i) != 0 && links[i].condition == Condition::Success;
             for (j, parent) in self.steps[..i].iter().enumerate() {
                 if j == deploy || !links[i].needs.contains(&parent.id) {
                     continue;
                 }
                 if parent.within_health_window {
                     visit |= 1 << j;
+                    if needs_success {
+                        required |= 1 << j;
+                    }
                 } else if matches!(parent.status, Status::Running | Status::Waiting) {
-                    return true;
+                    return HealthJoin::Pending;
+                } else if needs_success && parent.status != Status::Succeeded {
+                    return HealthJoin::Blocked;
                 }
             }
         }
-        false
+        HealthJoin::Ready
     }
 
     /// Resolve skipped branches in topological order, then admit at most one
@@ -83,12 +99,24 @@ impl Plan {
         }
         // A later branch may have been skipped during this pass. Decide
         // whether its join still blocks deployment only after resolving skips.
+        if let Some(deploy) = (0..links.len())
+            .find(|&i| ready & (1 << i) != 0 && self.definition.nodes[i].step() == Step::Deploy)
+        {
+            match self.health_join(&links, deploy) {
+                HealthJoin::Pending => ready &= !(1 << deploy),
+                HealthJoin::Blocked => {
+                    let reason =
+                        "A required health check dependency did not succeed. Deployment skipped.";
+                    self.steps[deploy].finish(Status::Skipped, now, Some(reason.into()));
+                    // Resolve downstream skips and cleanup once more. A valid
+                    // workflow has at most one Deploy, which is now terminal.
+                    return self.ready(now);
+                }
+                HealthJoin::Ready => {}
+            }
+        }
         let index = (0..links.len())
             .filter(|&i| ready & (1 << i) != 0)
-            .filter(|&i| {
-                self.definition.nodes[i].step() != Step::Deploy
-                    || !self.health_join_pending(&links, i)
-            })
             .min_by_key(|&i| {
                 if self.definition.nodes[i].step() == Step::Health {
                     0
@@ -130,7 +158,7 @@ impl Run {
             Step::Backup => self.backup.is_some(),
             Step::Deploy => self.operation.is_some(),
             Step::Deployment | Step::Script => self.children.contains_key(&(index as i32)),
-            Step::Delay => state.resume_at.is_some(),
+            Step::Delay => state.resume_at.is_some_and(|at| at <= Utc::now()),
             Step::Health => true,
             Step::Notify | Step::Delivering => false,
         };

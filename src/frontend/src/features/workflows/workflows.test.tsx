@@ -34,7 +34,25 @@ const run: WorkflowRunView = {
 };
 function definitionReads(read: () => Response) {
   return [
-    http.get('*/api/v1/workflows/definitions', read),
+    http.get('*/api/v1/workflows/definitions', async () => {
+      const response = read();
+      if (!response.ok) return response;
+      const rows = (await response.json()) as WorkflowDefinitionView[];
+      return HttpResponse.json(
+        rows.map(({ id, name, version, tagIds, stackId, description, enabled, event, schedule, nodes }) => ({
+          id,
+          name,
+          version,
+          tagIds: tagIds ?? [],
+          stackId,
+          description,
+          enabled,
+          event,
+          schedule,
+          stepCount: nodes.length,
+        })),
+      );
+    }),
     http.get('*/api/v1/workflows/definitions/:id', async ({ params }) => {
       const response = read();
       if (!response.ok) return response;
@@ -585,22 +603,12 @@ it('confirms deletion of the displayed revision', async () => {
 it('links only participating Deployments and removes membership after realtime invalidation', async () => {
   let exists = true;
   server.use(
-    ...definitionReads(() =>
-      HttpResponse.json(
-        exists
-          ? [
-              {
-                id: 'demo',
-                version: 1,
-                name: 'Maintenance',
-                stackId: 'stack',
-                backupPolicyId: 'policy',
-                nodes: [{ kind: 'Backup' }, { kind: 'Deployment', deploymentId: 'api' }],
-              },
-            ]
-          : [],
-      ),
-    ),
+    http.get('*/api/v1/workflows/definitions', ({ request }) => {
+      const id = new URL(request.url).searchParams.get('deploymentId');
+      return HttpResponse.json(
+        exists && id === 'api' ? [{ id: 'demo', version: 1, name: 'Maintenance', stepCount: 2, tagIds: [] }] : [],
+      );
+    }),
   );
   const { user } = renderCitadel(
     <>
@@ -696,6 +704,41 @@ it('blocks execution of a saved workflow when a Script is no longer executable',
   show('/workflows?workflow=demo');
   expect(await screen.findByText(/Step 2 · This Script is unavailable/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
+});
+
+it('keeps the last authorized run outside the recent window and follows a newer live result', async () => {
+  const definition = { id: 'quiet', name: 'Quiet workflow', version: 2, nodes: [{ kind: 'Backup' as const }] };
+  let catalogReads = 0;
+  server.use(
+    http.get('*/api/v1/workflows/definitions', () => {
+      catalogReads++;
+      return HttpResponse.json([
+        {
+          id: 'quiet',
+          name: 'Quiet workflow',
+          stepCount: 1,
+          version: 2,
+          tagIds: [],
+          lastRun: { id: 'old', status: 'Failed', startedAt: '2026-12-01T10:00:00Z' },
+        },
+      ]);
+    }),
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
+  );
+  show();
+  const row = within(await screen.findByRole('row', { name: /Quiet workflow/ }));
+  expect(row.getByRole('link', { name: /Failed/ })).toHaveAttribute('href', '/workflows?run=old');
+  const before = catalogReads;
+  act(() => fake.emit('WorkflowRunUpdated', { ...run, definition, status: 'Succeeded' }));
+  expect(await row.findByRole('link', { name: /Succeeded/ })).toHaveAttribute('href', '/workflows?run=run');
+  act(() => fake.emit('WorkflowRunUpdated', { ...run, definition }));
+  expect(row.getByRole('link', { name: /Succeeded/ })).toBeVisible();
+  expect(catalogReads).toBe(before);
+  act(() => fake.emit('WorkflowRunsChanged', 'WorkflowRun'));
+  await waitFor(() => expect(catalogReads).toBeGreaterThan(before));
+  const refreshed = within(await screen.findByRole('row', { name: /Quiet workflow/ }));
+  expect(refreshed.getByRole('link', { name: /Failed/ })).toHaveAttribute('href', '/workflows?run=old');
+  expect(refreshed.queryByRole('link', { name: /Succeeded/ })).not.toBeInTheDocument();
 });
 
 it('refreshes only the affected list and reconciles both on reconnect', async () => {
@@ -1467,10 +1510,26 @@ it('updates only the matching active Stack and removes the link on settlement wi
     'href',
     '/workflows?run=run',
   );
+  act(() => fake.emit('WorkflowRunUpdated', { ...run, id: 'older', startedAt: '2026-12-30T12:00:00Z' }));
+  expect(screen.getByRole('link', { name: 'View active workflow' })).toHaveAttribute('href', '/workflows?run=run');
   act(() => fake.emit('WorkflowRunUpdated', { ...run, id: 'earlier', status: 'Succeeded' }));
   expect(screen.getByRole('link', { name: 'View active workflow' })).toBeVisible();
   act(() => fake.emit('WorkflowRunUpdated', { ...run, status: 'Succeeded' }));
   await waitFor(() => expect(screen.queryByRole('link', { name: 'View active workflow' })).not.toBeInTheDocument());
+  act(() => fake.emit('WorkflowRunUpdated', run));
+  act(() => fake.emit('WorkflowRunUpdated', { ...run, id: 'later', startedAt: '2026-12-31T12:05:00Z' }));
+  expect(await screen.findByRole('link', { name: 'View active workflow' })).toHaveAttribute(
+    'href',
+    '/workflows?run=later',
+  );
+  act(() =>
+    fake.emit('WorkflowRunUpdated', { ...run, id: 'later', startedAt: '2026-12-31T12:05:00Z', status: 'Succeeded' }),
+  );
+  await waitFor(() => expect(screen.queryByRole('link', { name: 'View active workflow' })).not.toBeInTheDocument());
+  await act(async () => {
+    fake.emit('WorkflowRunUpdated', { ...run, id: 'later', startedAt: '2026-12-31T12:05:00Z' });
+  });
+  expect(screen.queryByRole('link', { name: 'View active workflow' })).not.toBeInTheDocument();
   expect(reads).toBe(2);
 });
 
@@ -1579,7 +1638,7 @@ it('saves header edits and tags against the displayed revision and scopes Histor
       return HttpResponse.json({ pagedResult: { items: [], totalCount: 0, page: 1, pageSize: 25 } });
     }),
   );
-  const { user } = show('/workflows/edit/release/');
+  const { user, router } = show('/workflows/edit/release/?revision=3#config');
   await user.click(await screen.findByRole('button', { name: 'Release' }));
   const name = screen.getByPlaceholderText('Name');
   await user.clear(name);
@@ -1589,6 +1648,8 @@ it('saves header edits and tags against the displayed revision and scopes Histor
   await user.click(await screen.findByRole('option', { name: 'Production' }));
   await user.keyboard('{Escape}');
   await waitFor(() => expect(writes).toHaveLength(2));
+  expect(router.state.location.search).toBe('');
+  expect(router.state.location.hash).toBe('#config');
   expect(listReads).toBe(0);
   expect(writes).toEqual([
     { name: 'Weekly release', version: 3 },
@@ -1600,8 +1661,40 @@ it('saves header edits and tags against the displayed revision and scopes Histor
   expect(scope?.get('EventType')).toBeNull();
 });
 
+it('does not navigate away from the list when a pending header edit settles', async () => {
+  const definition = { id: 'release', version: 3, name: 'Release', nodes: [{ kind: 'Script', scriptId: 'test' }] };
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started = false;
+  server.use(
+    ...definitionReads(() => HttpResponse.json([definition])),
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
+    http.get('*/api/v1/scripts', () =>
+      HttpResponse.json({ scripts: [{ id: 'test', name: 'Test', enabled: true, capabilities: { canExecute: true } }] }),
+    ),
+    http.patch('*/api/v1/workflows/definitions/release', async () => {
+      started = true;
+      await gate;
+      return HttpResponse.json({ ...definition, name: 'Updated', version: 4 });
+    }),
+  );
+  const { user, router, queryClient } = show('/workflows/edit/release/?revision=3#config');
+  await user.click(await screen.findByRole('button', { name: 'Release' }));
+  const name = screen.getByPlaceholderText('Name');
+  await user.clear(name);
+  await user.type(name, 'Updated{Enter}');
+  await waitFor(() => expect(started).toBe(true));
+  await act(() => router.navigate('/workflows?keep=1'));
+  await screen.findByRole('button', { name: 'Add Workflow' });
+  release();
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  expect(router.state.location).toMatchObject({ pathname: '/workflows', search: '?keep=1', hash: '' });
+});
+
 it('requires every selected tag in the workflow resource list', async () => {
-  const definition = { id: 'a', version: 1, name: 'Both tags', tagIds: ['prod', 'ops'], nodes: [] };
+  const definition = { id: 'a', version: 1, name: 'Both tags', tagIds: ['prod', 'ops'], stepCount: 1 };
   server.use(
     http.get('*/api/v1/tags/_filter', () => HttpResponse.json({ Production: 'production', Ops: 'ops' })),
     http.get('*/api/v1/tags', () =>

@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useState, useEffect, useMemo } from 'react';
 import { ProfileTimestamp } from '@/components/custom/timestamp';
 import { formatRunDuration } from '@/lib/date-time';
 import { StateBadge } from '@/components/custom/state-badge';
@@ -6,10 +6,10 @@ import { ResourceReadError } from '@/components/custom/resource-read-error';
 import { WorkflowAlertResult } from './alerts';
 import { WorkflowMembership } from './definitions';
 import { Link } from 'react-router';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueryClient, type Query, type QueryClient } from '@tanstack/react-query';
 import type { RealtimeConnection } from '@/lib/realtime-connection';
 import { resourceQueryKey } from '@/api/dispatch';
-import type { WorkflowRunView } from '@/api/generated/api.types';
+import type { WorkflowLastRunView, WorkflowRunView } from '@/api/generated/api.types';
 import type { ResourceResponse } from '@/api/types';
 import { useQueryReconciliation } from '@/hooks/useQueryReconciliation';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
@@ -65,33 +65,91 @@ function compareRuns(a: WorkflowRunView, b: WorkflowRunView) {
   );
 }
 
-async function applyRun(client: QueryClient, run: WorkflowRunView, source: RunChange) {
-  const update = async (key: ReturnType<typeof resourceQueryKey>, scope: 'recent' | 'exact' | 'stack') => {
-    const cache = client.getQueryCache();
-    const page = cache.find({ queryKey: key, exact: true });
-    if (!page) return;
-    // Keep unrelated rows from the initial or reconnect read. A scoped
-    // snapshot can't replace a whole page, so merge after that read settles.
-    if (page.state.fetchStatus === 'fetching') {
-      try {
-        await page.promise;
-      } catch {
-        return;
-      }
+// A catalog read can race a live update or the recent page. A late
+// Running snapshot never replaces a settled result for the same run.
+export function latestRun(saved: WorkflowLastRunView | undefined | null, incoming?: WorkflowLastRunView) {
+  if (!incoming) return saved;
+  if (!saved) return incoming;
+  if (saved.id === incoming.id) return saved.status === 'Running' && incoming.status !== 'Running' ? incoming : saved;
+  return (Date.parse(incoming.startedAt) - Date.parse(saved.startedAt) || incoming.id.localeCompare(saved.id)) > 0
+    ? incoming
+    : saved;
+}
+
+// A scoped event cannot replace an initial or reconnect page. Merge into
+// the same successful query only after its pending read has settled.
+async function afterRead(client: QueryClient, page: Query, merge: () => void) {
+  if (page.state.fetchStatus === 'fetching') {
+    try {
+      await page.promise;
+    } catch {
+      return;
     }
-    if (cache.find({ queryKey: key, exact: true }) !== page || page.state.status !== 'success') return;
-    client.setQueryData<ResourceResponse<'listWorkflowRuns'>>(key, (previous) => {
-      if (!previous) return;
-      const existing = previous.data.find((r) => r.id === run.id);
-      if (scope === 'stack' && run.status !== 'Running') return existing ? { ...previous, data: [] } : undefined;
-      const next = mergeRun(existing, run, source);
-      if (!next) return;
-      const data = previous.data.filter((r) => r.id !== run.id);
-      data.push(next);
-      return { ...previous, data: data.sort(compareRuns).slice(0, scope === 'recent' ? 100 : 1) };
+  }
+  if (client.getQueryCache().get(page.queryHash) === page && page.state.status === 'success') merge();
+}
+
+function patchLastRun(client: QueryClient, run: WorkflowRunView) {
+  const definitionId = run.definition?.id;
+  if (!definitionId) return;
+  const { id, startedAt, status } = run;
+  const catalogs = client.getQueryCache().findAll({
+    queryKey: ['listWorkflowDefinitions'],
+    type: 'active',
+    predicate: ({ queryKey }) => {
+      const args = queryKey[1] as { query?: { stackId?: string; deploymentId?: string } } | undefined;
+      // Membership popovers only display the name.
+      return !args?.query?.stackId && !args?.query?.deploymentId;
+    },
+  });
+  return Promise.all(
+    catalogs.map((page) =>
+      afterRead(client, page, () => {
+        client.setQueryData<ResourceResponse<'listWorkflowDefinitions'>>(page.queryKey, (previous) => {
+          if (!previous) return;
+          const row = previous.data.find((d) => d.id === definitionId);
+          if (!row) return;
+          const lastRun = latestRun(row.lastRun, { id, startedAt, status });
+          if (lastRun === row.lastRun) return;
+          return { ...previous, data: previous.data.map((d) => (d === row ? { ...d, lastRun } : d)) };
+        });
+      }),
+    ),
+  );
+}
+
+// An empty active Stack page remembers the most recent settlement until
+// its next authoritative read, without retaining the run's graph or output.
+type RunPage = ResourceResponse<'listWorkflowRuns'> & { settled?: WorkflowLastRunView };
+
+async function applyRun(client: QueryClient, run: WorkflowRunView, source: RunChange) {
+  const update = (key: ReturnType<typeof resourceQueryKey>, scope: 'recent' | 'exact' | 'stack') => {
+    const page = client.getQueryCache().find({ queryKey: key, exact: true });
+    if (!page) return;
+    return afterRead(client, page, () => {
+      client.setQueryData<RunPage>(key, (previous) => {
+        if (!previous) return;
+        const existing = previous.data.find((r) => r.id === run.id);
+        // A late start or step from a previous run cannot replace the
+        // currently active run on the same Stack.
+        if (scope === 'stack') {
+          if (previous.settled && latestRun(previous.settled, run) === previous.settled) return;
+          if (!existing && previous.data[0] && compareRuns(previous.data[0], run) < 0) return;
+          if (run.status !== 'Running') {
+            const { id, startedAt, status } = run;
+            return { ...previous, data: [], settled: { id, startedAt, status } };
+          }
+        }
+        const next = mergeRun(existing, run, source);
+        if (!next) return;
+        const data = previous.data.filter((r) => r.id !== run.id);
+        data.push(next);
+        return { ...previous, data: data.sort(compareRuns).slice(0, scope === 'recent' ? 100 : 1) };
+      });
     });
   };
   await Promise.all([
+    patchLastRun(client, run),
     update(resourceQueryKey('listWorkflowRuns'), 'recent'),
     run.definition &&
       update(resourceQueryKey('listWorkflowRuns', { query: { definitionId: run.definition.id } }), 'recent'),
@@ -110,6 +168,13 @@ export function useRuns(activeStackId?: string, enabled = true) {
         // The authorized lookup could no longer return a changed row. Drop
         // stale output and in-flight reads before rechecking membership.
         void client.resetQueries({ queryKey: ['listWorkflowRuns'] });
+        // The catalog embeds a separately authorized last-run summary.
+        void client.resetQueries({
+          queryKey: ['listWorkflowDefinitions'],
+          predicate: ({ state }) =>
+            state.fetchStatus === 'fetching' ||
+            !!(state.data as ResourceResponse<'listWorkflowDefinitions'> | undefined)?.data.some((d) => d.lastRun),
+        });
         return;
       }
       void reconcileEventPages(client, 'listWorkflowRuns', () => true);
@@ -200,6 +265,10 @@ export function Elapsed({ start, end }: { start: string; end?: string | null }) 
   return <span className="tabular-nums">{Number.isFinite(ms) ? formatRunDuration(Math.max(0, ms)) : '—'}</span>;
 }
 
+export function useStackNames(stacks: { id: string; name: string }[]) {
+  return useMemo(() => new Map(stacks.map((s) => [s.id, s.name])), [stacks]);
+}
+
 export function RecentRuns({
   runs,
   history,
@@ -209,7 +278,7 @@ export function RecentRuns({
 }: {
   runs: WorkflowRunView[];
   history: ReturnType<typeof useRuns>['history'];
-  stacks: { id: string; name: string }[];
+  stacks: ReadonlyMap<string, string>;
   selected?: string | null;
   quickLink?: boolean;
 }) {
@@ -242,9 +311,8 @@ export function RecentRuns({
           className="flex flex-wrap items-center gap-3 border-t px-4 py-3 text-left text-sm hover:bg-muted aria-current:bg-muted">
           {r.definition ? <CitadelIcons.Workflow className="size-4" /> : <CitadelIcons.Stack className="size-4" />}
           <span className="mr-auto">
-            {[r.definition?.name, stacks.find((s) => s.id === r.stackId)?.name ?? r.stackId]
-              .filter(Boolean)
-              .join(' · ') || 'Back up and deploy'}
+            {[r.definition?.name, r.stackId && (stacks.get(r.stackId) ?? r.stackId)].filter(Boolean).join(' · ') ||
+              'Back up and deploy'}
           </span>
           <span className="text-xs text-muted-foreground">
             {r.trigger === 'Event' ? 'Script event' : (r.trigger ?? 'Manual')}

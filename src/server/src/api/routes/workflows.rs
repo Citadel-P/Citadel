@@ -2,7 +2,8 @@ use crate::api::error::{ApiError, HttpResult, api_result, no_store};
 use crate::api::request_validation::{ApiPath, ApiQuery, invalid_json};
 use crate::api::resources::workflows::{
     PatchWorkflowMetadataInput, SaveWorkflowDefinitionInput, StartWorkflowInput,
-    WorkflowDefinitionView, WorkflowRunView, WorkflowRunsQuery,
+    WorkflowCatalogQuery, WorkflowDefinitionView, WorkflowRunView, WorkflowRunsQuery,
+    WorkflowSummaryView,
 };
 use crate::openapi::router::OpenApiRouterExt;
 use axum::{
@@ -183,12 +184,13 @@ async fn cancel_workflow(
 #[utoipa::path(
     get,path="/api/v1/workflows/definitions",tag="Workflows",security(("Bearer"=[])),
     operation_id="listWorkflowDefinitions",
-    params(("tags" = Option<Vec<String>>, Query, description = "Repeat to match all tag names, case-insensitively. An unknown name matches no resources.")),
-    responses((status=200,description="List personal workflow definitions",body=Vec<WorkflowDefinitionView>),crate::openapi::errors::AccessErrors),
+    params(WorkflowCatalogQuery,("tags" = Option<Vec<String>>, Query, description = "Repeat to match all tag names, case-insensitively. An unknown name matches no resources.")),
+    responses((status=200,description="List personal workflow definitions",body=Vec<WorkflowSummaryView>),crate::openapi::errors::AccessErrors),
     extensions(("x-citadel-principal" = json!("actor")), ("x-citadel-public" = json!(false)), ("x-citadel-setup-exempt" = json!(false)))
 )]
 async fn list_workflow_definitions(
     RawQuery(query): RawQuery,
+    ApiQuery(scope): ApiQuery<WorkflowCatalogQuery>,
     State(s): State<WorkflowsHttpState>,
     p: Option<Extension<ActorPrincipal>>,
     h: HeaderMap,
@@ -198,11 +200,16 @@ async fn list_workflow_definitions(
         crate::api::request_validation::parse_tag_filters(query.as_deref()),
         &h,
     )?;
-    let rows = result(s.workflows.definitions(actor, &tags).await, &h)?;
+    let rows = result(
+        s.workflows
+            .definitions(actor, &tags, scope.stack_id, scope.deployment_id)
+            .await,
+        &h,
+    )?;
     Ok(no_store(
         Json(
             rows.into_iter()
-                .map(WorkflowDefinitionView::from)
+                .map(WorkflowSummaryView::from)
                 .collect::<Vec<_>>(),
         )
         .into_response(),

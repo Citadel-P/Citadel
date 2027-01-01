@@ -12,7 +12,7 @@ import { WorkflowGraph } from './graph';
 import { useDefinition } from './definitions';
 import { WorkflowAlerts, useWorkflowAlerts } from './alerts';
 import { useSettings, StackFields } from './settings';
-import { RecentRuns, useWorkflowHistory, RunDetails } from './runs';
+import { RecentRuns, useStackNames, useWorkflowHistory, RunDetails } from './runs';
 import { useWorkflowTargets, useNodeTargets } from './targets';
 import { RunSteps } from './steps';
 
@@ -37,6 +37,7 @@ export function WorkflowRunPage() {
     !selected || !!run?.stackId,
   );
   const { stackList, failed, pending, refreshTargets } = targets;
+  const stacksById = useStackNames(stackList);
   const [settings, configure] = useState(blank);
   const input = settings;
   const [refreshing, setRefreshing] = useState(false);
@@ -186,7 +187,7 @@ export function WorkflowRunPage() {
           </div>
         )}
       </section>
-      <RecentRuns runs={runs} history={history} stacks={stackList} selected={selected} />
+      <RecentRuns runs={runs} history={history} stacks={stacksById} selected={selected} />
     </div>
   );
 }

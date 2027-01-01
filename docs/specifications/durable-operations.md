@@ -168,6 +168,15 @@ active Stack and combined lookups use direct predicates so generic prepared
 plans can use the primary key or active Stack index. These lookups apply
 the same access checks even for records outside the recent page.
 
+The workflow catalog projects metadata, trigger settings and step count
+without transferring the graph or alert configuration. The optional
+`stackId` and `deploymentId` filters are mutually exclusive. For each
+definition the history index supplies the latest visible run across
+revisions, ordered by start time and run ID. Check the targets of the
+saved run independently of the current definition. Group resource and
+role grants so PostgreSQL can reuse grant lookups across rows. A change in targets
+can leave the definition visible while an older revision is inaccessible.
+
 The Runs tab supplies `definitionId` to apply the workflow filter before
 limiting results to 100 across revisions. It uses the same visibility checks
 as the recent list. The [definition store](../../src/infrastructure/adapters/src/persistence/postgres/workflows/definitions.rs)
@@ -198,6 +207,9 @@ Mandatory delays across branches must also fit within five minutes times
 the slot count. This is a lower bound. Execution time and contention
 can still exhaust the window. Independent prerequisites of verification
 finish before deployment, including prerequisites of intermediate joins.
+If a failed or skipped prerequisite makes success on the verification
+path impossible, skip deployment and resolve downstream conditions.
+An intermediate Always step can still succeed after a failed dependency.
 Ready verification steps and actions on
 the verification path take priority over unrelated waiting work.
 [Automatic starts](gitops-and-automation.md#workflow-triggers) consume
@@ -232,10 +244,15 @@ up to four run controllers under Core's single background lease. Trigger
 admission runs independently. Each controller holds an admission permit
 through completion. Due selection and deadline calculation exclude its run
 ID until the controller returns, including when a cancellation or a child
-completion wakes that run. Shutdown drains accepted work.
+completion wakes that run. Read the head of each indexed queue separately
+for active runs and pending alert evaluations. Reserve the earlier due
+item atomically, skipping locked rows. Shutdown drains accepted work.
 
 Only the persisted node index can admit a new action. During reconciliation
-Core checks already running siblings before choosing the next action. One
+Core checks running siblings before choosing the next action, skipping
+delays whose deadlines are still in the future. Read-only observations
+share the identity, Stack and trigger checks within one pass. Each native
+target still requires its own access check. One
 versioned save commits the visible changes together. Idle observations
 reserve one fallback check per run, without rewriting the plan or rotating
 the persisted cursor. The earliest pending delay can shorten the five-second
