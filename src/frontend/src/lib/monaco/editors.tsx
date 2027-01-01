@@ -2,6 +2,7 @@ import { serializeData } from '@/lib/serialize-data';
 import { type ComponentType, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { DiffEditor, Editor, Monaco, type OnMount } from '@monaco-editor/react';
 import * as monaco from 'monaco-editor';
+import { registerYamlSchema, type LocalYamlSchema } from './setup';
 
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useAppearance } from '@/lib/appearance/appearance-context';
@@ -174,6 +175,7 @@ export interface MonacoEditorProps {
   onValueChange?: (value: string) => void;
   language?: SupportedLanguage;
   filename?: string;
+  yamlSchema?: LocalYamlSchema;
   readOnly?: boolean;
   minHeight?: number;
   className?: string;
@@ -197,6 +199,7 @@ export const MonacoEditor = ({
   onValueChange,
   language = 'yaml',
   filename,
+  yamlSchema,
   modelPath,
   keepCurrentModel = !!modelPath,
   onModel,
@@ -226,9 +229,10 @@ export const MonacoEditor = ({
   const handleBeforeMount = useCallback(
     (monaco: Monaco) => {
       handleThemeBeforeMount(monaco);
+      if (yamlSchema) registerYamlSchema(yamlSchema);
       configureMonaco?.(monaco);
     },
-    [configureMonaco, handleThemeBeforeMount],
+    [configureMonaco, handleThemeBeforeMount, yamlSchema],
   );
 
   // Calculate dynamic height based on line count

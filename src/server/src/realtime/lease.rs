@@ -26,6 +26,9 @@ impl AuthorizationLease {
             scopes: Default::default(),
         }
     }
+    pub(crate) fn belongs_to(&self, actor: Uuid) -> bool {
+        self.actor.value() == actor
+    }
     pub(super) fn tracked(&self) -> bool {
         self.generation.is_some()
     }
@@ -235,6 +238,32 @@ mod tests {
             roles: vec![],
         }
     }
+    #[test]
+    fn workflow_invalidations_follow_only_the_initiating_actor() {
+        let actor = Uuid::now_v7();
+        let lease = AuthorizationLease::new(ActorId::new(actor), None);
+        let hub = crate::realtime::RealtimeHub::new(
+            8,
+            std::sync::Arc::new(crate::metrics::Metrics::default()),
+        );
+        let mut receiver = hub.subscribe();
+        let group = crate::realtime_groups::Group::parse("workflow-runs").unwrap();
+        let run = Uuid::now_v7();
+        hub.publish_workflow_run(ActorId::new(Uuid::now_v7()), run, None);
+        assert!(!group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+        hub.publish_workflow_run(ActorId::new(actor), run, None);
+        let change = receiver.try_recv().unwrap();
+        assert_eq!(change.payload, serde_json::json!({"runId":run}));
+        assert!(group.affected_with_lease(&change, &lease));
+        for resource in ["WorkflowRun", "WorkflowDefinition"] {
+            let callback = crate::realtime::owner_change_callback(Some(hub.clone()), resource);
+            callback(Some(Uuid::now_v7()));
+            assert!(!group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+            callback(Some(actor));
+            assert!(group.affected_with_lease(&receiver.try_recv().unwrap(), &lease));
+        }
+    }
+
     #[test]
     fn operation_groups_follow_only_the_authorized_target() {
         use crate::realtime_groups::Group;

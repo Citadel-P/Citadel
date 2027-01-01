@@ -24,6 +24,13 @@ impl PostgresScriptRepository {
                 .await
                 .map_err(storage)?
                 .ok_or(ScriptError::NotFound)?;
+            if let EnqueueMode::Workflow { version, .. } = mode
+                && script.try_get::<i64, _>("rowversion").map_err(storage)? != version
+            {
+                return Err(ScriptError::Conflict(
+                    "Script changed after workflow start.".into(),
+                ));
+            }
             let enabled: bool = script.try_get("enabled").map_err(storage)?;
             if let EnqueueMode::Draft(Some(draft)) = mode {
                 if trigger != "Test" {
@@ -71,7 +78,28 @@ impl PostgresScriptRepository {
                     "Script timeout must be between 1 and 86400 seconds.".to_owned(),
                 ));
             }
+            if let EnqueueMode::Workflow { node, version } = mode
+                && !super::super::workflows::link_child::<citadel_scripts::permissions::ExecuteScript>(
+                    &mut tx,
+                    actor,
+                    node,
+                    id,version,
+                    &run_id.to_string(),
+                )
+                .await
+                .map_err(storage)?
+            {
+                return Err(ScriptError::Conflict(
+                    "Workflow step no longer active.".into(),
+                ));
+            }
             if state != "Idle" {
+                // A failed workflow admission must also roll back its link.
+                if matches!(mode, EnqueueMode::Workflow { .. }) {
+                    return Err(ScriptError::Conflict(
+                        "Another Script run is already active.".into(),
+                    ));
+                }
                 let reason = "Another run for this Script is already queued or running.";
                 let row = sqlx::query("INSERT INTO scriptruns(id,scriptid,scriptname,argsjson,codehash,codesnapshot,queuedat,finishedat,runasactorid,status,timeoutseconds,trigger,triggeredbyactorid,errormessage) VALUES($1,$2,$3,$4,$5,$6,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,$7,'Rejected',$8,$9,$10,$11) RETURNING *, false AS cleanuppending")
                     .bind(run_id).bind(id).bind(name).bind(args).bind(code_hash(&code)).bind(code)
@@ -99,7 +127,14 @@ impl PostgresScriptRepository {
                 .execute(&mut *tx)
                 .await
                 .map_err(database)?;
-            sqlx::query("UPDATE scripts SET controlstate='Queued',currentrunid=$2,rowversion=rowversion+1 WHERE id=$1").bind(id).bind(run_id).execute(&mut *tx).await.map_err(storage)?;
+            let version = sqlx::query_scalar::<_, i64>("UPDATE scripts SET controlstate='Queued',currentrunid=$2,rowversion=rowversion+1 WHERE id=$1 RETURNING rowversion").bind(id).bind(run_id).fetch_optional(&mut *tx).await.map_err(storage)?;
+            if matches!(mode, EnqueueMode::Workflow { .. })
+                && let Some(version) = version
+            {
+                super::super::workflows::advance_script_revision(&mut tx, id, run_id, version)
+                    .await
+                    .map_err(storage)?;
+            }
             let run = get_run_tx(&mut tx, run_id).await?;
             add_run_activity(&mut tx, &run).await?;
             tx.commit().await.map_err(storage)?;
@@ -222,12 +257,25 @@ impl PostgresScriptRepository {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let finished = Utc::now();
-            let affected = sqlx::query("UPDATE scriptruns SET status=$2,finishedat=$3,durationms=GREATEST(0,(EXTRACT(EPOCH FROM ($3-startedat))*1000)::bigint),exitcode=$4,logs=$5,errormessage=$6 WHERE id=$1 AND status='Running' AND attemptid=$7")
+            let affected = sqlx::query("UPDATE scriptruns SET status=$2,finishedat=$3,
+                outcomeuncertain=EXISTS(SELECT FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$7 AND NOT cleanupconfirmed),durationms=GREATEST(0,(EXTRACT(EPOCH FROM ($3-startedat))*1000)::bigint),exitcode=$4,logs=$5,errormessage=$6 WHERE id=$1 AND status='Running' AND attemptid=$7")
                 .bind(claim.run.id).bind(result.status.as_str()).bind(finished).bind(result.exit_code).bind(&result.logs).bind(result.error.as_deref()).bind(claim.run.attempt_id).execute(&mut *tx).await.map_err(storage)?.rows_affected();
             if affected == 1 {
                 sqlx::query("DELETE FROM scriptexecutorreservations WHERE runid=$1 AND attemptid=$2 AND cleanupconfirmed")
                     .bind(claim.run.id).bind(claim.run.attempt_id).execute(&mut *tx).await.map_err(storage)?;
-                sqlx::query("UPDATE scripts SET controlstate='Idle',controlstartedat=NULL,currentrunid=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2 AND NOT EXISTS(SELECT 1 FROM scriptexecutorreservations WHERE runid=$2)").bind(claim.run.script_id).bind(claim.run.id).execute(&mut *tx).await.map_err(storage)?;
+                let version = sqlx::query_scalar::<_, i64>("UPDATE scripts SET controlstate='Idle',controlstartedat=NULL,currentrunid=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2 AND NOT EXISTS(SELECT 1 FROM scriptexecutorreservations WHERE runid=$2) RETURNING rowversion").bind(claim.run.script_id).bind(claim.run.id).fetch_optional(&mut *tx).await.map_err(storage)?;
+                if claim.run.trigger == "Workflow"
+                    && let Some(version) = version
+                {
+                    super::super::workflows::advance_script_revision(
+                        &mut tx,
+                        claim.run.script_id,
+                        claim.run.id,
+                        version,
+                    )
+                    .await
+                    .map_err(storage)?;
+                }
                 let run = get_run_tx(&mut tx, claim.run.id).await?;
                 add_run_activity(&mut tx, &run).await?;
             }

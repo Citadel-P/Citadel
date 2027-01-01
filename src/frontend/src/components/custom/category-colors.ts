@@ -93,6 +93,7 @@ export const resourceTypeHue = {
   backups: 'teal',
   gitRepositories: 'orange',
   webhooks: 'pink',
+  workflows: 'blue',
   scripts: 'amber',
   builds: 'cyan',
   license: 'violet',

@@ -77,6 +77,19 @@ impl Group {
         event: &PublishedRuntimeEvent,
         lease: &crate::realtime::AuthorizationLease,
     ) -> bool {
+        if let Topic::Activity { kind, id } = self.topic()
+            && kind == "Workflow"
+        {
+            return matches!(event.resource_type, "WorkflowDefinition" | "WorkflowRun")
+                && lease.belongs_to(event.resource_id)
+                && event.payload["definitionId"]
+                    .as_str()
+                    .and_then(|s| s.parse::<Uuid>().ok())
+                    == Some(*id);
+        }
+        if matches!(self.topic(), Topic::WorkflowRuns) {
+            return self.affected_by(event) && lease.belongs_to(event.resource_id);
+        }
         if matches!(self.topic(), Topic::Operation(_)) {
             return self.affected_by(event) && event.affects_resource(lease.scope(&self.name));
         }
@@ -109,6 +122,22 @@ impl Group {
     }
 
     pub fn affected_by(&self, event: &PublishedRuntimeEvent) -> bool {
+        if matches!(self.topic(), Topic::WorkflowRuns) {
+            return matches!(event.resource_type, "WorkflowRun" | "WorkflowDefinition");
+        }
+        match self.topic() {
+            Topic::BackupOutput(id) => {
+                return event.resource_type == "RunOutput"
+                    && event.event_kind == "Backup"
+                    && event.resource_id == *id;
+            }
+            Topic::ScriptOutput(_, id) => {
+                return event.resource_type == "RunOutput"
+                    && event.event_kind == "Script"
+                    && event.resource_id == *id;
+            }
+            _ => {}
+        }
         if matches!(self.topic(), Topic::OperationHistory) {
             return match event.resource_type {
                 "Platform" => {

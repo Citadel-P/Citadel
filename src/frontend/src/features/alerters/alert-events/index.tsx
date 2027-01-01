@@ -61,11 +61,13 @@ function AlertEventsContent({ actions }: { actions: RequiredComponents['Dropdown
   );
 }
 
-const resourceOptions = Object.values(AlertResourceType).map((value) => ({
-  value,
-  label: value,
-  icon: CitadelIcons[value],
-}));
+const resourceOptions = Object.values(AlertResourceType)
+  .filter((type) => type !== AlertResourceType.Workflow)
+  .map((value) => ({
+    value,
+    label: value,
+    icon: CitadelIcons[value],
+  }));
 
 function SearchSection() {
   const [query, setQuery] = useAlertEventQuery();
@@ -73,7 +75,12 @@ function SearchSection() {
   const alertTypeOptions = useMemo(() => {
     const all = Object.values(AlertType);
     if (query.resourceType === 'All') return all;
-    return all.filter((type) => getAlertTypeResourceType(type) === query.resourceType);
+    const resource = query.resourceType;
+    return all.filter((type) =>
+      type.startsWith('Workflow')
+        ? [AlertResourceType.Stack, AlertResourceType.Script, AlertResourceType.Deployment].includes(resource)
+        : getAlertTypeResourceType(type) === resource,
+    );
   }, [query.resourceType]);
 
   const handleResourceTypeChange = (value: string) => {
@@ -125,6 +132,7 @@ function SearchSection() {
         className={filterFieldClassName}
       />
       {query.resourceType !== 'All' &&
+        query.resourceType !== AlertResourceType.Workflow &&
         query.resourceType !== AlertResourceType.Webhook &&
         query.resourceType !== AlertResourceType.Updates &&
         query.resourceType !== AlertResourceType.License && (

@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 14,
+  "schemaVersion": 22,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "6caff4f1085beb8acd8cd54341119c120ce733a08dcfab7d609f0ad2d511e276"
+    "sha256": "efced5b6508cabf56876674736732a33f90a7a827861e2b9c8905f21bd0f8a0f"
   },
   "migrations": [
     {
@@ -114,6 +114,70 @@
       "name": "operation_log_metadata",
       "file": "0014_operation_log_metadata.sql",
       "sha256": "07b649ba52cea6a42dcf289f0b810e8b9a77930fa37fe0634eac732b49a2d2fa",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0015",
+      "name": "workflow_runs",
+      "file": "0015_workflow_runs.sql",
+      "sha256": "899b7a3d55d02f127f63dd1fa41adc2ed47cf1e5635840b5796ed1e840b7f327",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0016",
+      "name": "workflow_alert_rules",
+      "file": "0016_workflow_alert_rules.sql",
+      "sha256": "21f24a14df746709168a7a4ed856a475da0d93d7a5348080fb4c41ac2b06f083",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0017",
+      "name": "workflow_alert_history",
+      "file": "0017_workflow_alert_history.sql",
+      "sha256": "3fb85fd5ccfa03d131c353f3a71460349db130adc8ea8adfd4c08eb17b936f7d",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0018",
+      "name": "workflow_definitions",
+      "file": "0018_workflow_definitions.sql",
+      "sha256": "5a0e002e474c97a249fc9919da3314d9c20481e56d2e5603ed004a368cce1c0d",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0019",
+      "name": "workflow_optional_stack",
+      "file": "0019_workflow_optional_stack.sql",
+      "sha256": "7282d77230e95750da5a9cac9f84d453292df5d0807a25ea0aa1aaca15caef95",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0020",
+      "name": "workflow_triggers",
+      "file": "0020_workflow_triggers.sql",
+      "sha256": "260c186d048f52bdab10593b33ba997cb1045eebe428d3dd01171ee64f12a286",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0021",
+      "name": "workflow_reconciliation",
+      "file": "0021_workflow_reconciliation.sql",
+      "sha256": "6b06f5145e6039433a6e1493d422e9edec40aa15082b281aa0531b9fb7fbe153",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0022",
+      "name": "workflow_health_version",
+      "file": "0022_workflow_health_version.sql",
+      "sha256": "a2250004d3448af307d110ae78db6688e9d8a7015207213cc9a27410e1b3dbf6",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

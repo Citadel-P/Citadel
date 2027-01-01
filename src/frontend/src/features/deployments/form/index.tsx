@@ -35,6 +35,7 @@ import {
   UpdateBehavior,
 } from '@/api/generated/api.types';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { WorkflowMembership } from '@/features/workflows/definitions';
 import { TabActionsScope, TabActionsSlot } from '@/components/custom/tab-actions';
 import { resourceTabBarClassName, resourceTabCardContentClassName } from '@/components/custom/resource-tabs';
 import { DeploymentInspect } from '@/features/docker-resources/containers/container-info/container-inspect';
@@ -88,7 +89,12 @@ export const DeploymentFormComponents: RequiredFormComponents<DeploymentView> = 
     SubHeader: ({ resource }: { resource: DeploymentView }) => {
       return <DeploymentSubHeader latestActivity={resource.latestActivityView ?? null} deployment={resource} />;
     },
-    TabActions: ({ resource }) => <WorkloadDiagnostics resource={resource} kind="Deployment" />,
+    TabActions: ({ resource }) => (
+      <div className="flex items-center gap-2">
+        <WorkflowMembership deploymentId={resource.id} />
+        <WorkloadDiagnostics resource={resource} kind="Deployment" />
+      </div>
+    ),
     Tabs: [
       workloadConfigTab(DeploymentForm),
       {

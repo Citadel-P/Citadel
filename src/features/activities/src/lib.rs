@@ -12,6 +12,7 @@ pub use model::{
     ServiceAccountActivitySnapshot, ServiceAccountResourceAccessSnapshot, StackActivitySnapshot,
     StackResultActivitySnapshot, SwarmServiceActivitySnapshot, TeamActivitySnapshot,
     UserActivitySnapshot, VolumeContentDownloaded, WebhookActivityDetails, WebhookActivitySource,
+    WorkflowActivityReference, WorkflowActivitySnapshot,
 };
 
 mod error;

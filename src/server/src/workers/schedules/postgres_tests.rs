@@ -113,6 +113,10 @@ async fn committed_stack_edits_wake_git_and_the_authorized_schedule_catalog() {
     instance.observe_automated_operations(Some(false));
     assert!(instance.schedule_blocker(Purpose::Backup).is_none());
     assert!(instance.schedule_blocker(Purpose::Script).is_some());
+    assert!(instance.schedule_blocker(Purpose::Workflow).is_some());
+    instance.observe_automated_operations(Some(true));
+    assert!(instance.schedule_blocker(Purpose::Workflow).is_none());
+    instance.observe_automated_operations(Some(false));
     let mut admin = ActorPrincipal {
         subject_id: Uuid::now_v7(),
         actor_id: citadel_primitives::ActorId::new(Uuid::now_v7()),

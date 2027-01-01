@@ -23,6 +23,7 @@ pub(crate) fn authorize_http(auth: &AuthenticatedBearer, path: &str) -> Result<(
         && ([
             "/api/v1/authentication",
             "/api/v1/scripts",
+            "/api/v1/workflows",
             "/api/v1/installation",
         ]
         .iter()
@@ -154,6 +155,7 @@ mod tests {
                 "/api/v1/authentication/logout",
                 "/api/v1/scripts",
                 "/API/V1/SCRIPTS/id/run",
+                "/api/v1/workflows/runs",
                 "/API/V1/INSTALLATION/settings",
                 "/api/v1/resourceBindings/secrets",
                 "/api/v1/CREDENTIALS/secret-provider/test",

@@ -206,6 +206,7 @@ const alertResourceIconStyles: Record<AlertResourceType, string> = {
   [AlertResourceType.Platform]: resourceColor('platforms').chip,
   [AlertResourceType.Deployment]: resourceColor('deployments').chip,
   [AlertResourceType.SwarmService]: resourceColor('services').chip,
+  [AlertResourceType.Workflow]: resourceColor('scripts').chip,
   [AlertResourceType.Stack]: resourceColor('stacks').chip,
   [AlertResourceType.GitRepository]: resourceColor('gitRepositories').chip,
   [AlertResourceType.Webhook]: resourceColor('webhooks').chip,

@@ -170,6 +170,11 @@ include `schema/v1.json`, `schema/public-v1.json`, frontend Swagger/resources an
 `src/infrastructure/scripts/generated/citadel.js`. Review and commit generated
 changes; never edit them by hand.
 
+GitHub can collapse the generated OpenAPI and TypeScript files marked in
+`.gitattributes`. To inspect changes in large schemas locally, use
+`git diff --histogram origin/main...HEAD -- schema src/frontend/src/api`.
+This aligns repeated blocks by their less common lines.
+
 Run generation and verification sequentially and finish before frontend tests,
 lint or type checks: `api:verify` temporarily regenerates/restores files. The
 `xtask openapi` command owns Rust contract generation; the wrapper also handles

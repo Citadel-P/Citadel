@@ -5,6 +5,7 @@ import { ResourceType } from '@/api/types';
 import {
   Activity,
   RefreshCw,
+  Workflow,
   Cable,
   ChevronsLeftRightEllipsis,
   Hammer,
@@ -74,6 +75,7 @@ export const DockerIcon = createLucideIcon('DockerIcon', [
 
 export const CitadelIcons: Record<ResourceType, React.ComponentType<{ className?: string }>> = {
   Dashboard: LayoutDashboard,
+  Workflow,
   ['Updates']: RefreshCw,
   ['Instance']: ServerCog,
   ['Deployment']: Rocket,

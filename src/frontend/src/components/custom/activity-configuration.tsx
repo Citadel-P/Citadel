@@ -53,6 +53,7 @@ const groups = {
   },
   script: {},
   stack: {},
+  workflow: {},
   dashboard: { Widgets: ['widgets'] },
   build: {
     Source: ['gitRepositoryId', 'branch', 'contextPath', 'dockerfilePath', 'target'],
@@ -115,6 +116,10 @@ function sections(kind: Kind, snapshot: unknown): Fields {
     tabs['compose.yml'] = fields.composeFile;
     delete fields.composeFile;
   }
+  if (kind === 'workflow' && typeof fields.yaml === 'string') {
+    const { yaml, ...configuration } = fields;
+    return { 'workflow.yaml': yaml, Configuration: configuration };
+  }
   for (const [label, keys] of Object.entries<string[]>(groups[kind])) {
     const section: Fields = {};
     for (const key of keys) {
@@ -140,10 +145,11 @@ export function ActivityConfiguration({ kind, title, value, previous, applied }:
   const [changes, setChanges] = useState(false);
   const [selected, setSelected] = useState(kind === 'stack' ? 'compose.yml' : '');
   const comparing = previous != null && (!applied || changes);
-  const { current, before, names } = useMemo(() => {
+  const { current, before, names, changed } = useMemo(() => {
     const current = sections(kind, value);
     const before = comparing ? sections(kind, previous) : {};
-    const names = [...new Set([...Object.keys(current), ...Object.keys(before)])].filter((name) => {
+    const names = [...new Set([...Object.keys(current), ...Object.keys(before)])];
+    const changed = names.filter((name) => {
       if (!comparing) return true;
       if (typeof current[name] === 'string') return current[name] !== before[name];
       return (
@@ -151,9 +157,11 @@ export function ActivityConfiguration({ kind, title, value, previous, applied }:
         serializeData(current[name], 'yaml', { sortKeys: true })
       );
     });
-    return { current, before, names };
+    // A workflow is one document split across two tabs. Keep both readable
+    // even when a save only changed metadata or the canvas layout.
+    return { current, before, names: kind === 'workflow' ? names : changed, changed };
   }, [comparing, kind, value, previous]);
-  const active = names.includes(selected) ? selected : names[0];
+  const active = names.includes(selected) ? selected : (changed[0] ?? names[0]);
   const text = typeof (current[active] ?? before[active]) === 'string';
   const language = active === 'Arguments' ? 'json' : active === 'script.ts' ? 'typescript' : 'yaml';
   const viewMode = applied && previous != null;
@@ -174,10 +182,10 @@ export function ActivityConfiguration({ kind, title, value, previous, applied }:
           <p className="text-sm text-muted-foreground">
             {comparing ? 'No configuration changes recorded.' : 'No configuration recorded.'}
           </p>
-        ) : comparing ? (
+        ) : comparing && changed.includes(active) ? (
           <MonacoDiff
             key={active}
-            title={viewMode ? undefined : title}
+            title={viewMode ? undefined : kind === 'workflow' ? 'Configuration changes' : title}
             layoutSlot={viewMode ? TabActions : undefined}
             original={before[active] ?? (text ? '' : {})}
             modified={current[active] ?? (text ? '' : {})}

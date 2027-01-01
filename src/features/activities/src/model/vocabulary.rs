@@ -60,6 +60,7 @@ database_string_enum! {
         Volume,
         BackupPolicy,
         SwarmService,
+        Workflow,
         Dashboard,
         ServiceAccount,
     }
@@ -239,6 +240,13 @@ database_string_enum! {
         SwarmServiceOperationFailed,
         SwarmServiceDuplicated,
         SwarmServiceWebhookReceived,
+        WorkflowCreated,
+        WorkflowUpdated,
+        WorkflowDeleted,
+        WorkflowRunSucceeded,
+        WorkflowRunFailed,
+        WorkflowRunCancelled,
+        WorkflowRunUnconfirmed,
         DashboardCreated,
         DashboardUpdated,
         DashboardSharingChanged,
@@ -344,6 +352,13 @@ impl ActivityEventType {
             | Self::StackGitAutoDeployFailed
             | Self::StackImported
             | Self::StackWebhookReceived => ActivityResourceType::Stack,
+            Self::WorkflowCreated
+            | Self::WorkflowUpdated
+            | Self::WorkflowDeleted
+            | Self::WorkflowRunSucceeded
+            | Self::WorkflowRunFailed
+            | Self::WorkflowRunCancelled
+            | Self::WorkflowRunUnconfirmed => ActivityResourceType::Workflow,
             Self::DashboardCreated
             | Self::DashboardUpdated
             | Self::DashboardDeleted

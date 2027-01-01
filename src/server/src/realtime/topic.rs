@@ -20,6 +20,7 @@ pub enum Topic {
     BuildProjects,
     BuildAgentPools,
     AlertEvents,
+    WorkflowRuns,
     OperationHistory,
     Containers(Uuid),
     Images(Uuid),
@@ -36,6 +37,8 @@ pub enum Topic {
     GitRepo(Uuid),
     Script(Uuid),
     ScriptRuns(Uuid),
+    ScriptOutput(Uuid, Uuid),
+    BackupOutput(Uuid),
     BackupPolicy(Uuid),
     BackupRepository(Uuid),
     BackupRuns(Uuid),
@@ -95,6 +98,7 @@ impl Topic {
             ["backup-policies"] => Self::BackupPolicies,
             ["build-projects"] => Self::BuildProjects,
             ["build-agent-pools"] => Self::BuildAgentPools,
+            ["workflow-runs"] => Self::WorkflowRuns,
             ["operation-history"] => Self::OperationHistory,
             ["alert-events"] => Self::AlertEvents,
             ["containers", id] => Self::Containers(non_nil(id)?),
@@ -113,6 +117,8 @@ impl Topic {
             ["swarm-services", id] => Self::SwarmServices(non_nil(id)?),
             ["git-repo", id] => Self::GitRepo(non_nil(id)?),
             ["script", id] => Self::Script(non_nil(id)?),
+            ["script-output", script, run] => Self::ScriptOutput(non_nil(script)?, non_nil(run)?),
+            ["backup-output", run] => Self::BackupOutput(non_nil(run)?),
             ["scripts-runs", id] => Self::ScriptRuns(non_nil(id)?),
             ["backup-policy", id] => Self::BackupPolicy(non_nil(id)?),
             ["backup-repository", id] => Self::BackupRepository(non_nil(id)?),
@@ -175,6 +181,7 @@ impl Topic {
             Self::BackupPolicies => "backup-policies",
             Self::BuildProjects => "build-projects",
             Self::BuildAgentPools => "build-agent-pools",
+            Self::WorkflowRuns => "workflow-runs",
             Self::OperationHistory => "operation-history",
             Self::AlertEvents => "alert-events",
             Self::Containers(_) => "containers",
@@ -191,6 +198,8 @@ impl Topic {
             Self::SwarmServices(_) => "swarm-services",
             Self::GitRepo(_) => "git-repo",
             Self::Script(_) => "script",
+            Self::ScriptOutput(..) => "script-output",
+            Self::BackupOutput(_) => "backup-output",
             Self::ScriptRuns(_) => "scripts-runs",
             Self::BackupPolicy(_) => "backup-policy",
             Self::BackupRepository(_) => "backup-repository",
@@ -232,6 +241,8 @@ impl Topic {
             | Self::SwarmServices(id)
             | Self::GitRepo(id)
             | Self::Script(id)
+            | Self::ScriptOutput(id, _)
+            | Self::BackupOutput(id)
             | Self::ScriptRuns(id)
             | Self::BackupPolicy(id)
             | Self::BackupRepository(id)
@@ -267,6 +278,7 @@ impl fmt::Display for Topic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let kind = self.kind();
         match self {
+            Self::ScriptOutput(script, run) => write!(f, "{kind}:{script}:{run}"),
             Self::ContainerExec { reference, session } => write!(f, "{kind}:{reference}:{session}"),
             Self::SwarmTaskExec {
                 platform,

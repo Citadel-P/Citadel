@@ -31,6 +31,7 @@ use sqlx::{AssertSqlSafe, PgPool, Postgres, Row, Transaction};
 use uuid::Uuid;
 
 enum EnqueueMode<'a> {
+    Workflow { version: i64, node: (Uuid, i32) },
     Queue,
     Draft(Option<&'a ScriptDraft>),
     Webhook(&'a WebhookConfig),

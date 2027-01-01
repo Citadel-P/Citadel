@@ -73,3 +73,49 @@ Cancelling a run cannot undo calls it already made.
 Check [schedule dispatch](../../src/server/src/workers/schedules/tests.rs)
 and [Script execution](../../src/infrastructure/adapters/tests/script_execution.rs)
 when changing trigger handling.
+
+## Workflow triggers
+
+A saved personal workflow allows manual runs and at most one optional
+automatic trigger. Enabling automation requires Automated Operations.
+Core checks the capability again at scheduled admission, before creating
+an automatic run, and before dispatching its steps. Execution uses the
+definition owner's current identity and resource grants. Pausing an
+automatic trigger preserves the configuration and leaves manual runs
+available. Execution changes, pausing and deletion drop pending occurrences.
+Name, description, tag and canvas position edits preserve the pending request
+and schedule watermark. A stale refusal can discard only its claimed revision.
+Accepted runs retain their own snapshots.
+
+- **Schedule** uses the resource scheduler and the shared five-field cron
+  parser with an IANA time zone. Changing execution settings sets the schedule watermark to
+  at least the current minute. Only a matching UTC minute after that
+  watermark is eligible. A repeated local time can match twice across
+  daylight saving changes. Core skips missed minutes after downtime.
+  Personal definitions stay out of the installation-wide schedule catalog.
+- **Script event** requires Execute on an enabled source Script. A change
+  from Queued or Running to the selected Succeeded or Failed status
+  enqueues the occurrence in the Script settlement transaction. This
+  includes Test, manual, scheduled and webhook runs regardless of who
+  started them. Unconfirmed attempts and workflow children never trigger workflows. The
+  source Script must remain accessible and enabled for automatic dispatch.
+
+The [trigger repository](../../src/infrastructure/adapters/src/persistence/postgres/workflows/triggers.rs)
+keeps at most one pending occurrence per definition. Concurrent events
+coalesce. An already active workflow skips new occurrences. The workflow
+worker wakes on commit and checks both pending requests and run deadlines
+after restart or a missed wakeup. Claiming a pending request atomically
+moves its next eligible time forward by five seconds. A transient failure
+therefore leaves the same key available for retry while other requests
+can proceed. A timer that waits for a definition lock across a minute
+boundary expires without advancing the watermark.
+
+Core checks the saved revision, permissions and native target preconditions before
+consuming the request key in the run insert transaction. A refused start,
+including a busy target at admission, creates no run. A committed request
+survives a restart without creating a second run.
+
+[Trigger validation](../../src/features/workflows/src/service/triggers.rs)
+covers invalid combinations and schedules. The [PostgreSQL regression](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs)
+covers actor filtering, private schedule projections, event matching,
+schedule races, retry fairness, edits, duplicate suppression and atomic admission.

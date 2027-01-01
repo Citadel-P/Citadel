@@ -5259,3 +5259,211 @@ CREATE INDEX ix_operationlogs_retention ON operationlogs (createdat);
 ALTER TABLE operationlogs
     ADD COLUMN kind text NOT NULL DEFAULT 'output' CHECK (kind IN ('output','policy','terminal')),
     ADD COLUMN truncated boolean NOT NULL DEFAULT false;
+
+-- Manual runs of the built-in Back up and deploy workflow. Each child
+-- association is written inside the native admission transaction.
+CREATE TABLE workflowruns (
+    id uuid PRIMARY KEY,
+    actorid uuid NOT NULL,
+    stackid uuid NOT NULL,
+    policyid uuid NOT NULL,
+    channelid uuid NOT NULL,
+    stackversion bigint NOT NULL,
+    policyversion bigint NOT NULL,
+    channelversion text NOT NULL,
+    stage text NOT NULL CHECK (stage IN ('Backup','Deploy','Health','Notify','Delivering')),
+    status text NOT NULL DEFAULT 'Running' CHECK (status IN ('Running','Succeeded','Failed','Cancelled','Unconfirmed')),
+    cancelrequested boolean NOT NULL DEFAULT false,
+    backuprunid uuid UNIQUE,
+    operationid text UNIQUE,
+    releaseid uuid,
+    snapshots text[] NOT NULL DEFAULT '{}',
+    deployedcontainers text[] NOT NULL DEFAULT '{}',
+    failedstep text,
+    reason text,
+    delivery text,
+    healthafter timestamptz,
+    healthyat timestamptz,
+    startedat timestamptz NOT NULL DEFAULT clock_timestamp(),
+    finishedat timestamptz,
+    nextcheck timestamptz NOT NULL DEFAULT clock_timestamp(),
+    rowversion bigint NOT NULL DEFAULT 0,
+    CHECK ((status = 'Running') = (finishedat IS NULL)),
+    CHECK (operationid IS NULL OR (backuprunid IS NOT NULL AND cardinality(snapshots)>0))
+);
+CREATE UNIQUE INDEX ix_workflowruns_active ON workflowruns(stackid) WHERE finishedat IS NULL;
+CREATE INDEX ix_workflowruns_due ON workflowruns(nextcheck,id) WHERE finishedat IS NULL;
+CREATE INDEX ix_workflowruns_actor ON workflowruns(actorid,startedat DESC);
+
+-- Keep historical channel and delivery evidence. New runs select rules independently.
+ALTER TABLE workflowruns
+    ALTER COLUMN channelid DROP NOT NULL,
+    ALTER COLUMN channelversion DROP NOT NULL,
+    ADD COLUMN successruleid uuid,
+    ADD COLUMN failureruleid uuid,
+    ADD COLUMN cancellationruleid uuid,
+    ADD COLUMN unconfirmedruleid uuid,
+    ADD COLUMN alerteventid uuid,
+    ADD COLUMN alertstatus text CHECK (alertstatus IN ('Pending','Created','Suppressed','Failed'));
+CREATE INDEX ix_workflowruns_pending_alert ON workflowruns(nextcheck,id) WHERE alertstatus='Pending';
+
+-- Never replay a direct send whose outcome was not recorded before upgrading.
+UPDATE workflowruns SET
+    status=CASE WHEN failedstep IS NOT NULL THEN 'Failed'
+                WHEN stage='Delivering' THEN 'Unconfirmed'
+                WHEN cancelrequested THEN 'Cancelled' ELSE 'Succeeded' END,
+    delivery=CASE WHEN stage='Delivering' THEN 'Unknown' ELSE 'Skipped' END,
+    reason=COALESCE(reason,CASE WHEN stage='Delivering' THEN 'Prior notification outcome unknown. Check the original destination.' ELSE 'Direct notification skipped during upgrade.' END),
+    finishedat=clock_timestamp(),rowversion=rowversion+1
+WHERE finishedat IS NULL AND stage IN ('Notify','Delivering');
+
+INSERT INTO alertrules(id,createdbyactorid,limitedto,quiethours,name,type,severity,status) VALUES
+('019d0000-0001-7000-8002-000000000001','00000000-0000-0000-0000-000000000001','[]','[]','Workflow Succeeded','WorkflowSucceeded','Info','Enabled'),
+('019d0000-0001-7000-8002-000000000002','00000000-0000-0000-0000-000000000001','[]','[]','Workflow Failed','WorkflowFailed','Critical','Enabled'),
+('019d0000-0001-7000-8002-000000000003','00000000-0000-0000-0000-000000000001','[]','[]','Workflow Cancelled','WorkflowCancelled','Info','Enabled'),
+('019d0000-0001-7000-8002-000000000004','00000000-0000-0000-0000-000000000001','[]','[]','Workflow Unconfirmed','WorkflowUnconfirmed','Warning','Enabled');
+
+-- A channel selected before rule-based alerts has no equivalent authorized rule.
+-- Keep that fact visible through subsequent backup, deployment and health transitions.
+ALTER TABLE workflowruns DROP CONSTRAINT workflowruns_alertstatus_check,
+    ADD CONSTRAINT workflowruns_alertstatus_check
+        CHECK (alertstatus IN ('Pending','Created','Suppressed','Failed','SkippedOnUpgrade'));
+
+UPDATE workflowruns SET alertstatus='SkippedOnUpgrade', delivery='Skipped', rowversion=rowversion+1
+WHERE channelid IS NOT NULL AND delivery IS NULL AND alertstatus IS NULL
+  AND stage IN ('Backup','Deploy','Health') AND status <> 'Cancelled';
+
+-- A deleted custom rule removes its events. Retain the outcome and creation evidence.
+UPDATE workflowruns w SET alerteventid=NULL
+WHERE alerteventid IS NOT NULL AND NOT EXISTS (SELECT FROM alertevents e WHERE e.id=w.alerteventid);
+CREATE INDEX ix_workflowruns_alertevent ON workflowruns(alerteventid) WHERE alerteventid IS NOT NULL;
+ALTER TABLE workflowruns ADD CONSTRAINT fk_workflowruns_alertevent
+    FOREIGN KEY (alerteventid) REFERENCES alertevents(id) ON DELETE SET NULL;
+
+CREATE TABLE workflowdefinitions (
+    id uuid PRIMARY KEY,
+    actorid uuid NOT NULL REFERENCES actors(id) ON DELETE CASCADE,
+    rowversion bigint NOT NULL CHECK (rowversion > 0),
+    definition jsonb NOT NULL,
+    CHECK ((definition->>'id')::uuid=id AND (definition->>'version')::bigint=rowversion)
+);
+CREATE INDEX ix_workflowdefinitions_actor ON workflowdefinitions(actorid);
+
+-- Runs retain their own execution plan even after edits or deletion.
+ALTER TABLE workflowruns DROP CONSTRAINT workflowruns_stage_check,
+    ADD CONSTRAINT workflowruns_stage_check CHECK (stage IN ('Backup','Deploy','Health','Notify','Delivering','Delay','Script','Deployment')),
+    ADD COLUMN plan jsonb,
+    ADD COLUMN nodeindex integer NOT NULL DEFAULT 0 CHECK (nodeindex BETWEEN 0 AND 31),
+    ADD COLUMN children jsonb NOT NULL DEFAULT '{}',
+    ADD COLUMN resumeat timestamptz;
+
+-- A saved Script or Deployment path has no Stack reservation.
+ALTER TABLE workflowruns
+    ALTER COLUMN stackid DROP NOT NULL,
+    ALTER COLUMN policyid DROP NOT NULL,
+    ADD CONSTRAINT workflowruns_targets_check CHECK (
+        (stackid IS NOT NULL AND policyid IS NOT NULL)
+        OR (stackid IS NULL AND policyid IS NULL AND plan IS NOT NULL
+            AND stackversion=0 AND policyversion=0
+            AND stage IN ('Script','Deployment','Delay'))
+    );
+CREATE UNIQUE INDEX ix_workflowruns_active_definition
+    ON workflowruns ((plan->'definition'->>'id'))
+    WHERE finishedat IS NULL AND stackid IS NULL;
+
+-- A schedule watermark advances with the queue write. At most one occurrence
+-- waits per workflow. Only the matching revision may consume its request key.
+ALTER TABLE workflowdefinitions ADD COLUMN lastscheduledrunat timestamptz;
+CREATE TABLE workflowpending (
+    definitionid uuid PRIMARY KEY REFERENCES workflowdefinitions(id) ON DELETE CASCADE,
+    revision bigint NOT NULL,
+    requestid uuid NOT NULL UNIQUE DEFAULT uuidv7(),
+    queuedat timestamptz NOT NULL DEFAULT clock_timestamp(),
+    sourcerunid uuid,
+    scheduledminute timestamptz,
+    CHECK (num_nonnulls(sourcerunid,scheduledminute)=1)
+);
+CREATE INDEX ix_workflowpending_queue ON workflowpending(queuedat,requestid);
+CREATE INDEX ix_workflowdefinitions_event ON workflowdefinitions
+    ((definition->'event'->>'scriptId'), (definition->'event'->>'outcome'))
+    WHERE definition ? 'event';
+
+CREATE FUNCTION workflow_trigger_edited() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP='UPDATE' THEN
+        DELETE FROM workflowpending WHERE definitionid=NEW.id;
+    END IF;
+    IF NEW.definition ? 'schedule' OR OLD.definition ? 'schedule' THEN
+        -- Saving an edit must not cause a deployment in the current minute.
+        NEW.lastscheduledrunat := greatest(NEW.lastscheduledrunat,date_trunc('minute',clock_timestamp()));
+        PERFORM pg_notify('citadel_schedules','Workflow:'||NEW.id::text);
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER workflow_trigger_edited BEFORE INSERT OR UPDATE OF definition ON workflowdefinitions
+    FOR EACH ROW EXECUTE FUNCTION workflow_trigger_edited();
+CREATE TRIGGER workflow_schedule_removed AFTER DELETE ON workflowdefinitions
+    FOR EACH ROW EXECUTE FUNCTION notify_resource_schedule('Workflow','key');
+
+-- Capture terminal transitions in the Script settlement transaction, including
+-- recovery. Workflow children must never recursively trigger another workflow.
+CREATE FUNCTION workflow_script_finished() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO workflowpending(definitionid,revision,sourcerunid)
+    SELECT d.id,d.rowversion,NEW.id FROM workflowdefinitions d
+    WHERE d.definition ? 'event' AND COALESCE((d.definition->>'enabled')::boolean,true)
+      AND d.definition->'event'->>'scriptId'=NEW.scriptid::text
+      AND d.definition->'event'->>'outcome'=NEW.status
+      AND NOT EXISTS (SELECT FROM workflowruns r WHERE r.finishedat IS NULL AND r.plan->'definition'->>'id'=d.id::text)
+    -- Recheck after a concurrent edit and avoid queuing a deleted revision.
+    ORDER BY d.id FOR SHARE OF d
+    ON CONFLICT DO NOTHING;
+    IF FOUND THEN
+        PERFORM pg_notify('citadel_workflow_work','');
+    END IF;
+    RETURN NEW;
+END $$;
+CREATE TRIGGER workflow_script_finished AFTER UPDATE OF status ON scriptruns
+    FOR EACH ROW WHEN (NEW.trigger <> 'Workflow' AND OLD.status IN ('Queued','Running') AND NEW.status IN ('Succeeded','Failed'))
+    EXECUTE FUNCTION workflow_script_finished();
+
+-- Keep pending trigger identity across changes that cannot affect execution.
+CREATE OR REPLACE FUNCTION workflow_trigger_edited() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    metadata text[] := ARRAY['name','description','version','positions'];
+BEGIN
+    IF TG_OP='UPDATE' THEN
+        IF (OLD.definition - metadata) = (NEW.definition - metadata) THEN
+            UPDATE workflowpending SET revision=NEW.rowversion
+            WHERE definitionid=NEW.id AND revision=OLD.rowversion;
+            RETURN NEW;
+        END IF;
+        DELETE FROM workflowpending WHERE definitionid=NEW.id;
+    END IF;
+    IF NEW.definition ? 'schedule' OR OLD.definition ? 'schedule' THEN
+        NEW.lastscheduledrunat := greatest(NEW.lastscheduledrunat,date_trunc('minute',clock_timestamp()));
+        PERFORM pg_notify('citadel_schedules','Workflow:'||NEW.id::text);
+    END IF;
+    RETURN NEW;
+END $$;
+
+-- Execution uncertainty survives a later acknowledgement of remote cleanup.
+ALTER TABLE scriptruns ADD COLUMN outcomeuncertain boolean NOT NULL DEFAULT false;
+UPDATE scriptruns r SET outcomeuncertain=true
+WHERE r.status NOT IN ('Queued','Running') AND (
+    r.errormessage='Script run was interrupted by a Core restart.'
+    OR EXISTS (SELECT FROM scriptexecutorreservations WHERE runid=r.id AND NOT cleanupconfirmed)
+);
+
+CREATE OR REPLACE TRIGGER workflow_script_finished AFTER UPDATE OF status ON scriptruns
+    FOR EACH ROW WHEN (NOT NEW.outcomeuncertain AND NEW.trigger <> 'Workflow'
+        AND OLD.status IN ('Queued','Running') AND NEW.status IN ('Succeeded','Failed'))
+    EXECUTE FUNCTION workflow_script_finished();
+
+CREATE INDEX ix_workflowruns_definition_history ON workflowruns
+    (actorid, (plan->'definition'->>'id'), startedat DESC, id DESC)
+    WHERE plan IS NOT NULL;
+
+-- Keep the original Stack version for request replay and deployment admission.
+-- Until an image check advances this value, use the committed Apply version.
+ALTER TABLE workflowruns ADD COLUMN healthstackversion bigint;

@@ -42,7 +42,7 @@ fn run_vocabulary_matches_execution_and_scheduler_states() {
     ] {
         assert!(serde_json::from_value::<ScriptRunStatus>(json!(status)).is_ok());
     }
-    for trigger in ["Manual", "Test", "Schedule", "Webhook"] {
+    for trigger in ["Manual", "Test", "Schedule", "Webhook", "Workflow"] {
         assert!(serde_json::from_value::<ScriptRunTrigger>(json!(trigger)).is_ok());
     }
     assert!(serde_json::from_value::<ScriptRunStatus>(json!("Unknown")).is_err());

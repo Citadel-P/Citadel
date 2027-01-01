@@ -22,6 +22,7 @@ const activityEventPrefixes = {
   [ActivityResourceType.Registry]: 'Registry',
   [ActivityResourceType.Platform]: 'Platform',
   [ActivityResourceType.Stack]: 'Stack',
+  [ActivityResourceType.Workflow]: 'Workflow',
   [ActivityResourceType.Dashboard]: 'Dashboard',
   [ActivityResourceType.AlertRule]: 'AlertRule',
   [ActivityResourceType.GitRepository]: 'GitRepo',
@@ -64,6 +65,7 @@ const activityLookupTargets = {
   [ActivityResourceType.License]: LookupResourceType.License,
   [ActivityResourceType.Updates]: undefined,
   [ActivityResourceType.Instance]: undefined,
+  [ActivityResourceType.Workflow]: undefined,
   [ActivityResourceType.Dashboard]: undefined,
   [ActivityResourceType.Volume]: LookupResourceType.Platform,
   [ActivityResourceType.Build]: LookupResourceType.Build,
@@ -119,7 +121,7 @@ function GlobalActivities() {
   );
 }
 
-function ResourceActivities({ resourceType, resourceId }: HistoryScope) {
+export function ResourceActivities({ resourceType, resourceId }: HistoryScope) {
   const [query, setQuery] = useState<ActivityQueryState>({
     resourceType,
     resourceId,

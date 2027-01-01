@@ -25,6 +25,7 @@ export type ResourceType =
   | 'Alert'
   | 'License'
   | 'Updates'
+  | 'Workflow'
   | 'Instance'
   | 'Stack'
   | 'GitRepository'
@@ -63,6 +64,7 @@ export const PluralResourceMap = {
   Alert: 'Alerts',
   License: 'License',
   Updates: 'Updates',
+  Workflow: 'Workflows',
   Instance: 'Instance',
   Stack: 'Stacks',
   AlertChannel: 'AlertChannels',

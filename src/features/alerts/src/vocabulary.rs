@@ -31,6 +31,11 @@ PlatformCpuHigh,
     WebhookStackGitDeployFailed,
     ScriptRunFailed,
     BuildRunFailed,
+    WorkflowSucceeded,
+    WorkflowFailed,
+    WorkflowCancelled,
+    WorkflowUnconfirmed,
+
     BackupRunFailed,
     BuildAgentPoolUnavailable,
     LicenseEnteredGracePeriod,
@@ -73,6 +78,10 @@ impl AlertType {
             | Self::WebhookGitRepoSyncFailed
             | Self::WebhookStackGitDeployFailed => AlertResourceType::Webhook,
             Self::ScriptRunFailed => AlertResourceType::Script,
+            Self::WorkflowSucceeded
+            | Self::WorkflowFailed
+            | Self::WorkflowCancelled
+            | Self::WorkflowUnconfirmed => AlertResourceType::Workflow,
             Self::BuildRunFailed => AlertResourceType::Build,
             Self::BuildAgentPoolUnavailable => AlertResourceType::BuildAgentPool,
             Self::BackupRunFailed => AlertResourceType::BackupPolicy,
@@ -96,7 +105,7 @@ citadel_primitives::status_enum! {
 citadel_primitives::status_enum! {
     pub enum AlertResourceType {
         Platform, Deployment, Stack, GitRepository, Webhook, Script, Build,
-        BuildAgentPool, BackupPolicy, License, Updates, SwarmService
+        BuildAgentPool, BackupPolicy, License, Updates, SwarmService, Workflow
     }
 }
 

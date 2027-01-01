@@ -4,11 +4,12 @@ import { canShowCachedResource } from '@/lib/request-error';
 import { serializeData } from '@/lib/serialize-data';
 import { ActivityConfiguration, ActivityConfigurationView } from './activity-configuration';
 import { TabActions } from './tab-actions';
+import { WorkflowRunActivity } from '@/features/workflows/run-activity';
 import { EmptyValue } from '@/features/tags/components';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
 import { Timestamp } from '@/components/custom/timestamp';
 import { OperationScope, Operations } from '@/lib/operations';
-import { memo, ReactNode, useContext, useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, memo, ReactNode, useContext, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import {
   ArrowRight,
@@ -76,7 +77,7 @@ import { SheetClose } from '@/components/ui/sheet';
 import { Label } from '@/components/ui/label';
 import { DetailSection } from './resource-detail';
 import { AlertMessage } from './alert-message';
-import { OperationsIcon } from '@/lib/icons';
+import { CitadelIcons, OperationsIcon } from '@/lib/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { StateIndicator } from './state-indicator';
 import { useBackupRunCompletion, useBackupRunDetail } from '@/hooks/useBackupRunDetail';
@@ -87,7 +88,7 @@ import { PolicyFindings } from './policy-findings';
 import { DockerTaskProgress, type DockerOperation } from './docker-task-progress';
 import { BackupRunSheet } from './backup-run-sheet';
 import { OperationHeader } from './operation-header';
-import { SheetLinkActions } from './sheet-link-actions';
+import { SheetLinkActions, WorkflowRunAnchor } from './sheet-link-actions';
 import { OperationOutput, TaskLogs } from './task-progress';
 
 interface PullImageParams {
@@ -279,6 +280,14 @@ export function TaskActivityLayout({ activityId }: { activityId: string }) {
     );
   const activity = data.data;
   const releaseSource = getActivityReleaseSource(activity);
+  const info = activity.info;
+  const workflowRun =
+    info.$type === 'WorkflowRunSucceeded' ||
+    info.$type === 'WorkflowRunFailed' ||
+    info.$type === 'WorkflowRunCancelled' ||
+    info.$type === 'WorkflowRunUnconfirmed'
+      ? info
+      : undefined;
 
   return (
     <div className="p-2">
@@ -290,6 +299,16 @@ export function TaskActivityLayout({ activityId }: { activityId: string }) {
           eventLabel="activity">
           {['StackApplied', 'StackRollback', 'DeploymentApplied'].includes(activity.eventType) && (
             <ActivityOperation activityId={activity.id} inSheet />
+          )}
+          {workflowRun && (
+            <SheetClose asChild>
+              <WorkflowRunAnchor
+                runId={workflowRun.runId}
+                className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+                <CitadelIcons.Workflow aria-hidden className="size-3.5" />
+                View workflow run
+              </WorkflowRunAnchor>
+            </SheetClose>
           )}
         </EventSheetTitle>
         <SheetDescription asChild>
@@ -314,9 +333,13 @@ export function TaskActivityLayout({ activityId }: { activityId: string }) {
       </SheetHeader>
 
       <div className="p-4 pt-0 pb-2">
-        <div className="rounded-lg border p-4">
-          <ActivityInfo key={activity.id} activity={activity} />
-        </div>
+        {workflowRun ? (
+          <WorkflowRunActivity key={workflowRun.runId} runId={workflowRun.runId} />
+        ) : (
+          <div className="rounded-lg border p-4">
+            <ActivityInfo key={activity.id} activity={activity} />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -367,6 +390,19 @@ function AlertHistory({ event }: { event: AlertEventView }) {
   );
 }
 
+function WorkflowRunLink({ runId, eventId }: { runId: string; eventId: string }) {
+  const { close } = useTaskSheet('Alert');
+  // The alert can be shared with a team. Only the initiator's authorized
+  // history can confirm that this exact run still exists and is readable.
+  const run = useRead('listWorkflowRuns', { query: { runId } }, { meta: { suppressErrorToast: true } });
+  if (!run.isSuccess || !run.data.data.some((r) => r.id === runId && r.alertEventId === eventId)) return null;
+  return (
+    <WorkflowRunAnchor runId={runId} onClick={close} className="w-fit text-primary hover:underline">
+      View workflow run
+    </WorkflowRunAnchor>
+  );
+}
+
 function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
   const { data, isLoading, error } = useRead('getAlertEvent', { id: alertEventId });
   const { liveAlertEvents } = useAlertFeed();
@@ -413,6 +449,9 @@ function TaskAlertEventLayout({ alertEventId }: { alertEventId: string }) {
               resourceName={event.resourceName}
               resourcePath={event.resourcePath}
             />
+            {event.type.startsWith('Workflow') && typeof event.info?.WorkflowRunId === 'string' && (
+              <WorkflowRunLink runId={event.info.WorkflowRunId} eventId={event.id} />
+            )}
             <div className="flex flex-row gap-4">
               <AlertEventActions
                 status={event.status}
@@ -648,7 +687,22 @@ function renderRename(resource: string, { oldName, newName }: { oldName: string;
   );
 }
 
+const WorkflowActivity = lazy(() => import('@/features/workflows/activity'));
+
+function workflowConfiguration(info: InfoOf<'WorkflowCreated' | 'WorkflowUpdated' | 'WorkflowDeleted'>) {
+  if (!info.snapshot)
+    return <p className="text-sm text-muted-foreground">The saved configuration is unavailable for this activity.</p>;
+  return (
+    <Suspense fallback={<Loader />}>
+      <WorkflowActivity event={info.$type} snapshot={info.snapshot} />
+    </Suspense>
+  );
+}
+
 const activityInfoRenderers: ActivityInfoRendererMap = {
+  WorkflowCreated: workflowConfiguration,
+  WorkflowUpdated: workflowConfiguration,
+  WorkflowDeleted: workflowConfiguration,
   DashboardCreated: (info) => (
     <div className="flex flex-col gap-4">
       <p>Visibility · {info.visibility}</p>

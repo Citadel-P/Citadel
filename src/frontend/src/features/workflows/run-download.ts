@@ -1,0 +1,61 @@
+import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
+import type { WorkflowRunView } from '@/api/generated/api.types';
+import { useApiClientContext } from '@/api/api-client-context';
+import { invokeResource } from '@/api/dispatch';
+import { downloadText } from '@/components/custom/workload-file-editor';
+import { defaultNodes, registry } from './nodes';
+import { operationId, stepStatus } from './steps';
+
+// Fetch saved output only on request, one authorized child at a time.
+// Keep the assembled text out of the query cache and browser storage.
+export function useRunDownload(run: WorkflowRunView) {
+  const { apiClient } = useApiClientContext();
+  const controller = useRef<AbortController | null>(null);
+  const [pending, setPending] = useState(false);
+  useEffect(() => () => controller.current?.abort(), []);
+  async function download() {
+    if (controller.current || run.status === 'Running') return;
+    controller.current = new AbortController();
+    const { signal } = controller.current;
+    setPending(true);
+    try {
+      const blocks: string[] = [];
+      for (const [index, node] of (run.definition?.nodes ?? defaultNodes).entries()) {
+        signal.throwIfAborted();
+        const step = run.steps?.[index];
+        const id = operationId(run, node, index);
+        const lines = [`=== ${index + 1}. ${registry[node.kind].title} · ${stepStatus(run, node, index)} ===`];
+        if (step?.startedAt) lines.push('Started ' + step.startedAt);
+        if (step?.finishedAt) lines.push('Finished ' + step.finishedAt);
+        if (step?.reason) lines.push(step.reason);
+        if (id && (node.kind === 'Backup' || node.kind === 'Script')) {
+          const { data } =
+            node.kind === 'Backup'
+              ? await invokeResource(apiClient, 'getBackupRunLogs', { id }, { signal })
+              : await invokeResource(apiClient, 'getScriptRunLogs', { id: node.scriptId, runId: id }, { signal });
+          if (data.runId !== id) throw new Error();
+          lines.push(data.logs || 'No saved output.');
+        } else if (id) {
+          const { data } = await invokeResource(
+            apiClient,
+            'getOperationLogs',
+            { id, query: { all: true } },
+            { signal },
+          );
+          if (data.id !== id || data.hasMore) throw new Error();
+          if (data.expired) lines.push('Saved logs expired.');
+          else for (const entry of data.entries) lines.push(entry.createdAt + ' ' + entry.message);
+        }
+        blocks.push(lines.join('\n'));
+      }
+      if (!signal.aborted) downloadText('workflow-' + run.id + '.log', blocks.join('\n\n'));
+    } catch {
+      if (!signal.aborted) toast.error('Could not download all step logs. Check the individual steps and try again.');
+    } finally {
+      controller.current = null;
+      if (!signal.aborted) setPending(false);
+    }
+  }
+  return { download, pending };
+}

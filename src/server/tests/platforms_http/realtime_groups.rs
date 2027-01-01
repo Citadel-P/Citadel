@@ -55,6 +55,9 @@ pub(super) fn reader(f: &Fixture) -> ApplicationGroupReader {
         stacks: Arc::new(PostgresStackRepository::new(f.pool.clone())),
         services: Arc::new(PostgresSwarmServiceRepository::new(f.pool.clone())),
         scripts: Arc::new(PostgresScriptRepository::new(f.pool.clone())),
+        workflows: Arc::new(
+            citadel_adapters::persistence::postgres::workflows::PostgresWorkflows(f.pool.clone()),
+        ),
         builds: Arc::new(PostgresBuildRepository::new(f.pool.clone())),
         backups: Arc::new(PostgresBackupPersistence::new(f.pool.clone())),
         dashboards: Arc::new(citadel_adapters::persistence::postgres::dashboards::PostgresDashboardRepository::new(f.pool.clone())),
@@ -2427,6 +2430,9 @@ async fn script_run_snapshots_authorize_and_reconcile_status_and_cleanup() {
 mod backup_changes;
 #[path = "realtime_groups/scoped_fixture.rs"]
 mod scoped_fixture;
+
+#[path = "realtime_groups/workflow_changes.rs"]
+mod workflow_changes;
 
 #[path = "realtime_groups/git_changes.rs"]
 mod git_changes;

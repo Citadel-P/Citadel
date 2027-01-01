@@ -47,6 +47,8 @@ mod swarm;
 pub use swarm::SwarmServiceActivitySnapshot;
 mod vocabulary;
 pub use vocabulary::{ActivityEventType, ActivityResourceType, ActivityStatus};
+mod workflow;
+pub use workflow::{WorkflowActivityReference, WorkflowActivitySnapshot};
 mod webhooks;
 pub use webhooks::{WebhookActivityDetails, WebhookActivitySource};
 #[cfg(test)]

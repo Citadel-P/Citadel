@@ -6,6 +6,7 @@ use utoipa::openapi::OpenApi;
 
 pub(crate) fn visit_documents(mut visit: impl FnMut(OpenApi)) {
     visit(crate::api::routes::scripts::documented_routes().into_openapi());
+    visit(crate::api::routes::workflows::documented_routes().into_openapi());
     visit(crate::api::routes::stacks::documented_routes().into_openapi());
     visit(crate::api::routes::licensing::documented_routes().into_openapi());
     visit(crate::api::routes::updates::documented_routes().into_openapi());
@@ -95,6 +96,8 @@ pub(crate) fn initialize() {
 pub(crate) fn script_catalog_json() -> String {
     let endpoints: Vec<_> = ENDPOINTS.iter().filter_map(|endpoint| {
         if crate::token_safety::secret_operation(&endpoint.path.to_ascii_lowercase()){return None;}
+        // Script tokens cannot start or inspect workflow runs.
+        if endpoint.path.starts_with("/api/v1/workflows/") {return None;}
         let path = endpoint.path.strip_prefix("/api/v1/")?;
         let id = endpoint.operation_id.as_ref()?;
         let group = path.split('/').next().unwrap_or("api");
@@ -119,6 +122,32 @@ mod tests {
     fn startup_catalog_and_setup_policy_match_the_public_document_contract() {
         let document: serde_json::Value =
             serde_json::from_str(crate::openapi::json_document(false)).unwrap();
+        let catalog = script_catalog_json();
+        // Keep this exclusion list independent of the token-safety implementation.
+        // Restricted paths remain documented for authorized callers.
+        let restricted = [
+            "/api/v1/workflows/",
+            "/api/v1/resourceBindings/secrets",
+            "/api/v1/credentials/secret-provider",
+            "/api/v1/stacks/sops",
+            "/api/v1/deployments/{deploymentId}/sops",
+            "/api/v1/swarmServices/{id}/sops",
+            "/api/v1/instance/tools/sops",
+        ];
+        for prefix in restricted {
+            assert!(
+                document["paths"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .any(|path| path.starts_with(prefix)),
+                "missing documented route under {prefix}"
+            );
+            assert!(
+                !catalog.contains(prefix),
+                "restricted endpoint exposed under {prefix}"
+            );
+        }
         let mut expected = Vec::new();
         for (path, item) in document["paths"].as_object().unwrap() {
             let mut exempt = false;
@@ -126,8 +155,7 @@ mod tests {
                 exempt |= matches!(method.as_str(), "get" | "post" | "put" | "patch" | "delete")
                     && operation["x-citadel-setup-exempt"] == true;
                 if path.starts_with("/api/v1/")
-                    && !path.starts_with("/api/v1/resourceBindings/secrets")
-                    && !path.starts_with("/api/v1/credentials/secret-provider")
+                    && !restricted.iter().any(|prefix| path.starts_with(prefix))
                     && let Some(id) = operation["operationId"].as_str()
                 {
                     let group = path
@@ -140,10 +168,7 @@ mod tests {
             }
             assert_eq!(setup_exempt(path), exempt, "{path}");
         }
-        assert_eq!(
-            script_catalog_json(),
-            serde_json::to_string(&expected).unwrap()
-        );
+        assert_eq!(catalog, serde_json::to_string(&expected).unwrap());
         assert!(!setup_exempt("/api/v1/unknown"));
     }
 }

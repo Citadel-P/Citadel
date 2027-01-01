@@ -7,6 +7,7 @@ import { Operations } from '@/lib/operations';
 
 const mocks = vi.hoisted(() => ({
   savePrivate: vi.fn(),
+  workflowRuns: vi.fn(),
   preferences: { dateDisplay: 'Relative', timeZone: 'UTC', dateTimeFormat: 'TwentyFourHour' },
   activity: {
     id: '019ffb55-f35e-7178-91f2-281696860dc8',
@@ -42,17 +43,20 @@ vi.mock('@/lib/atoms', () => ({
 
 vi.mock('@/lib/hooks', () => ({
   useMutate: () => ({ savePrivate: mocks.savePrivate }),
-  useRead: (resource: string) => ({
-    data: {
-      data:
-        resource === 'getProfilePreferences'
-          ? mocks.preferences
-          : resource === 'listOperations'
-            ? { items: [{ id: 'stack-run', activityId: mocks.activity.id }] }
-            : mocks.activity,
-    },
-    isLoading: false,
-  }),
+  useRead: (resource: string, args: unknown) =>
+    resource === 'listWorkflowRuns'
+      ? mocks.workflowRuns(args)
+      : {
+          data: {
+            data:
+              resource === 'getProfilePreferences'
+                ? mocks.preferences
+                : resource === 'listOperations'
+                  ? { items: [{ id: 'stack-run', activityId: mocks.activity.id }] }
+                  : mocks.activity,
+          },
+          isLoading: false,
+        },
 }));
 
 vi.mock('@/lib/monaco', () => ({
@@ -926,6 +930,97 @@ describe('Stack activity admission messages', () => {
       expect(screen.queryByText('Stack deployment completed.')).not.toBeInTheDocument();
     },
   );
+});
+
+describe('Workflow run activity', () => {
+  const initial = mocks.activity;
+  beforeEach(() => {
+    mocks.activity = initial;
+    mocks.workflowRuns.mockReset().mockReturnValue({ isSuccess: true, data: { data: [] } });
+  });
+
+  it.each(['WorkflowRunSucceeded', 'WorkflowRunFailed', 'WorkflowRunCancelled', 'WorkflowRunUnconfirmed'] as const)(
+    'links %s to the exact run beside the activity copy action',
+    (type) => {
+      mocks.activity = {
+        ...mocks.activity,
+        resourceType: 'Workflow',
+        eventType: type,
+        info: { $type: type, runId: 'target-run', revision: 3 },
+      } as ActivityView;
+      renderCitadel(<TaskSheet type="Activity" />);
+      const link = screen.getByRole('link', { name: 'View workflow run' });
+      expect(link).toHaveAttribute('href', '/workflows?run=target-run');
+      expect(link.parentElement).toBe(screen.getByRole('button', { name: 'Copy activity link' }).parentElement);
+      expect(screen.queryByText(/Revision/)).toBeNull();
+      expect(screen.getByText(/Run details are unavailable/)).toBeVisible();
+      expect(mocks.workflowRuns).toHaveBeenCalledWith({ query: { runId: 'target-run' } });
+    },
+  );
+
+  function openRun(status: string, details: object) {
+    const type = 'WorkflowRun' + status;
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Workflow',
+      eventType: type,
+      info: { $type: type, runId: 'target-run', revision: 3 },
+    } as ActivityView;
+    mocks.workflowRuns.mockReturnValue({
+      isSuccess: true,
+      data: {
+        data: [
+          { id: 'another-run', status: 'Failed', reason: 'Unrelated failure' },
+          { id: 'target-run', status, ...details },
+        ],
+      },
+    });
+    renderCitadel(<TaskSheet type="Activity" />);
+    expect(screen.queryByText(/Revision|Unrelated failure/)).toBeNull();
+  }
+
+  it('lists every failed step in one banner without repeating the run reason', () => {
+    openRun('Failed', {
+      reason: 'Script exited with code 1.',
+      definition: { nodes: [{ kind: 'Script' }, { kind: 'Deployment' }, { kind: 'Delay' }] },
+      steps: [
+        { id: 'check', status: 'Failed', reason: 'Script exited with code 1.' },
+        { id: 'deploy', status: 'Failed', reason: 'Port 80 is already in use.' },
+        { id: 'delay', status: 'Skipped', reason: 'Skipped after failure.' },
+      ],
+    });
+    expect(screen.getByText('Run errors')).toBeVisible();
+    const errors = screen.getAllByRole('listitem');
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toHaveTextContent('Step 1 · Run Script — Script exited with code 1.');
+    expect(errors[1]).toHaveTextContent('Step 2 · Apply Deployment — Port 80 is already in use.');
+    expect(screen.queryByText('Skipped after failure.')).toBeNull();
+  });
+
+  it('uses the recorded run failure when individual steps are unavailable', () => {
+    openRun('Failed', { failedStep: 'Health', reason: 'Health check timed out.' });
+    expect(screen.getByRole('listitem')).toHaveTextContent('Check health — Health check timed out.');
+  });
+
+  it('distinguishes uncertain outcomes from known failures', () => {
+    openRun('Unconfirmed', {
+      steps: [{ id: 'publish', status: 'Unconfirmed', reason: 'Check the original operation.' }],
+    });
+    expect(screen.getByText('Unconfirmed outcome')).toBeVisible();
+    expect(screen.getByRole('listitem')).toHaveTextContent('Check the original operation.');
+  });
+
+  it.each(['Cancelled', 'Succeeded'])('summarizes the %s run', (status) => {
+    openRun(status, {
+      trigger: 'Event',
+      startedAt: '2026-09-10T01:00:00Z',
+      finishedAt: '2026-09-10T01:00:04Z',
+      steps: [{ status: 'Succeeded' }, { status: status === 'Cancelled' ? 'Cancelled' : 'Succeeded' }],
+    });
+    expect(screen.getByText(/Script event/)).toHaveTextContent(
+      'Script event · ' + (status === 'Cancelled' ? 1 : 2) + ' of 2 steps completed · 4s',
+    );
+  });
 });
 
 describe('Failed stack activity context', () => {

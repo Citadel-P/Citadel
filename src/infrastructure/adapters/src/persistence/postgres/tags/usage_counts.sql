@@ -13,5 +13,9 @@
     )
     GROUP BY link.tagid
 )
-SELECT tag.*, coalesce(usage.usage_count, 0) AS usage_count
+SELECT tag.*, coalesce(usage.usage_count, 0) + (
+    SELECT count(*)::integer FROM resourcetags link
+    JOIN workflowdefinitions w ON w.id=link.resourceid AND w.actorid=$1
+    WHERE link.tagid=tag.id AND link.resourcetype='Workflow'
+) AS usage_count
 FROM visible_tags tag LEFT JOIN usage ON usage.tagid=tag.id ORDER BY tag.name, tag.id

@@ -1,3 +1,4 @@
+import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import { ResourceFormActionContext } from '@/lib/context/resource-form';
 import { toast } from 'sonner';
 import { maskFormSecrets, sanitizeDraft, useFormDraftKey, useDraftUnloadWarning } from '@/lib/form-drafts';
@@ -37,6 +38,9 @@ import { FieldSegmentedControl } from './form-controls';
 export { FieldNumber, FieldSegmentedControl } from './form-controls';
 import { LicenseFeatureIndicator, LicensedFeatureLabel, type LicenseEdition } from './license-feature-indicator';
 import { FormFieldAccessibilityContext, useFormFieldAccessibility } from './form-field-accessibility';
+
+// Expanded field editors can present the same validated action as the compact form bar.
+export const FormSaveControl = React.createContext<React.ReactNode>(null);
 
 type Primitive = string | number | boolean | bigint | symbol | null | undefined | Date;
 
@@ -950,9 +954,11 @@ function highlightSection(target: HTMLElement) {
 
 function focusError(field: HTMLElement) {
   field.scrollIntoView?.({ block: 'center' });
-  field
+  // A compound field may have a mode picker or file input before its editor.
+  const target = field.querySelector<HTMLElement>('[data-field-error-target]') ?? field;
+  target
     .querySelector<HTMLElement>(
-      'input:enabled:not([type="hidden"]), textarea:enabled, select:enabled, [role="combobox"]:enabled, [role="radio"]:enabled, [role="switch"]:enabled',
+      'input:enabled:not([type="hidden"]), textarea:enabled, select:enabled, [role="textbox"], [role="combobox"]:enabled, [role="radio"]:enabled, [role="switch"]:enabled',
     )
     ?.focus({ preventScroll: true });
 }
@@ -978,6 +984,7 @@ export function FormShell<T>({
   renderPreview,
   saveLabel,
   saveDisabled = false,
+  saveDisabledReason,
   showValidationLink = false,
   confirmSave,
 }: {
@@ -1006,6 +1013,7 @@ export function FormShell<T>({
   renderPreview?: (settings: React.ReactNode) => React.ReactNode;
   saveLabel?: string;
   saveDisabled?: boolean;
+  saveDisabledReason?: string;
   showValidationLink?: boolean;
   confirmSave?: (payload: T) => Promise<boolean>;
 }) {
@@ -1153,8 +1161,24 @@ export function FormShell<T>({
   const hasChanges = pendingChanges || settingsChanged;
   if (previewOpen && !hasChanges) setPreviewOpen(false);
   const isValid = useMemo(() => Object.values(errors).every((v) => !v), [errors]);
-  const canSave = hasChanges && !disabled && !saveDisabled && isValid;
-
+  const canSave = hasChanges && !disabled && !saveDisabled && !saveDisabledReason && isValid;
+  function saveControl(button: React.ReactElement) {
+    if (saveDisabledReason === undefined) return button;
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={saveDisabledReason ? 0 : undefined}
+            role={saveDisabledReason ? 'group' : undefined}
+            aria-label={saveDisabledReason ? actionLabel + ' unavailable' : undefined}
+            className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-ring">
+            {button}
+          </span>
+        </TooltipTrigger>
+        {saveDisabledReason && <TooltipContent>{saveDisabledReason}</TooltipContent>}
+      </Tooltip>
+    );
+  }
   const lastSavedAtLabel = draft?.savedAt ? fromNow(draft.savedAt as any) : undefined;
 
   const previousOriginalRef = useRef(original);
@@ -1363,6 +1387,14 @@ export function FormShell<T>({
   /*                                    UI                                     */
   /* -------------------------------------------------------------------------- */
 
+  const compactSave =
+    onSave &&
+    saveControl(
+      <Button size="sm" onClick={confirm} disabled={!canSave} aria-description={saveDisabledReason || undefined}>
+        {pending ? <Loader2 className="size-4 animate-spin" /> : mode === 'edit' && <Save className="size-3.5" />}
+        {actionLabel}
+      </Button>,
+    );
   const previewOriginal = previewOpen && preparePreview ? preparePreview(effectiveOriginal) : effectiveOriginal;
   const previewModified = previewOpen && preparePreview ? preparePreview(merged) : merged;
   const settingsPreview = previewOpen && (!renderPreview || !areValuesEqual(previewOriginal, previewModified)) && (
@@ -1442,7 +1474,7 @@ export function FormShell<T>({
     );
   }
 
-  return (
+  const form = (
     <div
       ref={formRef}
       className={cn('flex min-w-0 flex-col', groupedSections ? 'w-full gap-(--section-gap)' : 'gap-6 xl:grow')}>
@@ -1637,19 +1669,22 @@ export function FormShell<T>({
           {onSave && (mode === 'add' || hasChanges) && (
             <>
               {reviewErrors}
-              <Button
-                className="h-auto min-h-(--control-height) w-full gap-1.5 px-2 py-1.5 leading-tight whitespace-normal"
-                disabled={!canSave}
-                onClick={confirm}>
-                {pending ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : mode === 'edit' ? (
-                  <Save className="size-3.5" />
-                ) : (
-                  !saveLabel && resourceAction?.mode === 'add' && <Plus aria-hidden className="size-3.5" />
-                )}
-                {actionLabel}
-              </Button>
+              {saveControl(
+                <Button
+                  className="h-auto min-h-(--control-height) w-full gap-1.5 px-2 py-1.5 leading-tight whitespace-normal"
+                  disabled={!canSave}
+                  aria-description={saveDisabledReason || undefined}
+                  onClick={confirm}>
+                  {pending ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : mode === 'edit' ? (
+                    <Save className="size-3.5" />
+                  ) : (
+                    !saveLabel && resourceAction?.mode === 'add' && <Plus aria-hidden className="size-3.5" />
+                  )}
+                  {actionLabel}
+                </Button>,
+              )}
               {mode === 'edit' && (
                 <div className="grid grid-cols-2 gap-2">
                   <Button size="sm" variant="outline" aria-label="Preview Changes" onClick={() => setPreviewOpen(true)}>
@@ -1684,10 +1719,7 @@ export function FormShell<T>({
               </>
             )}
             {reviewErrors}
-            <Button size="sm" onClick={confirm} disabled={!canSave}>
-              {pending ? <Loader2 className="size-4 animate-spin" /> : mode === 'edit' && <Save className="size-3.5" />}
-              {actionLabel}
-            </Button>
+            {compactSave}
           </div>
         </div>
       )}
@@ -1709,6 +1741,7 @@ export function FormShell<T>({
       </Dialog>
     </div>
   );
+  return <FormSaveControl.Provider value={compactSave}>{form}</FormSaveControl.Provider>;
 }
 export function areValuesEqual(a: any, b: any): boolean {
   if (a === b) return true;

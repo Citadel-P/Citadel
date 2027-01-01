@@ -15,6 +15,7 @@ pub(crate) struct Handlers {
     pub stacks: Arc<citadel_stacks::StackService>,
     pub services: Arc<citadel_swarm_services::SwarmServiceService>,
     pub scripts: Arc<citadel_scripts::ScriptService>,
+    pub workflows: Arc<citadel_workflows::WorkflowService>,
     pub backups: Arc<citadel_backups::BackupService>,
     pub backups_enabled: bool,
     pub agents: citadel_updates::AgentUpdateService,
@@ -115,6 +116,11 @@ impl Dispatch for Handlers {
         match purpose {
             Purpose::Script => self
                 .scripts
+                .accept_occurrence(id, minute)
+                .await
+                .map_err(|e| e.to_string()),
+            Purpose::Workflow => self
+                .workflows
                 .accept_occurrence(id, minute)
                 .await
                 .map_err(|e| e.to_string()),
@@ -240,7 +246,7 @@ impl Dispatch for Handlers {
                 )
                 .await
             }
-            Purpose::Script | Purpose::Backup | Purpose::Install => {
+            Purpose::Script | Purpose::Workflow | Purpose::Backup | Purpose::Install => {
                 unreachable!("calendar schedules accept occurrences")
             }
         }

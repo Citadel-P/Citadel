@@ -7,6 +7,7 @@ pub enum ScriptRunTrigger {
     Test,
     Schedule,
     Webhook,
+    Workflow,
 }
 
 #[derive(utoipa::ToSchema)]

@@ -46,6 +46,21 @@ pub trait DeploymentRepository: Send + Sync {
         let _ = (after, limit);
         Box::pin(async { Ok(Vec::new()) })
     }
+    fn claim_workflow_apply(
+        &self,
+        actor: ActorId,
+        administrator: bool,
+        id: Uuid,
+        version: citadel_primitives::auto_update::ApplyVersion,
+        node: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<ApplyClaim, DeploymentError>> {
+        let _ = (actor, administrator, id, version, node);
+        Box::pin(async {
+            Err(DeploymentError::Runtime(
+                "Workflow Apply unavailable.".into(),
+            ))
+        })
+    }
     fn claim_apply_versioned(
         &self,
         actor: ActorId,

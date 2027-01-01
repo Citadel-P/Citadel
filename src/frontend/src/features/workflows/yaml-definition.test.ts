@@ -1,0 +1,250 @@
+import {
+  AlertType,
+  WorkflowCondition,
+  WorkflowEventOutcome,
+  type WorkflowDefinitionView,
+} from '@/api/generated/api.types';
+import { dependencyCompletions, earlierSteps, readWorkflowYaml, workflowYaml, type Catalog } from './yaml-definition';
+
+const catalog: Catalog = {
+  stacks: [{ label: 'Example', value: 'stack-id' }],
+  policies: [{ label: 'Files', value: 'policy-id' }],
+  deployments: [{ label: 'Demo · Local', value: 'deployment-id' }],
+  scripts: [{ label: 'Verify', value: 'script-id' }],
+  rules: [{ label: 'Oops', value: 'rule-id' }],
+};
+const draft: WorkflowDefinitionView = {
+  id: 'workflow',
+  version: 7,
+  name: 'Test',
+  nodes: [
+    { kind: 'Script', scriptId: 'script-id' },
+    { kind: 'Delay', seconds: 1 },
+    { kind: 'Deployment', deploymentId: 'deployment-id' },
+  ],
+  graph: [
+    { id: 'check', needs: [], condition: WorkflowCondition.Success },
+    { id: 'wait', needs: [], condition: WorkflowCondition.Success },
+    { id: 'apply', needs: ['check', 'wait'], condition: WorkflowCondition.Always },
+  ],
+  event: { scriptId: 'script-id', outcome: WorkflowEventOutcome.Failed },
+  enabled: false,
+  parallelism: 2,
+  description: 'Timing',
+  positions: [
+    [0, 100],
+    [120, 0],
+    [120, 150],
+    [400, -70],
+  ],
+  failureRuleId: 'rule-id',
+};
+
+it('round trips the visual graph, layout and trigger without importing a workflow identity', () => {
+  const yaml = workflowYaml(draft, catalog);
+  expect(yaml).toContain('script-id # Verify');
+  expect(yaml).not.toContain('version:');
+  expect(readWorkflowYaml(yaml, { ...draft, id: 'other', version: 0 }, catalog)).toEqual({
+    definition: { ...draft, id: 'other', version: 0 },
+    targets: { stacks: false, scripts: true, deployments: true, rules: true },
+  });
+});
+
+it('supports a concise chain with named targets and schedules', () => {
+  const result = readWorkflowYaml(
+    `name: Stack rollout
+stack: Example
+backupPolicy: Files
+schedule: {cron: "0 2 * * *", timeZone: UTC}
+steps:
+  - backup: true
+  - deploy: true
+  - delay: 5
+  - health: true
+  - script: Verify
+alerts: {failure: Oops}
+`,
+    draft,
+    catalog,
+  );
+  expect(result.definition).toMatchObject({
+    stackId: 'stack-id',
+    backupPolicyId: 'policy-id',
+    failureRuleId: 'rule-id',
+    schedule: { cron: '0 2 * * *', timeZone: 'UTC' },
+    nodes: [
+      { kind: 'Backup' },
+      { kind: 'Deploy' },
+      { kind: 'Delay', seconds: 5 },
+      { kind: 'Health' },
+      { kind: 'Script', scriptId: 'script-id' },
+    ],
+  });
+  expect(result.definition?.graph?.[4].needs).toEqual(['step-4']);
+  expect(result.definition?.event).toBeUndefined();
+  expect(result.definition?.positions).toHaveLength(6);
+  expect(readWorkflowYaml(workflowYaml(result.definition!, catalog), draft, catalog).definition).toEqual(
+    result.definition,
+  );
+});
+
+it.each([
+  ['name: "bad\\u0085name"', 'workflow name'],
+  ['name: Valid\ndescription: "bad\\0value"', 'description'],
+])('rejects invalid metadata at the affected YAML field (%s)', (metadata, field) => {
+  const result = readWorkflowYaml(metadata + '\nsteps: [{script: Verify}]', draft, catalog);
+  expect(result.issue?.message).toContain(field);
+  expect(result.issue?.lineNumber).toBe(metadata.split('\n').length);
+});
+
+it.each([
+  'id: changed',
+  'name: Another',
+  'parallelism: 0',
+  'schedule: {cron: wrong, timeZone: UTC}',
+  'event: {script: Verify, outcome: Invalid}',
+  'event: {script: Verify, outcome: Failed}\nschedule: {cron: "0 2 * * *", timeZone: UTC}',
+  'steps: [{script: Missing}]',
+  'steps: [{id: start, script: Verify}]',
+  'steps: [{script: Verify, needs: [future]}]',
+  'steps: [{script: Verify, needs: [], condition: Failure}]',
+  'steps: [{script: Verify, deployment: demo}]',
+  'steps: [{script: Verify, at: [100001, 0]}]',
+  'steps: [{script: Verify, custom: 2}]',
+  'steps: [&a {script: Verify}, *a]',
+  'steps: [{script: Verify}]\n---\nname: Surprise',
+])('rejects invalid YAML before updating the draft — %s', (invalid) => {
+  const source = 'name: Check\n' + invalid + (invalid.startsWith('steps:') ? '' : '\nsteps: [{script: Verify}]');
+  expect(readWorkflowYaml(source, draft, catalog).issue).toBeDefined();
+});
+
+it.each([
+  'name: Check\nparallelism: 2\nste:\n  - script: Verify',
+  'name: Check\nsteps:\n  - id: check\n    scrpt: Verify',
+])('rejects unknown fields while leaving their markers to the YAML schema — %s', (source) => {
+  const result = readWorkflowYaml(source, draft, catalog);
+  expect(result.definition).toBeUndefined();
+  expect(result.issue?.message).toContain('Unknown field');
+  expect(result.issue?.lineNumber).toBeUndefined();
+});
+
+it('reports ambiguous names on the offending step and offers ID-based disambiguation', () => {
+  const duplicate = { ...catalog, scripts: [...catalog.scripts, { value: 'script-2', label: 'Verify' }] };
+  const source = 'name: Example\nsteps:\n  - script: Verify\n';
+  expect(readWorkflowYaml(source, draft, duplicate).issue).toMatchObject({
+    lineNumber: 3,
+    message: expect.stringMatching(/ambiguous/i),
+  });
+  expect(readWorkflowYaml(source.replace('Verify', 'script-2'), draft, duplicate).definition?.nodes).toEqual([
+    { kind: 'Script', scriptId: 'script-2' },
+  ]);
+});
+
+it('does not retarget a deleted UUID or cross Stack policy and alert scopes', () => {
+  const missing = '01234567-abcd-4567-89ab-cdef12345678';
+  const scoped = {
+    ...catalog,
+    scripts: [{ value: 'other', label: missing }],
+    policies: [{ value: 'policy', label: 'Files', stackId: 'other' }],
+    rules: [{ value: 'rule', label: 'Oops', type: AlertType.WorkflowFailed }],
+  };
+  expect(readWorkflowYaml('name: Demo\nsteps: [{script: ' + missing + '}]', draft, scoped).issue?.message).toMatch(
+    /available script/,
+  );
+  const stack = 'name: Demo\nstack: Example\nbackupPolicy: Files\nsteps: [{backup: true}]';
+  expect(readWorkflowYaml(stack, draft, scoped).issue?.message).toMatch(/backup policy/);
+  const rules = [{ value: 'rule', label: 'Oops', type: AlertType.WorkflowFailed, stackIds: ['other'] }];
+  expect(
+    readWorkflowYaml(stack + '\nalerts: {success: Oops}', draft, { ...catalog, rules: scoped.rules }).issue?.message,
+  ).toMatch(/alert rule/);
+  expect(readWorkflowYaml(stack + '\nalerts: {failure: Oops}', draft, { ...catalog, rules }).issue?.message).toMatch(
+    /alert rule/,
+  );
+});
+
+it.each([
+  '%YAML 1.1\n---\nname: Test\nsteps: [{script: Verify}]',
+  'name: Example\nalerts: !!set { one, two }\nsteps: [{script: Verify}]',
+  'name: Example\nalerts: !!timestamp 2000-01-01\nsteps: [{script: Verify}]',
+  'name: Example\nalerts: !!omap []\nsteps: [{script: Verify}]',
+  'name: Example\nsteps: [{id: same, script: Verify}, {id: same, delay: 1}]',
+  'name: Example\nsteps: [{id: step-2, script: Verify}, {delay: 1}]',
+  'name: Example\nsteps: [{script: Verify}, {delay: 1, needs: [step-1, step-1]}]',
+  'name: Example\nsteps: [{script: Verify, needs: [step-1]}]',
+  'name: Example\nsteps: [{script: Verify, condition: never}]',
+  'name: Example\nsteps: [{script: Verify, at: [1, .nan]}]',
+  'name: Example\nsteps: [{script: Verify}]\nschedule: {cron: "0 0 * * *", timeZone: "+02:00"}',
+])('rejects malformed or ambiguous definitions before rendering — %s', (source) => {
+  const result = readWorkflowYaml(source, draft, catalog);
+  expect(result.issue).toBeDefined();
+  expect(result.definition).toBeUndefined();
+});
+
+it('preserves string IDs and names resembling YAML scalars, including comments and multiline descriptions', () => {
+  const def: WorkflowDefinitionView = {
+    ...draft,
+    name: 'true',
+    description: 'first line\nname: invalid\n',
+    graph: [
+      { id: 'null', needs: [], condition: WorkflowCondition.Success },
+      { id: '123', needs: ['null'], condition: WorkflowCondition.Success },
+      { id: 'false', needs: ['123'], condition: WorkflowCondition.Success },
+    ],
+  };
+  const names = { ...catalog, scripts: [{ label: 'Verify\nname: Hidden', value: 'script-id' }] };
+  const serialized = workflowYaml(def, names);
+  expect(readWorkflowYaml(serialized, draft, names).definition).toEqual(def);
+});
+
+it('resolves a unique short Deployment name and rejects ambiguous names across platforms', () => {
+  const deployments = [{ name: 'Demo', label: 'Demo · Local', value: 'first' }];
+  const source = 'name: Example\nsteps: [{deployment: Demo}]';
+  expect(readWorkflowYaml(source, draft, { ...catalog, deployments }).definition?.nodes[0]).toEqual({
+    kind: 'Deployment',
+    deploymentId: 'first',
+  });
+  deployments.push({ name: 'Demo', label: 'Demo · Cloud', value: 'second' });
+  expect(readWorkflowYaml(source, draft, { ...catalog, deployments }).issue?.message).toMatch(/ambiguous/i);
+  expect(
+    readWorkflowYaml(source.replace('Demo', 'Demo · Cloud'), draft, { ...catalog, deployments }).definition?.nodes[0],
+  ).toEqual({ kind: 'Deployment', deploymentId: 'second' });
+});
+
+it('applies the same concurrency limit as the visual editor to health checks', () => {
+  const source = `name: Check
+parallelism: 1
+stack: Example
+backupPolicy: Files
+steps:
+  - backup: true
+  - deploy: true
+  - delay: 150
+    needs: [step-2]
+  - delay: 150
+    needs: [step-2]
+  - health: true
+    needs: [step-3, step-4]`;
+  expect(readWorkflowYaml(source, draft, catalog).issue?.message).toMatch(/Parallel steps/);
+  expect(readWorkflowYaml(source.replace('parallelism: 1', 'parallelism: 2'), draft, catalog).definition).toBeDefined();
+});
+
+it('suggests preceding dependencies only, including implicit IDs but excluding comments and descriptions', () => {
+  const previous =
+    'name: Example\ndescription: |\n  id: fake\nsteps:\n  - script: Verify\n  - id: wait\n    delay: 1\n';
+  expect(earlierSteps(previous, false)).toEqual(['step-1']);
+  expect(earlierSteps(previous, true)).toEqual(['step-1', 'wait']);
+});
+
+it('completes one dependency without replacing or repeating siblings', () => {
+  const previous =
+    'steps:\n  - id: api\n    script: Verify\n  - id: worker\n    delay: 1\n  - id: release\n    script: Verify\n';
+  expect(dependencyCompletions(previous, false, '[api, wo', ']')).toEqual([
+    { offset: 6, label: 'worker', insertText: '"worker"' },
+  ]);
+  expect(dependencyCompletions(previous, false, '[', ', "worker"]')).toEqual([
+    { offset: 1, label: 'api', insertText: '"api"' },
+  ]);
+  expect(dependencyCompletions(previous, false, '["api", ', '')).toEqual([
+    { offset: 8, label: 'worker', insertText: '"worker"]' },
+  ]);
+});

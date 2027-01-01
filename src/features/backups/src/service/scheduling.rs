@@ -1,6 +1,28 @@
 use super::*;
 
 impl BackupService {
+    pub async fn queue_workflow_backup(
+        &self,
+        actor: ActorId,
+        policy: Uuid,
+        version: i64,
+        workflow: Uuid,
+    ) -> Result<(), BackupError> {
+        if !self.scheduling_available() {
+            return Err(BackupError::Conflict("Backup workers are disabled.".into()));
+        }
+        let run = self
+            .store
+            .enqueue_workflow_backup(actor, policy, version, workflow)
+            .await?;
+        self.changed(BackupChange::Run {
+            policy,
+            run: run.id,
+            retention: false,
+        });
+        Ok(())
+    }
+
     pub async fn queue_webhook(
         &self,
         id: Uuid,

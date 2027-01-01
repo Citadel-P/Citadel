@@ -1,3 +1,4 @@
+import { useMatch, useSearchParams } from 'react-router';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -230,7 +231,11 @@ export function OperationsPanel() {
   const rows = panel?.rows ?? [];
   const open = !!panel?.open;
   const pinned = rows.filter((row) => row.pinned).length;
-  const visible = rows.filter((row) => row.minimized || row.pinned);
+  const [params] = useSearchParams();
+  const viewing = useMatch('/workflows') && params.get('run');
+  const visible = rows.filter(
+    (row) => (row.minimized || row.pinned) && !(viewing && row.kind === 'workflow' && row.id === viewing),
+  );
   const minimized = visible.some((row) => row.minimized);
   const showTray = !open && visible.length > 0;
   useLayoutEffect(() => {

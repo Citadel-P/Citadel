@@ -7,11 +7,21 @@ import cssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
 import htmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
 import tsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
 import yamlWorker from './yaml.worker.js?worker';
-import { configureMonacoYaml } from 'monaco-yaml';
+import { configureMonacoYaml, type MonacoYaml, type SchemasSettings } from 'monaco-yaml';
 import composeSpecSchema from '@/api/schema/compose-spec.json';
 import dockerStackComposeSchema from '@/api/schema/docker-stack-compose-v3.13.json';
 
 let initialization: Promise<void> | undefined;
+let yamlService: MonacoYaml;
+
+// One language service owns all YAML models. Register only static schemas
+// here. Account-specific completions belong on the requesting model.
+export type LocalYamlSchema = SchemasSettings & { schema: NonNullable<SchemasSettings['schema']> };
+export function registerYamlSchema(settings: LocalYamlSchema) {
+  const schemas = yamlService.getOptions().schemas ?? [];
+  if (schemas.some(({ uri }) => uri === settings.uri)) return;
+  void yamlService.update({ schemas: [...schemas, settings] });
+}
 
 export function initializeMonaco() {
   return (initialization ??= initialize());
@@ -53,7 +63,7 @@ async function initialize() {
     return origCreateWebWorker(opts);
   };
 
-  configureMonacoYaml(monaco, {
+  yamlService = configureMonacoYaml(monaco, {
     enableSchemaRequest: false,
     validate: true,
     schemas: [

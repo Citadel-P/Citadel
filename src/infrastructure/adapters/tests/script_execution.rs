@@ -203,6 +203,15 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
         vec![action.id],
         "idle queue must still report committed recovery changes"
     );
+    let uncertain = async |id: Uuid| {
+        sqlx::query_scalar::<_, bool>("SELECT outcomeuncertain FROM scriptruns WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    assert!(uncertain(interrupted.id).await);
+    assert!(!uncertain(queued.id).await);
     let recovered = store.list_runs(action.id, 10).await.unwrap();
     assert_eq!(
         recovered[0].status,

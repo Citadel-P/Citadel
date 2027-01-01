@@ -48,6 +48,129 @@ function select(name: string) {
 }
 
 describe('Recorded activity configuration', () => {
+  const definition = {
+    id: 'workflow',
+    version: 2,
+    name: 'Safe deployment',
+    tagIds: ['prod'],
+    nodes: [
+      { kind: 'Script', scriptId: 'script' },
+      { kind: 'Delay', seconds: 10 },
+    ],
+    positions: [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+    ],
+  };
+  const references = [
+    { kind: 'Script', id: 'script', name: 'Smoke test' },
+    { kind: 'Tag', id: 'prod', name: 'Production' },
+  ];
+  it('compares workflow execution settings separately from metadata and uses recorded names', async () => {
+    open('Workflow', 'WorkflowUpdated', {
+      revision: 3,
+      snapshot: {
+        previous: definition,
+        references,
+        layoutChanged: true,
+        definition: {
+          ...definition,
+          version: 3,
+          name: 'Release',
+          tagIds: [],
+          nodes: [definition.nodes[0], { kind: 'Delay', seconds: 30 }],
+        },
+      },
+    });
+    const diff = await screen.findByTestId('changes');
+    expect(screen.queryByText(/Revision/)).toBeNull();
+    expect(diff).toHaveAttribute('data-language', 'yaml');
+    expect(diff).toHaveTextContent('delay: 10');
+    expect(diff).toHaveTextContent('delay: 30');
+    expect(diff).toHaveTextContent('script: script # Smoke test');
+    expect(diff).not.toHaveTextContent('Safe deployment');
+    expect(diff).not.toHaveTextContent('at: [');
+    select('Configuration');
+    expect(screen.getByTestId('changes')).toHaveTextContent('Production');
+    expect(screen.getByTestId('changes')).toHaveTextContent('Release');
+    expect(screen.getByTestId('changes')).not.toHaveTextContent('script');
+    select('workflow.yaml');
+    expect(screen.getByTestId('changes')).toHaveTextContent('delay: 30');
+  });
+
+  it('opens a metadata-only diff and keeps the full workflow available', async () => {
+    open('Workflow', 'WorkflowUpdated', {
+      revision: 3,
+      snapshot: {
+        definition: { ...definition, version: 3, description: 'Run nightly' },
+        previous: definition,
+        references,
+      },
+    });
+    expect(await screen.findByTestId('changes')).toHaveTextContent('Run nightly');
+    expect(screen.getByTestId('changes')).not.toHaveTextContent('delay');
+    select('workflow.yaml');
+    expect(screen.getByTestId('snapshot')).toHaveTextContent('delay: 10');
+    expect(screen.getByTestId('snapshot')).toHaveAttribute('aria-readonly', 'true');
+    select('Configuration');
+    expect(screen.getByTestId('changes')).toHaveTextContent('Run nightly');
+  });
+
+  it('opens the trigger and alert diff and keeps unchanged metadata available', async () => {
+    open('Workflow', 'WorkflowUpdated', {
+      revision: 3,
+      snapshot: {
+        previous: definition,
+        references: [...references, { kind: 'AlertRule', id: 'rule', name: 'Notify operators' }],
+        definition: {
+          ...definition,
+          version: 3,
+          graph: [
+            { condition: 'Success', id: 'step-1', needs: [] },
+            { condition: 'Success', id: 'step-2', needs: ['step-1'] },
+          ],
+          event: { scriptId: 'source', outcome: 'Succeeded' },
+          failureRuleId: 'rule',
+        },
+      },
+    });
+    expect(await screen.findByTestId('changes')).toHaveTextContent('script: source');
+    expect(screen.getByTestId('changes')).toHaveTextContent('failure: rule # Notify operators');
+    select('Configuration');
+    expect(screen.getByTestId('snapshot')).toHaveTextContent('Production');
+  });
+
+  it('shows a layout-only edit without a diff', async () => {
+    open('Workflow', 'WorkflowUpdated', {
+      revision: 3,
+      snapshot: {
+        definition: { ...definition, version: 3, positions: [] },
+        previous: definition,
+        references,
+        layoutChanged: true,
+      },
+    });
+    expect(await screen.findByText(/Layout updated/)).toBeVisible();
+    expect(screen.getByTestId('snapshot')).toHaveTextContent('delay: 10');
+    expect(screen.queryByTestId('changes')).toBeNull();
+  });
+
+  it.each(['WorkflowCreated', 'WorkflowDeleted'])('shows recorded %s YAML and metadata', async (event) => {
+    open('Workflow', event, { revision: 2, snapshot: { definition, references } });
+    expect(await screen.findByTestId('snapshot')).toHaveTextContent('script: script # Smoke test');
+    expect(screen.getByTestId('snapshot')).toHaveAttribute('aria-readonly', 'true');
+    select('Configuration');
+    expect(screen.getByTestId('snapshot')).toHaveTextContent('Safe deployment');
+  });
+
+  it('explains missing configuration without showing a revision', () => {
+    open('Workflow', 'WorkflowUpdated', { revision: 2 });
+    expect(screen.getByText(/saved configuration is unavailable/)).toBeVisible();
+    expect(screen.queryByText(/Revision/)).toBeNull();
+    expect(screen.queryByTestId('changes')).toBeNull();
+  });
+
   it.each(['Deployment', 'SwarmService'])('compares only changed sections of a %s Apply', (resource) => {
     const env = resource === 'Deployment' ? 'environmentVariables' : 'environment';
     const previousSpec = { image: 'v1', [env]: ['APP=old'], ports: ['80'], mounts: ['data:/data'] };

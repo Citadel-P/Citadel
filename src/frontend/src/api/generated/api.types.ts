@@ -21,6 +21,17 @@ export enum WorkloadHealthStatus {
   Unknown = "Unknown",
 }
 
+export enum WorkflowEventOutcome {
+  Succeeded = "Succeeded",
+  Failed = "Failed",
+}
+
+export enum WorkflowCondition {
+  Success = "Success",
+  Failure = "Failure",
+  Always = "Always",
+}
+
 export enum WebhookProvider {
   GitHub = "GitHub",
   GitLab = "GitLab",
@@ -305,6 +316,7 @@ export enum ScriptRunTrigger {
   Test = "Test",
   Schedule = "Schedule",
   Webhook = "Webhook",
+  Workflow = "Workflow",
 }
 
 export enum ScriptRunStatus {
@@ -1101,6 +1113,10 @@ export enum AlertType {
   WebhookStackGitDeployFailed = "WebhookStackGitDeployFailed",
   ScriptRunFailed = "ScriptRunFailed",
   BuildRunFailed = "BuildRunFailed",
+  WorkflowSucceeded = "WorkflowSucceeded",
+  WorkflowFailed = "WorkflowFailed",
+  WorkflowCancelled = "WorkflowCancelled",
+  WorkflowUnconfirmed = "WorkflowUnconfirmed",
   BackupRunFailed = "BackupRunFailed",
   BuildAgentPoolUnavailable = "BuildAgentPoolUnavailable",
   LicenseEnteredGracePeriod = "LicenseEnteredGracePeriod",
@@ -1129,6 +1145,7 @@ export enum AlertResourceType {
   Script = "Script",
   Build = "Build",
   BuildAgentPool = "BuildAgentPool",
+  Workflow = "Workflow",
   BackupPolicy = "BackupPolicy",
   License = "License",
   Updates = "Updates",
@@ -1226,6 +1243,7 @@ export enum ActivityResourceType {
   Volume = "Volume",
   BackupPolicy = "BackupPolicy",
   SwarmService = "SwarmService",
+  Workflow = "Workflow",
   Dashboard = "Dashboard",
   ServiceAccount = "ServiceAccount",
 }
@@ -1401,6 +1419,13 @@ export enum ActivityEventType {
   SwarmServiceOperationFailed = "SwarmServiceOperationFailed",
   SwarmServiceDuplicated = "SwarmServiceDuplicated",
   SwarmServiceWebhookReceived = "SwarmServiceWebhookReceived",
+  WorkflowCreated = "WorkflowCreated",
+  WorkflowUpdated = "WorkflowUpdated",
+  WorkflowDeleted = "WorkflowDeleted",
+  WorkflowRunSucceeded = "WorkflowRunSucceeded",
+  WorkflowRunFailed = "WorkflowRunFailed",
+  WorkflowRunCancelled = "WorkflowRunCancelled",
+  WorkflowRunUnconfirmed = "WorkflowRunUnconfirmed",
   DashboardCreated = "DashboardCreated",
   DashboardUpdated = "DashboardUpdated",
   DashboardSharingChanged = "DashboardSharingChanged",
@@ -1755,6 +1780,7 @@ export interface AlertRuleView {
   description: string | null;
   /** @format uuid */
   id: string;
+  isSystem: boolean;
   limitedTo: AlertResourceScope[];
   name: string;
   quietHours: AlertQuietHour[];
@@ -6424,6 +6450,14 @@ export interface PatchUserRequest {
   teamIds?: string[] | null;
 }
 
+export interface PatchWorkflowMetadataInput {
+  description?: string | null;
+  name?: string | null;
+  tagIds?: string[] | null;
+  /** @format int64 */
+  version: number;
+}
+
 export interface PermissionMatrixViewItem {
   label: string;
   maximumLevel: PermissionLevel;
@@ -7033,6 +7067,52 @@ export type PublicActivityEventInfo =
   | {
       $type: "RoleDeleted";
       role: RoleActivitySnapshot;
+    }
+  | {
+      $type: "WorkflowCreated";
+      /** @format int64 */
+      revision: number;
+      snapshot?: WorkflowActivitySnapshot | null;
+    }
+  | {
+      $type: "WorkflowUpdated";
+      /** @format int64 */
+      revision: number;
+      snapshot?: WorkflowActivitySnapshot | null;
+    }
+  | {
+      $type: "WorkflowDeleted";
+      /** @format int64 */
+      revision: number;
+      snapshot?: WorkflowActivitySnapshot | null;
+    }
+  | {
+      $type: "WorkflowRunSucceeded";
+      /** @format int64 */
+      revision?: number | null;
+      /** @format uuid */
+      runId: string;
+    }
+  | {
+      $type: "WorkflowRunFailed";
+      /** @format int64 */
+      revision?: number | null;
+      /** @format uuid */
+      runId: string;
+    }
+  | {
+      $type: "WorkflowRunCancelled";
+      /** @format int64 */
+      revision?: number | null;
+      /** @format uuid */
+      runId: string;
+    }
+  | {
+      $type: "WorkflowRunUnconfirmed";
+      /** @format int64 */
+      revision?: number | null;
+      /** @format uuid */
+      runId: string;
     }
   | {
       $type: "DashboardCreated";
@@ -8402,6 +8482,43 @@ export interface RuntimeSwarmPeer {
   nodeId: string;
 }
 
+export interface SaveWorkflowDefinitionInput {
+  /** @format uuid */
+  backupPolicyId?: string | null;
+  /** @format uuid */
+  cancellationRuleId?: string | null;
+  description?: string | null;
+  enabled?: boolean | null;
+  event?: WorkflowScriptEvent | null;
+  /** @format uuid */
+  failureRuleId?: string | null;
+  graph?: WorkflowLink[];
+  /** @format uuid */
+  id: string;
+  name: string;
+  nodes: WorkflowNodeSchema[];
+  /**
+   * @format int32
+   * @min 0
+   */
+  parallelism?: number | null;
+  /** Optional [x, y] coordinates for Start followed by each action in path order. */
+  positions?: number[][];
+  schedule?: WorkflowSchedule | null;
+  /** @format uuid */
+  stackId?: string | null;
+  /** @format uuid */
+  successRuleId?: string | null;
+  tagIds?: string[];
+  /** @format uuid */
+  unconfirmedRuleId?: string | null;
+  /**
+   * Use zero to create, or the last saved revision to update.
+   * @format int64
+   */
+  version: number;
+}
+
 export interface SavedDashboardView {
   /** Preserve unknown stored versions for read-only clients. */
   configuration: any;
@@ -9347,6 +9464,37 @@ export interface StacksView {
 
 export interface StartProfileMfaSetupInput {
   password: string;
+}
+
+export interface StartWorkflowInput {
+  /** @format uuid */
+  backupPolicyId?: string | null;
+  /**
+   * Required for workflows with a Stack.
+   * @format int64
+   */
+  backupPolicyVersion?: number | null;
+  /** @format uuid */
+  cancellationRuleId?: string | null;
+  /** @format uuid */
+  failureRuleId?: string | null;
+  /**
+   * Reuse this key when the response to a manual start is lost.
+   * @format uuid
+   */
+  requestId: string;
+  /** @format uuid */
+  stackId?: string | null;
+  /**
+   * Required for workflows with a Stack.
+   * @format int64
+   */
+  stackVersion?: number | null;
+  /** @format uuid */
+  successRuleId?: string | null;
+  /** @format uuid */
+  unconfirmedRuleId?: string | null;
+  workflow?: WorkflowRevision | null;
 }
 
 export interface SwarmConfigView {
@@ -10558,6 +10706,188 @@ export interface WebhookView {
   enabled: boolean;
   hasSecret: boolean;
   provider: WebhookProvider;
+}
+
+export interface WorkflowActivityReference {
+  /** @format uuid */
+  id: string;
+  kind: string;
+  name?: string | null;
+}
+
+export interface WorkflowActivitySnapshot {
+  definition: WorkflowDefinitionView;
+  layoutChanged: boolean;
+  previous?: WorkflowDefinitionView | null;
+  references: WorkflowActivityReference[];
+}
+
+export interface WorkflowDefinitionView {
+  /** @format uuid */
+  backupPolicyId?: string | null;
+  /** @format uuid */
+  cancellationRuleId?: string | null;
+  description?: string | null;
+  enabled?: boolean | null;
+  event?: WorkflowScriptEvent | null;
+  /** @format uuid */
+  failureRuleId?: string | null;
+  graph?: WorkflowLink[];
+  /** @format uuid */
+  id: string;
+  name: string;
+  nodes: WorkflowNodeSchema[];
+  /**
+   * @format int32
+   * @min 0
+   */
+  parallelism?: number | null;
+  /** Optional [x, y] coordinates for Start followed by each action in path order. */
+  positions?: number[][];
+  schedule?: WorkflowSchedule | null;
+  /** @format uuid */
+  stackId?: string | null;
+  /** @format uuid */
+  successRuleId?: string | null;
+  tagIds?: string[];
+  /** @format uuid */
+  unconfirmedRuleId?: string | null;
+  /**
+   * Use zero to create, or the last saved revision to update.
+   * @format int64
+   */
+  version: number;
+}
+
+export interface WorkflowLastRunView {
+  /** @format uuid */
+  id: string;
+  /** @format date-time */
+  startedAt: string;
+  status: string;
+}
+
+export interface WorkflowLink {
+  condition: WorkflowCondition;
+  id: string;
+  needs: string[];
+}
+
+export type WorkflowNodeSchema =
+  | {
+      kind: "Backup";
+    }
+  | {
+      kind: "Deploy";
+    }
+  | {
+      kind: "Health";
+    }
+  | {
+      kind: "Script";
+      /** @format uuid */
+      scriptId: string;
+    }
+  | {
+      /** @format uuid */
+      deploymentId: string;
+      kind: "Deployment";
+    }
+  | {
+      kind: "Delay";
+      /**
+       * @format int32
+       * @min 0
+       */
+      seconds: number;
+    };
+
+export interface WorkflowRevision {
+  /** @format uuid */
+  id: string;
+  /** @format int64 */
+  version: number;
+}
+
+export interface WorkflowRunView {
+  /** @format uuid */
+  alertEventId?: string | null;
+  alertStatus?: string | null;
+  /** @format uuid */
+  backupPolicyId?: string | null;
+  /** @format uuid */
+  backupRunId?: string | null;
+  cancelRequested: boolean;
+  /** @format int32 */
+  cursor?: number | null;
+  definition?: WorkflowDefinitionView | null;
+  failedStep?: string | null;
+  /** @format date-time */
+  finishedAt?: string | null;
+  /** @format date-time */
+  healthyAt?: string | null;
+  /** @format uuid */
+  id: string;
+  nodeOperations?: Record<string, string> | null;
+  operationId?: string | null;
+  reason?: string | null;
+  /** @format uuid */
+  releaseId?: string | null;
+  /** @format date-time */
+  resumeAt?: string | null;
+  snapshotIds: string[];
+  /** @format uuid */
+  stackId?: string | null;
+  /** @format date-time */
+  startedAt: string;
+  status: string;
+  step: string;
+  steps?: WorkflowStepView[];
+  trigger?: string;
+}
+
+export interface WorkflowSchedule {
+  cron: string;
+  timeZone: string;
+}
+
+export interface WorkflowScriptEvent {
+  outcome: WorkflowEventOutcome;
+  /** @format uuid */
+  scriptId: string;
+}
+
+export interface WorkflowStepView {
+  /** @format date-time */
+  finishedAt?: string | null;
+  id: string;
+  reason?: string | null;
+  /** @format date-time */
+  resumeAt?: string | null;
+  /** @format date-time */
+  startedAt?: string | null;
+  status: string;
+}
+
+export interface WorkflowSummaryView {
+  description?: string | null;
+  enabled?: boolean | null;
+  event?: WorkflowScriptEvent | null;
+  /** @format uuid */
+  id: string;
+  lastRun?: WorkflowLastRunView | null;
+  name: string;
+  schedule?: WorkflowSchedule | null;
+  /** @format uuid */
+  stackId?: string | null;
+  /**
+   * @format int32
+   * @min 0
+   */
+  stepCount: number;
+  tagIds: string[];
+  /** @format int64 */
+  version: number;
 }
 
 export interface WorkloadHealth {
@@ -25772,6 +26102,257 @@ export class Api<
         path: `/api/v1/volumes/${platformId}/${name}`,
         method: "GET",
         query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name ListWorkflowDefinitions
+     * @request GET:/api/v1/workflows/definitions
+     * @secure
+     * @response `200` `(WorkflowSummaryView)[]` List personal workflow definitions
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    listWorkflowDefinitions: (
+      query?: {
+        /** @format uuid */
+        stackId?: string;
+        /** @format uuid */
+        deploymentId?: string;
+        /** Repeat to match all tag names, case-insensitively. An unknown name matches no resources. */
+        tags?: string[];
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkflowSummaryView[], ProblemDetails>({
+        path: `/api/v1/workflows/definitions`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name SaveWorkflowDefinition
+     * @request PUT:/api/v1/workflows/definitions
+     * @secure
+     * @response `200` `WorkflowDefinitionView` Save personal workflow definition
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    saveWorkflowDefinition: (
+      data: SaveWorkflowDefinitionInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkflowDefinitionView, ProblemDetails>({
+        path: `/api/v1/workflows/definitions`,
+        method: "PUT",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name GetWorkflowDefinition
+     * @request GET:/api/v1/workflows/definitions/{id}
+     * @secure
+     * @response `200` `WorkflowDefinitionView` Get personal workflow definition
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    getWorkflowDefinition: (id: string, params: RequestParams = {}) =>
+      this.request<WorkflowDefinitionView, ProblemDetails>({
+        path: `/api/v1/workflows/definitions/${id}`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name UpdateWorkflowMetadata
+     * @request PATCH:/api/v1/workflows/definitions/{id}
+     * @secure
+     * @response `200` `WorkflowDefinitionView` Update personal workflow metadata
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    updateWorkflowMetadata: (
+      id: string,
+      data: PatchWorkflowMetadataInput,
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkflowDefinitionView, ProblemDetails>({
+        path: `/api/v1/workflows/definitions/${id}`,
+        method: "PATCH",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name DeleteWorkflowDefinition
+     * @request DELETE:/api/v1/workflows/definitions/{id}/{version}
+     * @secure
+     * @response `200` `boolean` Delete personal workflow definition
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    deleteWorkflowDefinition: (
+      id: string,
+      version: number,
+      params: RequestParams = {},
+    ) =>
+      this.request<boolean, ProblemDetails>({
+        path: `/api/v1/workflows/definitions/${id}/${version}`,
+        method: "DELETE",
+        secure: true,
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name ListWorkflowRuns
+     * @request GET:/api/v1/workflows/runs
+     * @secure
+     * @response `200` `(WorkflowRunView)[]` Recent runs for the current actor
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    listWorkflowRuns: (
+      query?: {
+        /**
+         * Retrieve one run even if it is outside recent history.
+         * @format uuid
+         */
+        runId?: string;
+        /**
+         * Only return the active run on this Stack.
+         * @format uuid
+         */
+        activeStackId?: string;
+        /**
+         * Return the latest runs of this personal workflow across revisions.
+         * @format uuid
+         */
+        definitionId?: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.request<WorkflowRunView[], ProblemDetails>({
+        path: `/api/v1/workflows/runs`,
+        method: "GET",
+        query: query,
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name StartWorkflow
+     * @request POST:/api/v1/workflows/runs
+     * @secure
+     * @response `200` `WorkflowRunView` Manual run accepted
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    startWorkflow: (data: StartWorkflowInput, params: RequestParams = {}) =>
+      this.request<WorkflowRunView, ProblemDetails>({
+        path: `/api/v1/workflows/runs`,
+        method: "POST",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * No description
+     *
+     * @tags Workflows
+     * @name CancelWorkflow
+     * @request POST:/api/v1/workflows/runs/{id}/cancel
+     * @secure
+     * @response `200` `WorkflowRunView` Cancellation requested
+     * @response `400` `ProblemDetails` Bad Request
+     * @response `401` `ProblemDetails` Unauthorized
+     * @response `403` `ProblemDetails` Forbidden
+     * @response `404` `ProblemDetails` Not Found
+     * @response `409` `ProblemDetails` Conflict
+     * @response `429` `ProblemDetails` Too Many Requests
+     * @response `500` `ProblemDetails` Internal Server Error
+     * @response `default` `ProblemDetails` Request failed
+     */
+    cancelWorkflow: (id: string, params: RequestParams = {}) =>
+      this.request<WorkflowRunView, ProblemDetails>({
+        path: `/api/v1/workflows/runs/${id}/cancel`,
+        method: "POST",
         secure: true,
         format: "json",
         ...params,

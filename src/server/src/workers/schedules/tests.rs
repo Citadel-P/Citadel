@@ -449,7 +449,7 @@ async fn blocked_scripts_leave_capacity_for_other_purposes_and_definition_reads(
             // Each calendar family has one initial page, then one more per full Script page.
             assert_eq!(
                 store.pages.load(Ordering::SeqCst),
-                3 + size / super::planner::PAGE as usize
+                4 + size / super::planner::PAGE as usize
             );
             assert_eq!(
                 store
@@ -630,7 +630,7 @@ async fn all_schedule_purposes_dispatch_in_their_declared_mode() {
         Purpose::PlatformAvailability.mode(),
         ScheduleMode::PersistedDeadline
     );
-    assert_eq!(counts, [3, 5, 4]);
+    assert_eq!(counts, [4, 5, 4]);
 }
 
 #[tokio::test(start_paused = true)]

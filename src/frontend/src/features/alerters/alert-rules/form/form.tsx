@@ -121,6 +121,7 @@ export const AlertRuleForm = ({
     if (merged.type.startsWith('Build')) return 'Build';
     if (merged.type.startsWith('Deployment')) return 'Deployment';
     if (merged.type.startsWith('SwarmService')) return 'SwarmService';
+    if (merged.type.startsWith('Workflow')) return 'Stack';
     if (merged.type.includes('Stack')) return 'Stack';
     return 'Platform';
   }, [merged.type]);

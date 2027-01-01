@@ -23,6 +23,7 @@ export const OperationOutput = memo(function OperationOutput({
   logs,
   live,
   failed,
+  lineLink,
   loadAll,
   children,
   emptyMessage,
@@ -30,6 +31,7 @@ export const OperationOutput = memo(function OperationOutput({
   logs: LogEntry[] | string;
   live: boolean;
   failed: boolean;
+  lineLink?: LogViewerProps['lineLink'];
   loadAll?: () => Promise<LogEntry[] | undefined>;
   children?: ReactNode;
   emptyMessage?: string;
@@ -47,6 +49,7 @@ export const OperationOutput = memo(function OperationOutput({
         logs={logs}
         autoScroll={live}
         focusFirstError={failed}
+        lineLink={lineLink}
         enableSearch
         onSearchOpen={loadAll ? () => void loadAll() : undefined}
         timeStamps={!!timestamp}

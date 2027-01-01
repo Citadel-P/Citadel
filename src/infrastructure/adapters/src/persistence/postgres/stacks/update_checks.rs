@@ -92,21 +92,36 @@ pub(super) async fn save(
     .await?;
     let state = &check.state;
     let inputs = git_inputs.map(|pair| vec![pair.release_revision, pair.ref_revision]);
-    if sqlx::query(
-        "UPDATE stacks SET stackupdatestate=$4,rowversion=rowversion+1,
-        checkedgitinputs=COALESCE($5,checkedgitinputs)
-        WHERE id=$1 AND rowversion=$2 AND currentstackreleaseid=$3 AND controlstate='Idle'",
+    // Apply may refresh image metadata while the workflow waits for probes.
+    // Advance only an unbroken sequence of checks on the exact committed
+    // release. Fence a worker that read the receipt before this transaction
+    // and the Stack after it by advancing the run revision in the same write.
+    if !sqlx::query_scalar::<_, bool>(
+        "WITH refreshed AS (
+            UPDATE stacks SET stackupdatestate=$4,rowversion=rowversion+1,
+                checkedgitinputs=COALESCE($5,checkedgitinputs)
+            WHERE id=$1 AND rowversion=$2 AND currentstackreleaseid=$3 AND controlstate='Idle'
+            RETURNING id,rowversion
+        ), advanced AS (
+            UPDATE workflowruns w SET healthstackversion=s.rowversion,
+                rowversion=w.rowversion+1,nextcheck=clock_timestamp()
+            FROM refreshed s, operationreceipts o
+            WHERE w.stackid=s.id AND w.finishedat IS NULL AND w.healthyat IS NULL
+              AND o.id=w.operationid AND o.targetid=s.id AND o.actorid=w.actorid
+              AND o.kind='Stack' AND o.releaseid=$3 AND o.status='Succeeded' AND o.finishedat IS NOT NULL
+              AND COALESCE(w.healthstackversion,o.claimversion+1)=$2
+            RETURNING pg_notify('citadel_workflow_work','')
+        )
+        SELECT EXISTS(SELECT FROM refreshed)",
     )
     .bind(expected.id)
     .bind(expected.row_version)
     .bind(expected.current_stack_release_id)
     .bind(state.to_storage_value()?)
     .bind(inputs)
-    .execute(&mut *tx)
+    .fetch_one(&mut *tx)
     .await
     .map_err(storage)?
-    .rows_affected()
-        != 1
     {
         return Err(StackError::Conflict(
             "The Stack or its Git inputs changed during the update check. Check again.".into(),

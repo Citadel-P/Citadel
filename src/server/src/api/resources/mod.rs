@@ -29,6 +29,7 @@ pub mod teams;
 pub mod users;
 pub mod vocabulary;
 pub mod webhooks;
+pub mod workflows;
 
 pub mod resource_access;
 

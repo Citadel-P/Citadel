@@ -61,7 +61,9 @@ const AUTHORIZED_ACTIVITY_CTES: &str = concat!(
             ('DeploymentSecurityOverridesChanged','StackSecurityOverridesChanged','SwarmServiceSecurityOverridesChanged')))
       AND ($4::text IS NULL OR activity.eventtype = $4)
       AND ($6::text IS NULL OR activity.status = $6)
-      AND CASE WHEN activity.resourcetype='Dashboard' THEN
+      AND CASE WHEN activity.resourcetype='Workflow' THEN
+          activity.createdbyactorid IN (SELECT id FROM enabled_actor)
+      WHEN activity.resourcetype='Dashboard' THEN
           EXISTS(SELECT FROM actors WHERE id=$1 AND type='User' AND isenabled) AND (
               activity.resourceid IN (SELECT id FROM dashboard_access WHERE can_read)
               OR EXISTS (SELECT FROM activityevents deletion
@@ -155,7 +157,23 @@ impl ActivityQueryStore for PostgresActivityStore {
         id: Uuid,
     ) -> BoxFuture<'a, Result<Option<ActivityRecord>, ActivityError>> {
         Box::pin(async move {
-            let projection = activity_projection("activity.info");
+            // Workflow history is personal. A historical definition may have
+            // different targets from the current one. Withhold the whole pair
+            // if either revision references a target no longer readable.
+            let projection = activity_projection(
+                "CASE WHEN activity.resourcetype='Workflow' AND NOT $5 THEN
+                    CASE WHEN EXISTS (
+                        SELECT FROM jsonb_array_elements(activity.info::jsonb->'Snapshot'->'references') ref
+                        WHERE ref->>'kind' IS DISTINCT FROM 'Tag' AND NOT EXISTS (
+                            SELECT FROM authorized_resources a
+                            WHERE a.resourcetype=CASE ref->>'kind'
+                                WHEN 'Deployment' THEN 1 WHEN 'Stack' THEN 2 WHEN 'AlertRule' THEN 6
+                                WHEN 'Script' THEN 13 WHEN 'BackupPolicy' THEN 16 END
+                            AND (a.resourceid IS NULL OR a.resourceid=(ref->>'id')::uuid)
+                        )
+                    ) THEN (activity.info::jsonb - 'Snapshot')::text ELSE activity.info END
+                 ELSE activity.info END",
+            );
             let query =
                 format!("{AUTHORIZED_ACTIVITY_CTES}{projection} WHERE activity.id = $7 LIMIT 1");
             sqlx::query(AssertSqlSafe(query.as_str()))
@@ -264,6 +282,8 @@ impl ActivityQueryStore for PostgresActivityStore {
             let projection = activity_projection(
                 "CASE WHEN activity.eventtype IN ('DashboardCreated', 'DashboardUpdated', 'DashboardDeleted') THEN
                     (activity.info::jsonb - ARRAY['PreviousConfiguration', 'Configuration'])::text
+                 WHEN activity.eventtype IN ('WorkflowCreated','WorkflowUpdated','WorkflowDeleted') THEN
+                    (activity.info::jsonb - 'Snapshot')::text
                  ELSE activity.info END",
             );
             let page_query = format!(
@@ -302,6 +322,9 @@ impl ActivityQueryStore for PostgresActivityStore {
 fn encode_info(mut info: Value, kind: ActivityEventType) -> Result<String, IdentityError> {
     let mut encoded = serde_json::to_string(&info).map_err(storage)?;
     let optional: &[&str] = match kind {
+        ActivityEventType::WorkflowCreated
+        | ActivityEventType::WorkflowUpdated
+        | ActivityEventType::WorkflowDeleted => &["/Snapshot"],
         ActivityEventType::DeploymentApplied => &["/Result/PreviousSpec"],
         ActivityEventType::SwarmServiceApplied => &["/PreviousSpec", "/Spec"],
         ActivityEventType::SwarmServiceOperationFailed => &["/Spec"],

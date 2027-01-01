@@ -1,0 +1,44 @@
+import { ArrowDown, Play } from 'lucide-react';
+import type { WorkflowRunView } from '@/api/generated/api.types';
+import { defaultNodes, registry } from './nodes';
+
+const nodes = [
+  { kind: 'Start', title: 'Manual start', Icon: Play },
+  ...defaultNodes.map(({ kind }) => ({ kind, ...registry[kind] })),
+] as const;
+type Kind = (typeof nodes)[number]['kind'];
+
+export function nodeState(kind: Kind, run: WorkflowRunView) {
+  if (kind === 'Start') return 'Succeeded';
+  if (kind === run.failedStep) return run.status === 'Unconfirmed' ? 'Unconfirmed' : 'Failed';
+  const position = (step: string) => nodes.findIndex((n) => n.kind === step);
+  if (run.failedStep && position(run.failedStep) >= 0 && position(kind) > position(run.failedStep)) return 'Skipped';
+  const active = run.step;
+  if (position(active) < 0 && run.healthyAt) return 'Succeeded';
+  if (position(kind) < position(active)) return 'Succeeded';
+  if (kind === active) return run.cancelRequested && run.status === 'Running' ? 'Cancelling' : run.status;
+  return run.status === 'Running' ? 'Waiting' : 'Skipped';
+}
+
+export function WorkflowGraph({ labels }: { labels: Record<Kind, string> }) {
+  return (
+    <ol aria-label="Workflow steps" className="mx-auto w-full max-w-md">
+      {nodes.map(({ kind, title, Icon }, i) => {
+        return (
+          <li key={kind}>
+            {i > 0 && <ArrowDown className="ml-6 size-5 text-muted-foreground" aria-hidden />}
+            <div className="flex items-center gap-3 rounded-lg border bg-background p-3 shadow-xs">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                <Icon className="size-4" />
+              </div>
+              <div className="min-w-0 flex-1 text-sm">
+                <div className="font-medium">{title}</div>
+                <div className="break-words text-xs text-muted-foreground">{labels[kind]}</div>
+              </div>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

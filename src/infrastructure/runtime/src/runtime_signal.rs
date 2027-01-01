@@ -12,6 +12,7 @@ pub enum RuntimeSignal {
     StackRecovery,
     SwarmServiceRecovery,
     SwarmServiceOperations,
+    Workflows,
     StackWebhooks,
     PlatformStats,
     Git,
@@ -21,7 +22,7 @@ pub enum RuntimeSignal {
     SwarmPrune,
 }
 impl RuntimeSignal {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Targets,
         Self::Script,
         Self::Builds,
@@ -33,6 +34,7 @@ impl RuntimeSignal {
         Self::StackRecovery,
         Self::SwarmServiceRecovery,
         Self::SwarmServiceOperations,
+        Self::Workflows,
         Self::StackWebhooks,
         Self::PlatformStats,
         Self::Git,
@@ -54,6 +56,7 @@ impl RuntimeSignal {
             Self::StackRecovery => "citadel_stack_recovery",
             Self::SwarmServiceRecovery => "citadel_service_recovery",
             Self::SwarmServiceOperations => "citadel_service_operations",
+            Self::Workflows => "citadel_workflow_work",
             Self::StackWebhooks => "citadel_stack_webhooks",
             Self::Git => "citadel_git_work",
             Self::AlertRules => "citadel_alert_rules",

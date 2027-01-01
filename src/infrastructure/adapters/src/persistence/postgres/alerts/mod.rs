@@ -50,3 +50,4 @@ pub(crate) mod host_updates;
 mod instance_updates;
 
 mod rule_evaluation;
+mod workflows;

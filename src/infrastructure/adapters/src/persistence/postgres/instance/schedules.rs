@@ -41,6 +41,14 @@ fn projection(
                             (SELECT status FROM scriptruns WHERE id=scripts.currentrunid AND trigger='Schedule'
                              AND status IN ('Queued','Running')) END AS activerunstatus
                    FROM scripts WHERE schedulecron IS NOT NULL").into(),
+        // Personal workflows use the shared timer but remain private. Counts,
+        // dashboards and catalog pages have no workflow-owner scope.
+        Workflow => return format!("SELECT id, definition->>'name', NULL::uuid,
+                           COALESCE((definition->>'enabled')::boolean,true),
+                           definition->'schedule'->>'cron', definition->'schedule'->>'timeZone',
+                           NULL::bigint,lastscheduledrunat,NULL::text,NULL::text,
+                           false AS paused,NULL::text AS resourcestatus
+                    FROM workflowdefinitions WHERE NOT {catalog} AND definition ? 'schedule'").into(),
         Backup => return format!("SELECT p.id, p.name, NULL::uuid, p.enabled, p.cron, COALESCE(p.timezone,'UTC'),
                           NULL::bigint, p.lastscheduledrunat, NULL::text,
                           CASE WHEN r.archivedat IS NOT NULL THEN 'The backup repository is archived.'
@@ -197,7 +205,7 @@ fn attention(p: SchedulePurpose, policy: &ScheduleCatalogPolicy) -> String {
         DeploymentImages | ServiceImages | StackImages | StackGit => {
             "enabled AND blocker IS NOT NULL AND actionable IS TRUE".into()
         }
-        Git | Release | Install | PlatformAvailability => "false".into(),
+        Workflow | Git | Release | Install | PlatformAvailability => "false".into(),
     }
 }
 impl ScheduleReader for PostgresSchedules {

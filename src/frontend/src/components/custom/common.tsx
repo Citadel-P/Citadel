@@ -880,6 +880,7 @@ type TargetReference = {
 
 const targetConfig = ({ resourceType, resourceId, resourceName, dockerNodeId }: TargetReference) => {
   const resourceConfig: Partial<Record<string, { Icon: any; path: string }>> = {
+    [ActivityResourceType.Workflow]: { Icon: CitadelIcons.Workflow, path: `/workflows/edit/${resourceId}/` },
     [ActivityResourceType.Dashboard]: { Icon: CitadelIcons.Dashboard, path: `/dashboards/${resourceId}` },
     [ActivityResourceType.AlertRule]: { Icon: Megaphone, path: `/alert-rules/edit/${resourceId}` },
     [ActivityResourceType.Deployment]: { Icon: Rocket, path: `/deployments/edit/${resourceId}` },

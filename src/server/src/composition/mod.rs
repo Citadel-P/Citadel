@@ -70,6 +70,7 @@ pub(super) struct RuntimeContext {
 }
 
 pub struct ServerComponents {
+    pub workflows: Arc<citadel_workflows::WorkflowService>,
     pub restart: crate::restart::RestartControl,
     pub admission: citadel_runtime::admission::AdmissionGate,
     pub database_health: Arc<dyn citadel_runtime::database_health::DatabaseHealth>,
@@ -302,6 +303,9 @@ impl ServerComponents {
             },
         );
         platform_state.backup_coverage = Some(backup_coverage.clone());
+        let workflow_store = Arc::new(
+            citadel_adapters::persistence::postgres::workflows::PostgresWorkflows(pool.clone()),
+        );
         let realtime = config.realtime.as_ref().map(|realtime_config| {
             RealtimeService::with_hub(
                 realtime_config,
@@ -335,6 +339,7 @@ impl ServerComponents {
                     stacks: stack_store.clone(),
                     services: swarm_store.clone(),
                     scripts: Arc::clone(scripts.store()),
+                    workflows: workflow_store.clone(),
                     builds: Arc::clone(builds.store()),
                     backups: Arc::clone(backups.store()),
                     dashboards: dashboards.clone(),
@@ -373,6 +378,21 @@ impl ServerComponents {
         let checker = updates::build(&pool, realtime_hub.clone())?;
         let agent_updates = agent_updates.with_core(checker.clone(), update_installation.clone());
         let checker = checker.with_agents(agent_updates.clone());
+        let workflows = Arc::new(citadel_workflows::WorkflowService {
+            notifier: Arc::new(
+                citadel_server::realtime::notifiers::WorkflowsRealtimeNotifier::new(
+                    realtime_hub.clone(),
+                ),
+            ),
+            entitlements: entitlements.clone(),
+            scripts: scripts.clone(),
+            deployments: deployments.clone(),
+            store: workflow_store,
+            identity: identity.clone(),
+            backups: backups.clone(),
+            stacks: stacks.clone(),
+            alerts: alert_store.clone(),
+        });
         let background_services = background::BackgroundServices {
             docker: docker.clone(),
             agent,
@@ -388,6 +408,7 @@ impl ServerComponents {
         };
         Ok((
             Self {
+                workflows,
                 admission,
                 database_health,
                 git_repositories,

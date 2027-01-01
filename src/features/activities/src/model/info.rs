@@ -298,6 +298,48 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Role")]
         role: RoleActivitySnapshot,
     },
+    WorkflowCreated {
+        #[serde(rename = "Revision")]
+        revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        snapshot: Option<WorkflowActivitySnapshot>,
+    },
+    WorkflowUpdated {
+        #[serde(rename = "Revision")]
+        revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        snapshot: Option<WorkflowActivitySnapshot>,
+    },
+    WorkflowDeleted {
+        #[serde(rename = "Revision")]
+        revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        snapshot: Option<WorkflowActivitySnapshot>,
+    },
+    WorkflowRunSucceeded {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunFailed {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunCancelled {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunUnconfirmed {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
     DashboardCreated {
         #[serde(rename = "Visibility")]
         visibility: String,
@@ -1567,6 +1609,13 @@ impl ActivityEventInfo {
             Self::RoleUpdated { .. } => ActivityEventType::RoleUpdated,
             Self::RoleRenamed { .. } => ActivityEventType::RoleRenamed,
             Self::RoleDeleted { .. } => ActivityEventType::RoleDeleted,
+            Self::WorkflowCreated { .. } => ActivityEventType::WorkflowCreated,
+            Self::WorkflowUpdated { .. } => ActivityEventType::WorkflowUpdated,
+            Self::WorkflowDeleted { .. } => ActivityEventType::WorkflowDeleted,
+            Self::WorkflowRunSucceeded { .. } => ActivityEventType::WorkflowRunSucceeded,
+            Self::WorkflowRunFailed { .. } => ActivityEventType::WorkflowRunFailed,
+            Self::WorkflowRunCancelled { .. } => ActivityEventType::WorkflowRunCancelled,
+            Self::WorkflowRunUnconfirmed { .. } => ActivityEventType::WorkflowRunUnconfirmed,
             Self::DashboardCreated { .. } => ActivityEventType::DashboardCreated,
             Self::DashboardUpdated { .. } => ActivityEventType::DashboardUpdated,
             Self::DashboardSharingChanged { .. } => ActivityEventType::DashboardSharingChanged,

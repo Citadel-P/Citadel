@@ -25,6 +25,33 @@ schema_model! {
     }
 }
 
+schema_model! {
+    citadel_activities::WorkflowActivityReference =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[schema(as = WorkflowActivityReference)]
+    pub struct WorkflowActivityReferenceSchema {
+        pub kind: String,
+        pub id: Uuid,
+        pub name: Option<String>,
+    }
+}
+
+schema_model! {
+    citadel_activities::WorkflowActivitySnapshot =>
+    #[derive(serde::Serialize, utoipa::ToSchema)]
+    #[schema(as = WorkflowActivitySnapshot)]
+    pub struct WorkflowActivitySnapshotSchema {
+        #[schema(value_type = crate::api::resources::workflows::WorkflowDefinitionView)]
+        pub definition: Value,
+        #[schema(value_type = Option<crate::api::resources::workflows::WorkflowDefinitionView>)]
+        pub previous: Option<Value>,
+        #[schema(value_type = Vec<WorkflowActivityReferenceSchema>)]
+        pub references: Vec<citadel_activities::WorkflowActivityReference>,
+        #[serde(rename = "layoutChanged")]
+        pub layout_changed: bool,
+    }
+}
+
 #[derive(serde::Serialize, utoipa::ToSchema)]
 #[serde(tag = "$type")]
 #[schema(as = ActivityEventInfo)]
@@ -397,6 +424,51 @@ pub enum ActivityEventInfoSchema {
         role: citadel_activities::RoleActivitySnapshot,
     },
 
+    WorkflowCreated {
+        #[serde(rename = "Revision")]
+        revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        #[schema(value_type = Option<WorkflowActivitySnapshotSchema>)]
+        snapshot: Option<citadel_activities::WorkflowActivitySnapshot>,
+    },
+    WorkflowUpdated {
+        #[serde(rename = "Revision")]
+        revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        #[schema(value_type = Option<WorkflowActivitySnapshotSchema>)]
+        snapshot: Option<citadel_activities::WorkflowActivitySnapshot>,
+    },
+    WorkflowDeleted {
+        #[serde(rename = "Revision")]
+        revision: i64,
+        #[serde(rename = "Snapshot", skip_serializing_if = "Option::is_none")]
+        #[schema(value_type = Option<WorkflowActivitySnapshotSchema>)]
+        snapshot: Option<citadel_activities::WorkflowActivitySnapshot>,
+    },
+    WorkflowRunSucceeded {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunFailed {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunCancelled {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunUnconfirmed {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
     DashboardCreated {
         #[serde(rename = "Visibility")]
         visibility: String,
@@ -1582,6 +1654,27 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::RoleDeleted { role } => {
                 Self::RoleDeleted { role }
             }
+            citadel_activities::ActivityEventInfo::WorkflowCreated { revision, snapshot } => {
+                Self::WorkflowCreated { revision, snapshot }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowUpdated { revision, snapshot } => {
+                Self::WorkflowUpdated { revision, snapshot }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowDeleted { revision, snapshot } => {
+                Self::WorkflowDeleted { revision, snapshot }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowRunSucceeded { run_id, revision } => {
+                Self::WorkflowRunSucceeded { run_id, revision }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowRunFailed { run_id, revision } => {
+                Self::WorkflowRunFailed { run_id, revision }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowRunCancelled { run_id, revision } => {
+                Self::WorkflowRunCancelled { run_id, revision }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowRunUnconfirmed { run_id, revision } => {
+                Self::WorkflowRunUnconfirmed { run_id, revision }
+            }
             citadel_activities::ActivityEventInfo::DashboardCreated {
                 visibility,
                 configuration,
@@ -2340,6 +2433,7 @@ enum_schema!(
         Volume,
         BackupPolicy,
         SwarmService,
+        Workflow,
         Dashboard,
         ServiceAccount
     ]
@@ -2520,6 +2614,13 @@ enum_schema!(
         SwarmServiceOperationFailed,
         SwarmServiceDuplicated,
         SwarmServiceWebhookReceived,
+        WorkflowCreated,
+        WorkflowUpdated,
+        WorkflowDeleted,
+        WorkflowRunSucceeded,
+        WorkflowRunFailed,
+        WorkflowRunCancelled,
+        WorkflowRunUnconfirmed,
         DashboardCreated,
         DashboardUpdated,
         DashboardSharingChanged,

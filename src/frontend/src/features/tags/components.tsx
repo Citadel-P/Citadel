@@ -431,11 +431,43 @@ export const ResourceHeaderTagsEditor = ({
   disabled?: boolean;
 }) => {
   const queryClient = useQueryClient();
+  const replaceTags = useMutate(replaceTagEndpoint[resourceType] as any);
+  const replace = async (tagIds: string[], successMessage: string) => {
+    await replaceTags.mutateAsync(buildReplaceVariables(resourceType, resourceId, tagIds) as any);
+    toast.success(successMessage);
+    const [list, ...details] = tagResourceReads[resourceType];
+    await queryClient.invalidateQueries({
+      predicate: ({ queryKey }) => {
+        const [key, args] = queryKey as [string, { id?: string; deploymentId?: string; stackId?: string }?];
+        return (
+          key === 'listTags' ||
+          key === list ||
+          (details.some((detail) => detail === key) && (args?.id ?? args?.deploymentId ?? args?.stackId) === resourceId)
+        );
+      },
+    });
+  };
+
+  return <HeaderTagPicker tags={tags} disabled={disabled} pending={replaceTags.isPending} onReplace={replace} />;
+};
+
+export function HeaderTagPicker({
+  tags,
+  tagIds,
+  disabled,
+  pending,
+  onReplace,
+}: {
+  tags?: ResourcesTagsTagSummary[] | null;
+  disabled?: boolean;
+  tagIds?: string[];
+  pending: boolean;
+  onReplace: (ids: string[], message: string) => Promise<void>;
+}) {
   const { data, isLoading } = useRead('listTags');
   const compact = useContext(CompactHeader);
-  const replaceTags = useMutate(replaceTagEndpoint[resourceType] as any);
   const allTags = useMemo(() => data?.data.tags ?? [], [data?.data.tags]);
-  const initialTagIds = useMemo(() => tags?.map((tag) => tag.id) ?? [], [tags]);
+  const initialTagIds = useMemo(() => tagIds ?? tags?.map((tag) => tag.id) ?? [], [tags, tagIds]);
   const initialTagIdsKey = useMemo(() => getTagIdsKey(initialTagIds), [initialTagIds]);
   const [draft, setDraft] = useState(() => ({ key: initialTagIdsKey, tagIds: initialTagIds }));
   const selectedTagIds = draft.key === initialTagIdsKey ? draft.tagIds : initialTagIds;
@@ -452,30 +484,17 @@ export const ResourceHeaderTagsEditor = ({
     return allTags.filter((tag) => !selected.has(tag.id));
   }, [allTags, selectedTagIds]);
 
-  const replace = async (tagIds: string[], successMessage: string) => {
+  const replace = (tagIds: string[], message: string) => {
     setDraft({ key: initialTagIdsKey, tagIds });
-    await replaceTags.mutateAsync(buildReplaceVariables(resourceType, resourceId, tagIds) as any);
-    toast.success(successMessage);
-    const [list, ...details] = tagResourceReads[resourceType];
-    await queryClient.invalidateQueries({
-      predicate: ({ queryKey }) => {
-        const [key, args] = queryKey as [string, { id?: string; deploymentId?: string; stackId?: string }?];
-        return (
-          key === 'listTags' ||
-          key === list ||
-          (details.some((detail) => detail === key) && (args?.id ?? args?.deploymentId ?? args?.stackId) === resourceId)
-        );
-      },
-    });
+    void onReplace(tagIds, message).catch(() => setDraft({ key: initialTagIdsKey, tagIds: initialTagIds }));
   };
-
   const selectTag = (tagId: string) => replace([...selectedTagIds, tagId], 'Tag added');
   const removeTag = (tagId: string) =>
     replace(
       selectedTagIds.filter((id) => id !== tagId),
       'Tag removed',
     );
-  const isDisabled = disabled || isLoading || replaceTags.isPending;
+  const isDisabled = disabled || isLoading || pending;
 
   if (compact) return selectedTags.length ? <TagChips tags={selectedTags} /> : null;
   if (!isLoading && allTags.length === 0 && selectedTags.length === 0) return null;
@@ -489,10 +508,10 @@ export const ResourceHeaderTagsEditor = ({
       onAdd={(tag) => selectTag(tag.id)}
       onRemove={removeTag}
       disabled={isDisabled}
-      busy={replaceTags.isPending}
+      busy={pending}
     />
   );
-};
+}
 
 const getTagIdsKey = (tagIds: string[]) => [...tagIds].sort().join('|');
 

@@ -11,6 +11,10 @@ pub enum StackCaller {
     /// A human principal with licensed access to delegated Platform security.
     /// The repository checks the grant on the source Platform inside the move.
     SecurityDelegate(citadel_primitives::ActorId),
+    Workflow {
+        actor: citadel_primitives::ActorId,
+        run: Uuid,
+    },
     Action {
         actor: citadel_primitives::ActorId,
         run: Uuid,
@@ -28,6 +32,7 @@ impl StackCaller {
             Self::Principal(actor)
             | Self::InteractiveAdministrator(actor)
             | Self::SecurityDelegate(actor)
+            | Self::Workflow { actor, .. }
             | Self::Action { actor, .. } => actor,
         }
     }

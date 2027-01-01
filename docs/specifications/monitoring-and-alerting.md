@@ -22,6 +22,53 @@ Changing a chart range or display mode must not change rule evaluation.
   The [monitoring guide](../content/docs/operations/platform-monitoring.md)
   defines display intervals, retention and available views.
 
+## Notification presentation
+
+[Notification titles](../../src/features/alerts/src/events/notification.rs)
+combine severity, a bounded single-line resource name and the alert condition.
+The [Discord sender](../../src/infrastructure/adapters/src/external/alerts/shoutrrr.rs)
+sets `splitLines=false` on the outgoing Shoutrrr URL. This keeps short
+multiline messages in one embed while preserving stored channel settings
+and the sender's size limits. Other transports keep their original URLs.
+
+## Workflow outcomes
+
+Each manual or automated run pins one optional rule ID per terminal outcome. Saved workflows use the name from the run snapshot and evaluate the final outcome once, after all steps finish or execution stops. The
+initiator needs Execute on each selected rule at admission and on the
+applicable rule at evaluation. For a Stack backup the Stack and policy
+permissions remain required, and the Stack owns visibility, scope and
+cooldown. Other workflows accept only unscoped Workflow rules. Core
+rechecks the actor's action grants and uses the first Script or Deployment
+in the committed path for visibility and cooldown. The run ID identifies
+the incident. Channel links open the shared alert and its resource link
+opens the target. The alert sheet offers a run link
+only when the actor's exact run query returns that event's ID. Deleting
+a custom rule cascades to its events and clears the run's event ID while
+preserving the recorded creation result.
+
+The [outcome summary](../../src/features/workflows/src/notification.rs)
+uses the recorded step and child evidence. Duration spans the recorded
+start and finish times, so delayed evaluation and delivery retries do not
+inflate it. [Channel presentation](../../src/server/src/alert_delivery/linked.rs)
+adds a Discord **View alert** link or a plain URL to the outgoing copy.
+Older queued events without summary fields retain their original message.
+
+Rule list and detail responses expose the same `isSystem` classification
+as rule configuration. The selector uses it with the current Advanced
+Alerting entitlement. Changing Stack preserves selections. An unavailable
+selection blocks submission until replaced or explicitly cleared, including
+when the Alerts section is collapsed. Core revalidates at admission.
+
+[Workflow evaluation](../../src/infrastructure/adapters/src/persistence/postgres/alerts/workflows.rs)
+locks the terminal pending run and selected rule. It passes only that rule
+to normal selection, preserving Advanced Alerting enforcement, scope, quiet
+hours and cooldown. No fallback rule can receive the event. The event, any
+automatic Info resolution, delivery outbox entries and run result commit
+together. A retry sees the recorded result. External delivery uses normal
+per-channel retries and cannot change the run outcome. The
+[PostgreSQL regression tests](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs)
+exercise explicit selection, replay, permissions, suppression and fan-out.
+
 ## Why an alert might stay quiet
 
 | Signal | Evaluation |

@@ -10,6 +10,7 @@ import { LiveTask } from '@/components/custom/task-sheet';
 import { LiveDetails } from './details';
 import { Observer } from './observer';
 import { active, completed, historyKinds, loadRows, pinLimit, saveRows, startRow, updateRow, type Row } from './model';
+import { useWorkflowRunUpdates, WorkflowRunSubscription } from '@/features/workflows/hooks/useWorkflowRunsGroup';
 import { PanelContext } from './panel-context';
 
 type State = { rows: Row[]; selected?: string; open: boolean };
@@ -124,6 +125,13 @@ function Session({ actor, children }: { actor: string; children: ReactNode }) {
   const [refresh, tick] = useReducer((x) => x + 1, 0);
   const operations = useMemo<React.ContextType<typeof Operations>>(
     () => ({
+      inspectWorkflow(id, minimize = false) {
+        dispatch({
+          type: 'inspect',
+          row: { kind: 'workflow', id, key: randomUuid(), historical: true, started: Date.now(), status: 'Checking' },
+        });
+        if (minimize) dispatch({ type: 'minimize' });
+      },
       inspect(item) {
         const kind = historyKinds[item.kind];
         if (!kind) return;
@@ -156,17 +164,22 @@ function Session({ actor, children }: { actor: string; children: ReactNode }) {
         );
         dispatch({ type: 'add', row, select: true });
       },
-      track(kind, id, ownerId) {
+      track(...[kind, id, ownerId]) {
         dispatch({
           type: 'add',
           row: { kind, id, ownerId, key: randomUuid(), started: Date.now(), status: 'Checking' },
-          select: kind === 'build',
+          select: kind !== 'copy',
         });
       },
     }),
     [platform?.id, platform?.name],
   );
   const { rows, selected, open } = state;
+  // All workflow attempts share one actor-scoped subscription.
+  const trackingWorkflow = rows.some(
+    (row) => row.kind === 'workflow' && (selected === row.key || row.minimized || active(row) || !row.settled),
+  );
+  const workflows = useWorkflowRunUpdates(trackingWorkflow);
   useEffect(() => saveRows(actor, rows), [actor, rows]);
   // One fallback clock for disconnected subscriptions and recovery deadlines.
   const follow = rows.some(
@@ -207,7 +220,9 @@ function Session({ actor, children }: { actor: string; children: ReactNode }) {
   return (
     <Operations.Provider value={operations}>
       <PanelContext.Provider value={panel}>
-        <CopyCancellations.Provider value={copies}>{children}</CopyCancellations.Provider>
+        <WorkflowRunSubscription.Provider value={trackingWorkflow}>
+          <CopyCancellations.Provider value={copies}>{children}</CopyCancellations.Provider>
+        </WorkflowRunSubscription.Provider>
         {rows.map((row) => (
           <Attempt
             key={row.key}
@@ -215,7 +230,9 @@ function Session({ actor, children }: { actor: string; children: ReactNode }) {
             selected={selected === row.key}
             dispatch={dispatch}
             refresh={refresh}
-            connection={groups?.connectionState}
+            connection={
+              row.kind === 'workflow' ? (workflows.isConnected ? 'Connected' : 'Disconnected') : groups?.connectionState
+            }
           />
         ))}
       </PanelContext.Provider>
@@ -249,7 +266,7 @@ function Attempt({
   const value = useMemo(
     () => ({
       selected,
-      inspecting: row.inspecting,
+      inspecting: row.kind === 'workflow' || row.inspecting,
       report,
       close,
       minimize,
@@ -257,7 +274,7 @@ function Attempt({
       activityId: row.activityId,
       cancellation: row.cancellation,
     }),
-    [selected, row.inspecting, report, close, minimize, operationId, row.cancellation, row.activityId],
+    [selected, row.kind, row.inspecting, report, close, minimize, operationId, row.cancellation, row.activityId],
   );
   // Image pulls intentionally retain only milestones. Keep their live
   // layer view. Long workload streams can switch to paged server output.

@@ -132,13 +132,28 @@ pub(super) const OWNER_TAG_FILTER: &str = r#"
  )"#;
 
 /// Compare against the complete requested set so an unknown name never broadens the filter.
-pub(super) const ALL_REQUESTED_TAGS: &str = r#"
- AND resource.id IN (
-     SELECT link.resourceid FROM unnest($6::text[]) WITH ORDINALITY requested(name,n)
-     JOIN tags tag ON tag.normalizedname=lower(requested.name)
-     JOIN resourcetags link ON link.tagid=tag.id AND link.resourcetype=$5
-     GROUP BY link.resourceid HAVING count(*)=cardinality($6::text[])
- )"#;
+macro_rules! all_requested_tags {
+    ($id:literal,$kind:literal,$tags:literal) => {
+        concat!(
+            $id,
+            " IN (
+            SELECT link.resourceid FROM unnest(",
+            $tags,
+            "::text[]) requested(name)
+            JOIN tags tag ON tag.normalizedname=lower(requested.name)
+            JOIN resourcetags link ON link.tagid=tag.id AND link.resourcetype=",
+            $kind,
+            "
+            GROUP BY link.resourceid HAVING count(*)=cardinality(",
+            $tags,
+            "::text[])
+        )"
+        )
+    };
+}
+pub(super) use all_requested_tags;
+pub(super) const ALL_REQUESTED_TAGS: &str =
+    concat!(" AND ", all_requested_tags!("resource.id", "$5", "$6"));
 
 // Evaluate the administrator flag as an uncorrelated scalar subquery on
 // catalog reads. PostgreSQL can reuse a plan across roles without folding

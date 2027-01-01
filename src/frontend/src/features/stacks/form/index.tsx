@@ -1,3 +1,4 @@
+import { ActiveStackWorkflow } from '@/features/workflows/runs';
 import { HostAction, HostStatus } from './host-actions';
 import { useAtomValue } from 'jotai';
 import { dirtyHostStack } from './host-state';
@@ -159,7 +160,14 @@ export const StackFormComponents: RequiredFormComponents<StackView> = {
     SubHeader: ({ resource }: { resource: StackView }) => {
       return <StackSubHeader latestActivity={resource.latestActivityView ?? null} stack={resource} />;
     },
-    TabActions: ({ resource }) => <WorkloadDiagnostics resource={resource} kind="Stack" />,
+    TabActions: ({ resource }) => (
+      <div className="flex items-center gap-2">
+        {resource.stackSource === 'WebEditor' && resource.platformType === 'Docker' && resource.hasApplied && (
+          <ActiveStackWorkflow stackId={resource.id} />
+        )}
+        <WorkloadDiagnostics resource={resource} kind="Stack" />
+      </div>
+    ),
     Tabs: [
       workloadConfigTab(StackForm),
       {

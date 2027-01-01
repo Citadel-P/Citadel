@@ -169,6 +169,16 @@ impl BackupPersistence for Store {
         self.inner
             .enqueue_backup(actor, policy_id, trigger, expected_row_version)
     }
+    fn enqueue_workflow_backup(
+        &self,
+        actor: ActorId,
+        policy_id: Uuid,
+        policy_version: i64,
+        run: Uuid,
+    ) -> BoxFuture<'_, Result<BackupRun, BackupError>> {
+        self.inner
+            .enqueue_workflow_backup(actor, policy_id, policy_version, run)
+    }
     fn enqueue_webhook<'a>(
         &'a self,
         policy_id: Uuid,

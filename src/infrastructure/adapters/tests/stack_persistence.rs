@@ -1,3 +1,6 @@
+#[path = "stack_persistence/workflows.rs"]
+mod workflows;
+
 use citadel_primitives::AuthorizedResource;
 use serde_json::json;
 use std::time::Duration;
