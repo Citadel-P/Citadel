@@ -172,6 +172,10 @@ pub enum WorkflowNodeSchema {
         #[serde(rename = "scriptId")]
         script_id: Uuid,
     },
+    Build {
+        #[serde(rename = "buildProjectId")]
+        build_project_id: Uuid,
+    },
     Deployment {
         #[serde(rename = "deploymentId")]
         deployment_id: Uuid,
@@ -188,9 +192,34 @@ pub(crate) struct WorkflowCatalogQuery {
     /// Match backup targets and Stack actions. Use one resource filter at a time.
     pub stack_id: Option<Uuid>,
     pub deployment_id: Option<Uuid>,
+    pub build_project_id: Option<Uuid>,
     /// Match both Script steps and the source of a Script event.
     pub script_id: Option<Uuid>,
     pub backup_policy_id: Option<Uuid>,
+}
+
+impl WorkflowCatalogQuery {
+    pub(crate) fn target(
+        self,
+    ) -> Result<Option<citadel_workflows::WorkflowTarget>, citadel_workflows::WorkflowError> {
+        use citadel_workflows::WorkflowTarget as T;
+        let mut targets = [
+            self.stack_id.map(T::Stack),
+            self.deployment_id.map(T::Deployment),
+            self.script_id.map(T::Script),
+            self.backup_policy_id.map(T::BackupPolicy),
+            self.build_project_id.map(T::Build),
+        ]
+        .into_iter()
+        .flatten();
+        let target = targets.next();
+        if targets.next().is_some() {
+            return Err(citadel_workflows::WorkflowError::Invalid(
+                "Filter by one workflow resource at a time.",
+            ));
+        }
+        Ok(target)
+    }
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -492,6 +521,17 @@ pub enum WorkflowStepErrorCode {
 #[serde(tag = "kind")]
 #[allow(dead_code)]
 pub enum WorkflowStepOutput {
+    Build {
+        #[serde(rename = "buildRunId")]
+        build_run_id: Uuid,
+        image: Option<String>,
+        #[serde(rename = "imageReferences")]
+        image_references: Option<Vec<String>>,
+        #[serde(rename = "imageDigest")]
+        image_digest: Option<String>,
+        #[serde(rename = "commitSha")]
+        commit_sha: Option<String>,
+    },
     Script {
         #[schema(required = false)]
         outputs: std::collections::BTreeMap<String, serde_json::Value>,

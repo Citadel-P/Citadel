@@ -42,7 +42,10 @@ impl BuildRepository for Store {
         ids: &'a [Uuid],
     ) -> BoxFuture<
         'a,
-        Result<std::collections::BTreeMap<Uuid, citadel_primitives::PermissionLevel>, BuildError>,
+        Result<
+            std::collections::BTreeMap<Uuid, citadel_primitives::EffectivePermission>,
+            BuildError,
+        >,
     > {
         self.inner.project_permissions(actor, ids)
     }
@@ -145,6 +148,15 @@ impl BuildRepository for Store {
         trigger: &'a str,
     ) -> BoxFuture<'a, Result<BuildRun, BuildError>> {
         self.inner.enqueue(actor, id, trigger)
+    }
+    fn enqueue_workflow(
+        &self,
+        actor: ActorId,
+        id: Uuid,
+        revision: i64,
+        step: (Uuid, i32),
+    ) -> BoxFuture<'_, Result<BuildRun, BuildError>> {
+        self.inner.enqueue_workflow(actor, id, revision, step)
     }
     fn enqueue_webhook<'a>(
         &'a self,

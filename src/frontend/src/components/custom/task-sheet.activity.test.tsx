@@ -8,6 +8,7 @@ import { Operations } from '@/lib/operations';
 const mocks = vi.hoisted(() => ({
   savePrivate: vi.fn(),
   workflowRuns: vi.fn(),
+  operations: vi.fn(),
   preferences: { dateDisplay: 'Relative', timeZone: 'UTC', dateTimeFormat: 'TwentyFourHour' },
   activity: {
     id: '019ffb55-f35e-7178-91f2-281696860dc8',
@@ -52,7 +53,7 @@ vi.mock('@/lib/hooks', () => ({
               resource === 'getProfilePreferences'
                 ? mocks.preferences
                 : resource === 'listOperations'
-                  ? { items: [{ id: 'stack-run', activityId: mocks.activity.id }] }
+                  ? (mocks.operations(args) ?? { items: [{ id: 'stack-run', activityId: mocks.activity.id }] })
                   : mocks.activity,
           },
           isLoading: false,
@@ -1054,6 +1055,70 @@ describe('Failed stack activity context', () => {
     expect(screen.getByText('Docker: port 8080 is already allocated')).toBeVisible();
     expect(screen.queryByText('Applied configuration')).not.toBeInTheDocument();
   });
+  it('opens the exact build operation in place and shows the recorded failure', async () => {
+    const runId = '019ffb55-f35e-7178-91f2-281696860db1';
+    mocks.activity = {
+      ...mocks.activity,
+      resourceType: 'Build',
+      eventType: 'BuildRunFailed',
+      status: 'Failure',
+      info: {
+        $type: 'BuildRunFailed',
+        runId,
+        trigger: 'Workflow',
+        status: 'Interrupted',
+        durationMs: 1250,
+        exitCode: 1,
+        errorMessage: 'The worker stopped.',
+      },
+    } as ActivityView;
+    const inspect = vi.fn();
+    const item = { id: runId, kind: 'Build', resourceId: mocks.activity.resourceId };
+    mocks.operations.mockReturnValue({ items: [item] });
+    const { user } = renderCitadel(
+      <Operations.Provider value={{ inspect, start: vi.fn(), track: vi.fn() }}>
+        <TaskSheet type="Activity" />
+      </Operations.Provider>,
+    );
+    expect(mocks.operations).toHaveBeenCalledWith({ query: { id: runId, pageSize: 1 } });
+    expect(screen.getByText('The worker stopped.')).toBeVisible();
+    expect(screen.getByText('Interrupted')).toBeVisible();
+    expect(screen.getByText('1.3s')).toBeVisible();
+    expect(screen.queryByText(new RegExp(runId))).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'View operation' }));
+    expect(inspect).toHaveBeenCalledWith(item);
+    mocks.operations.mockReset();
+  });
+
+  it.each([[], [{ id: 'run', kind: 'Build', resourceId: 'other-project' }]])(
+    'hides an unavailable or mismatched build operation (%#)',
+    (...items) => {
+      mocks.activity = {
+        ...mocks.activity,
+        resourceType: 'Build',
+        eventType: 'BuildRunSucceeded',
+        status: 'Success',
+        info: {
+          $type: 'BuildRunSucceeded',
+          runId: 'run',
+          trigger: 'Manual',
+          exitCode: 0,
+          imageDigest: 'sha256:example',
+        },
+      } as ActivityView;
+      mocks.operations.mockReturnValue({ items });
+      renderCitadel(
+        <Operations.Provider value={{ inspect: vi.fn(), start: vi.fn(), track: vi.fn() }}>
+          <TaskSheet type="Activity" />
+        </Operations.Provider>,
+      );
+      expect(screen.getByText('sha256:example')).toBeVisible();
+      expect(screen.getByText('0')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'View operation' })).toBeNull();
+      mocks.operations.mockReset();
+    },
+  );
+
   it('places the linked operation beside the copy action in the activity title row', async () => {
     mocks.activity = {
       ...mocks.activity,

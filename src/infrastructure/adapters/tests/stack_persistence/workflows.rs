@@ -2735,3 +2735,263 @@ async fn workflow_mixed_target_alerts_follow_the_historical_grants_and_tags() {
     assert_eq!(count(other, vec![]).await, 0);
     assert_eq!(count(owner, vec![]).await, 0);
 }
+
+#[tokio::test]
+#[ignore = "requires disposable CITADEL_WORKLOAD_DATABASE_URL"]
+async fn workflow_build_claim_is_atomic_authorized_and_recovers_exact_artifacts() {
+    use citadel_adapters::persistence::postgres::builds::PostgresBuildRepository;
+    use citadel_builds::BuildRepository;
+    use citadel_primitives::SpecificPermission;
+    use citadel_workflows::StepOutput;
+
+    let (pool, _, actor, stack) = concurrency_fixture().await;
+    let workflows = PostgresWorkflows(pool.clone());
+    let builds = PostgresBuildRepository::new(pool.clone());
+    let project = Uuid::now_v7();
+    let repo = Uuid::now_v7();
+    sqlx::query("INSERT INTO gitrepositories(id,createdbyactorid,defaultbranch,name,status,syncmode,url) VALUES($1,$2,'main',$1::uuid::text,'Healthy','Manual','https://example.invalid/repo')")
+        .bind(repo).bind(actor.value()).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO buildprojects(id,branch,createdbyactorid,gitrepositoryid,imagerepository,name,normalizedname,platformid,pushtoregistry) VALUES($1,'main',$2,$3,'team/app',$1::uuid::text,upper($1::uuid::text),$4,false)")
+        .bind(project).bind(actor.value()).bind(repo).bind(stack.resource.platform_id).execute(&pool).await.unwrap();
+    let targets = Targets {
+        stack: None,
+        policy: None,
+        rules: Default::default(),
+    };
+    let node = Node::Build {
+        build_project_id: project,
+    };
+    let mut definition = definition_fixture("Build", targets);
+    definition.nodes = vec![node, node];
+    assert!(definition.validate().is_err());
+    definition.nodes.pop();
+    definition.validate().unwrap();
+    let saved = workflows.put(actor, definition).await.unwrap();
+    let plan = Plan {
+        definition: saved.clone(),
+        steps: vec![],
+        revisions: [(0, 0)].into(),
+        trigger: None,
+    };
+    let id = Uuid::now_v7();
+    let initial = workflows
+        .insert_plan(id, actor, targets, 0, 0, Some(plan))
+        .await
+        .unwrap();
+    assert_eq!(initial.step, Step::Build);
+    assert!(
+        workflows
+            .definition(actor, false, saved.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        workflows
+            .list(actor, false, Some(id), None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    sqlx::query("INSERT INTO resourceaccesses(id,actorid,permissionlevel,resourceid,resourcetype,specificpermissions) VALUES(uuidv7(),$1,1,$2,$3,0)")
+        .bind(actor.value()).bind(project).bind(ResourceType::Build as i32).execute(&pool).await.unwrap();
+    let linked = workflows
+        .catalog(actor, false, Some(WorkflowTarget::Build(project)), &[])
+        .await
+        .unwrap();
+    assert_eq!(linked.len(), 1);
+    assert_eq!(linked[0].id, saved.id);
+    assert!(
+        builds
+            .enqueue_workflow(actor, project, 0, (id, 0))
+            .await
+            .is_err()
+    );
+    sqlx::query("UPDATE resourceaccesses SET specificpermissions=$2 WHERE resourceid=$1")
+        .bind(project)
+        .bind(SpecificPermission::Apply as i32)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        builds
+            .enqueue_workflow(actor, project, 1, (id, 0))
+            .await
+            .is_err()
+    );
+    assert!(
+        builds
+            .enqueue_workflow(actor, project, 0, (id, 1))
+            .await
+            .is_err()
+    );
+    assert!(
+        workflows
+            .find(actor, id)
+            .await
+            .unwrap()
+            .unwrap()
+            .children
+            .is_empty()
+    );
+    let child = builds
+        .enqueue_workflow(actor, project, 0, (id, 0))
+        .await
+        .unwrap();
+    assert_eq!(child.trigger, "Workflow");
+    assert!(
+        builds
+            .enqueue_workflow(actor, project, 0, (id, 0))
+            .await
+            .is_err()
+    );
+    let resumed = workflows.find(actor, id).await.unwrap().unwrap();
+    assert!(resumed.awaiting_child());
+    assert_eq!(resumed.children[&0], child.id.to_string());
+    assert!(
+        workflows
+            .build_result(actor, id, project, child.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let observe = async || {
+        workflows
+            .build_result(actor, id, project, child.id)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    // Recreate a queued attempt with each persisted workflow origin. Only the
+    // manual plan qualifies for Community, regardless of the Build trigger label.
+    let claim_next = async || {
+        builds
+            .claim_next(chrono::Utc::now() - chrono::Duration::minutes(10))
+            .await
+            .unwrap()
+            .claim
+            .unwrap()
+    };
+    let mut claim = claim_next().await;
+    assert_eq!(claim.run.id, child.id);
+    assert_eq!(claim.run.trigger, "Workflow");
+    assert!(claim.manual_workflow);
+    for trigger in ["Schedule", "Event"] {
+        sqlx::query("UPDATE workflowruns SET plan=plan || jsonb_build_object('trigger',$2::text),nextcheck=now()+interval '1 hour' WHERE id=$1")
+            .bind(id).bind(trigger).execute(&pool).await.unwrap();
+        sqlx::query(
+            "UPDATE buildruns SET status='Queued',startedat=NULL,attemptid=NULL WHERE id=$1",
+        )
+        .bind(child.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        claim = claim_next().await;
+        assert_eq!(claim.run.id, child.id);
+        assert_eq!(claim.run.trigger, "Workflow");
+        assert!(!claim.manual_workflow);
+    }
+    let success = citadel_builds::BuildExecutionResult {
+        status: citadel_builds::BuildRunStatus::Succeeded,
+        exit_code: Some(0),
+        image_digest: None,
+        resolved_commit_sha: Some("abc".into()),
+        image_references: vec!["app:abc".into(), "app:latest".into()],
+        error_code: None,
+        error_message: None,
+        logs: vec![],
+    };
+    assert!(builds.finish(&claim, &success, None).await.unwrap());
+    assert!(
+        sqlx::query_scalar::<_, bool>("SELECT nextcheck<=now() FROM workflowruns WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "Build completion should wake the workflow"
+    );
+    for error in ["build.cleanup", "build.cleanup_pending"] {
+        sqlx::query("UPDATE buildruns SET status='Failed',errorcode=$2 WHERE id=$1")
+            .bind(child.id)
+            .bind(error)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(observe().await.outcome, Outcome::Unconfirmed);
+    }
+    sqlx::query("UPDATE buildruns SET errorcode=NULL WHERE id=$1")
+        .bind(child.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(observe().await.outcome, Outcome::Failed);
+    sqlx::query("UPDATE buildruns SET status='Succeeded',imagereferences=$2,resolvedcommitsha='abc' WHERE id=$1")
+        .bind(child.id).bind(json!(["app:abc","app:latest"])).execute(&pool).await.unwrap();
+    let result = observe().await;
+    assert_eq!(result.outcome, Outcome::Succeeded);
+    assert_eq!(
+        result.output,
+        Some(StepOutput::Build {
+            build_run_id: child.id,
+            image: Some("app:abc".into()),
+            image_references: Some(vec!["app:abc".into(), "app:latest".into()]),
+            image_digest: None,
+            commit_sha: Some("abc".into())
+        })
+    );
+    assert_eq!(
+        workflows
+            .build_result(actor, Uuid::now_v7(), project, child.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .outcome,
+        Outcome::Unconfirmed
+    );
+
+    // A faster second build and global cleanup must both preserve the result
+    // until the dispatcher has settled the workflow.
+    sqlx::query("UPDATE buildruns SET completedat=now()-interval '2 days' WHERE id=$1")
+        .bind(child.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE buildprojects SET retentionruncount=1 WHERE id=$1")
+        .bind(project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    builds.enqueue(actor, project, "Manual").await.unwrap();
+    let later = claim_next().await;
+    assert!(builds.finish(&later, &success, None).await.unwrap());
+    assert_eq!(observe().await.outcome, Outcome::Succeeded);
+    citadel_adapters::persistence::postgres::maintenance::cleanup(&pool, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(observe().await.outcome, Outcome::Succeeded);
+    // Matching project, owner and trigger alone cannot prove the step owns this build.
+    sqlx::query("UPDATE workflowstepclaims SET operationid=uuidv7()::text WHERE runid=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(observe().await.outcome, Outcome::Unconfirmed);
+    sqlx::query("UPDATE workflowstepclaims SET operationid=$2::uuid::text WHERE runid=$1")
+        .bind(id)
+        .bind(child.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE workflowruns SET status='Succeeded',finishedat=now() WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    citadel_adapters::persistence::postgres::maintenance::cleanup(&pool, Some(1))
+        .await
+        .unwrap();
+    assert!(matches!(
+        builds.get_run(child.id).await,
+        Err(citadel_builds::BuildError::NotFound)
+    ));
+}

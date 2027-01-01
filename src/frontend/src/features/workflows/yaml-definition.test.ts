@@ -22,6 +22,7 @@ const catalog: Catalog = {
     { label: 'Example', value: 'stack-id' },
   ],
   policies: [{ label: 'Files', value: 'policy-id' }],
+  builds: [],
   deployments: [{ label: 'Demo · Local', value: 'deployment-id' }],
   scripts: [{ label: 'Verify', value: 'script-id' }],
   rules: [{ label: 'Oops', value: 'rule-id' }],
@@ -412,4 +413,41 @@ it('bounds encoded input maps per step and across the full workflow', () => {
   const large = block + '      names: [' + 'a'.repeat(4096) + ']';
   expect(readWorkflowYaml(base + large, draft, scriptCatalog).issue?.message).toContain('8 KiB');
   expect(readWorkflowYaml(base + block.repeat(8), draft, scriptCatalog).issue?.message).toContain('32 KiB');
+});
+
+it('round trips a Build Project and validates its typed outputs as Script inputs', () => {
+  const options = {
+    ...catalog,
+    builds: [{ label: 'Application', value: 'project' }],
+    scripts: [
+      {
+        label: 'Verify',
+        value: 'verify',
+        contract: { inputs: { image: 'string', references: 'string[]' }, outputs: {} },
+      },
+    ],
+  };
+  const source = [
+    'name: Build-and-verify',
+    'steps:',
+    '  - id: publish',
+    '    build: Application',
+    '  - script: Verify',
+    '    inputs:',
+    '      image: ${{ steps.publish.outputs.image }}',
+    '      references: ${{ steps.publish.outputs.imageReferences }}',
+  ].join('\n');
+  const result = readWorkflowYaml(source, draft, options);
+  expect(result.issue).toBeUndefined();
+  expect(result.targets?.builds).toBe(true);
+  expect(result.definition?.nodes[0]).toEqual({ kind: 'Build', buildProjectId: 'project' });
+  expect(readWorkflowYaml(workflowYaml(result.definition!, options), draft, options).definition).toEqual(
+    result.definition,
+  );
+  expect(
+    readWorkflowYaml(source.replace('outputs.imageReferences', 'outputs.imageDigest'), draft, options).issue?.message,
+  ).toContain('string[]');
+  expect(readWorkflowYaml(source + '\n  - build: Application', draft, options).issue?.message).toMatch(
+    /different Build Project/,
+  );
 });

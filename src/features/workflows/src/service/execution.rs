@@ -28,6 +28,7 @@ pub(super) enum Transition {
 }
 
 pub struct WorkflowService {
+    pub builds: Arc<citadel_builds::BuildService>,
     pub scripts: Arc<citadel_scripts::ScriptService>,
     pub deployments: Arc<citadel_deployments::DeploymentService>,
     pub store: Arc<dyn WorkflowRepository>,
@@ -391,7 +392,7 @@ impl WorkflowService {
                         Step::Deploy => {
                             self.observe_release(run, false).await?;
                         }
-                        Step::Script | Step::StackAction | Step::Deployment => {
+                        Step::Script | Step::StackAction | Step::Build | Step::Deployment => {
                             self.observe_node(run).await?
                         }
                         _ => unreachable!(),
@@ -451,7 +452,7 @@ impl WorkflowService {
             Step::Backup => self.backup(run, admin).await,
             Step::Deploy if run.operation.is_none() => self.deploy(run, admin, stop).await,
             Step::Deploy | Step::Health => self.observe_release(run, admin).await,
-            Step::Script | Step::StackAction | Step::Deployment | Step::Delay => {
+            Step::Script | Step::StackAction | Step::Build | Step::Deployment | Step::Delay => {
                 self.execute_node(run, admin).await
             }
             Step::Notify | Step::Delivering => {

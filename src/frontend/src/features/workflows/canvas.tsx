@@ -1,5 +1,5 @@
 import type { WorkflowRunView } from '@/api/generated/api.types';
-import { Elapsed } from './runs';
+import { Elapsed } from '@/components/custom/timestamp';
 import { defaultNodes } from './nodes';
 import { nodeState } from './graph';
 import { StateBadge } from '@/components/custom/state-badge';

@@ -409,9 +409,11 @@ For the shared listener URL format and provider setup, see [Webhooks](/guides/we
 
 ## Logs And History
 
-Open the **Runs** tab on a build project to see run history.
+Open **Runs** on a build project to compare branches, commits, image tags, triggers and durations. Select a status or **View logs** to open a run. Expand **Build details** for the Dockerfile, context, full commit, image references, digest and exit code when available.
 
-Select **View logs** to see a run’s saved output. Active runs stream new lines while the log is open. If retention removes the run, its log closes and the run disappears from the list.
+Active runs stream new lines while the sheet is open. You can search, copy or download the logs. Use **Copy run link** to share the run with someone who has access to the project. If retention removes the run, its log closes and the run disappears from the list.
+
+In the project’s **Activities** tab, open **Build Updated** to compare the changes or switch to **Snapshot** for the saved configuration. Open a build run event to see the outcome recorded at that point. **View operation** opens the matching run in place while it remains available to you.
 
 Run statuses:
 
@@ -424,7 +426,7 @@ Run statuses:
 - `Cancelled`: a user cancelled the run.
 - `Interrupted`: Citadel stopped or lost the active execution session.
 
-The sheet follows **Queue → Prepare → Build → Publish**. Local builds skip
+During a build, the progress sheet follows **Queue → Prepare → Build → Publish**. Local builds skip
 **Publish**. For registry builds, the sheet highlights **Publish** when Docker
 reports a push. A BuildKit step counter applies to one Dockerfile stage.
 Several stages can run in parallel. Use the final run status to confirm success.
@@ -477,6 +479,9 @@ Citadel also uses the existing cleanup job to remove old terminal build runs. By
 CITADEL_BUILDS_RUN_CLEANUP_ENABLED
 CITADEL_BUILDS_RUN_RETENTION_DAYS
 ```
+
+Both retention limits keep a build and its logs while the workflow that started it is active.
+After the workflow finishes, the build is eligible for normal cleanup.
 
 Retention does not delete:
 

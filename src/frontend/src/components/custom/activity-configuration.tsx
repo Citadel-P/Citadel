@@ -10,15 +10,17 @@ export function ActivityConfigurationView({
   title,
   children,
   comparing,
+  changesTitle = 'Changes since previous deployment',
   onChange,
 }: {
   title: string;
   children: ReactNode;
   comparing: boolean;
+  changesTitle?: string;
   onChange?: (comparing: boolean) => void;
 }) {
   if (!onChange) return children;
-  const heading = comparing ? 'Changes since previous deployment' : title;
+  const heading = comparing ? changesTitle : title;
   return (
     <TabActionsScope>
       <div role="group" aria-label={heading} className="flex min-w-0 flex-col gap-2">
@@ -57,6 +59,7 @@ const groups = {
   dashboard: { Widgets: ['widgets'] },
   build: {
     Source: ['gitRepositoryId', 'branch', 'contextPath', 'dockerfilePath', 'target'],
+    Runner: ['builderKind', 'platformId', 'buildAgentPoolId', 'timeoutSeconds'],
     Image: ['imageRepository', 'tagTemplates', 'registryId', 'pushToRegistry'],
     'Build secrets': ['buildSecrets'],
   },
@@ -142,9 +145,9 @@ type Props = {
 };
 
 export function ActivityConfiguration({ kind, title, value, previous, applied }: Props) {
-  const [changes, setChanges] = useState(false);
+  const [changes, setChanges] = useState(!applied);
   const [selected, setSelected] = useState(kind === 'stack' ? 'compose.yml' : '');
-  const comparing = previous != null && (!applied || changes);
+  const comparing = previous != null && changes;
   const { current, before, names, changed } = useMemo(() => {
     const current = sections(kind, value);
     const before = comparing ? sections(kind, previous) : {};
@@ -164,10 +167,14 @@ export function ActivityConfiguration({ kind, title, value, previous, applied }:
   const active = names.includes(selected) ? selected : (changed[0] ?? names[0]);
   const text = typeof (current[active] ?? before[active]) === 'string';
   const language = active === 'Arguments' ? 'json' : active === 'script.ts' ? 'typescript' : 'yaml';
-  const viewMode = applied && previous != null;
+  const viewMode = (applied || kind === 'build') && previous != null;
   return (
     <div className="min-w-0 text-foreground">
-      <ActivityConfigurationView title={title} comparing={comparing} onChange={viewMode ? setChanges : undefined}>
+      <ActivityConfigurationView
+        title={title}
+        changesTitle={kind === 'build' ? 'Configuration changes' : undefined}
+        comparing={comparing}
+        onChange={viewMode ? setChanges : undefined}>
         {names.length > 1 && (
           <WorkloadFileTabs
             tabs={names.map((name) => ({

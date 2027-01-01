@@ -14,11 +14,21 @@ import { BuildsTable } from '../table';
 import { FakeRealtimeConnection } from '@/test/fakes/realtime';
 
 vi.mock('@/components/custom/log-viewer', () => ({
-  LogViewer: ({ logs }: { logs: unknown }) => <pre>{JSON.stringify(logs)}</pre>,
+  LogViewer: ({ logs, renderToolbar }: import('@/components/custom/log-viewer').LogViewerProps) => (
+    <>
+      {renderToolbar?.(null)}
+      <pre>{JSON.stringify(logs)}</pre>
+    </>
+  ),
 }));
 
 const projectId = '00000000-0000-0000-0000-000000000201';
 const runId = '00000000-0000-0000-0000-000000000202';
+
+const applyProject = {
+  id: projectId,
+  capabilities: { canRead: true, canApply: true, canExecute: false },
+} as AuthorizedProject;
 
 describe('BuildRunsTab', () => {
   it('shows and advances a webhook run without reloading the run list', async () => {
@@ -84,22 +94,19 @@ describe('BuildRunsTab', () => {
     server.use(
       http.get('http://localhost/api/v1/buildRuns', () => HttpResponse.json({ runs: [run] })),
       http.get(`http://localhost/api/v1/buildRuns/${runId}`, () => HttpResponse.json(run)),
-      http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, () => HttpResponse.json({ logs: [] })),
+      http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, () => HttpResponse.json({ runId, logs: [] })),
     );
     const fake = new FakeRealtimeConnection();
-    renderCitadel(
-      <BuildRunsTab resource={{ id: projectId, capabilities: { canExecute: true } } as AuthorizedProject} />,
-      {
-        route: `/builds/edit/${projectId}?runId=${runId}#runs`,
-        groups: {
-          connectionFactory: () => fake.asRealtimeConnection(),
-          startConnection: (connection) => connection.start(),
-        },
+    renderCitadel(<BuildRunsTab resource={applyProject} />, {
+      route: `/builds/edit/${projectId}?runId=${runId}#runs`,
+      groups: {
+        connectionFactory: () => fake.asRealtimeConnection(),
+        startConnection: (connection) => connection.start(),
       },
-    );
+    });
     const sheet = await screen.findByRole('dialog');
     expect(sheet).toHaveClass('top-0');
-    expect(await within(sheet).findByText('Application image run')).toBeVisible();
+    expect(await within(sheet).findByRole('heading', { name: 'Application image' })).toBeVisible();
     expect(within(sheet).getByText(String(label))).toBeVisible();
     expect(within(sheet).getByRole('button', { name: 'Cancel' })).toBeEnabled();
     expect(within(sheet).getByText('Application source')).toBeVisible();
@@ -134,6 +141,7 @@ it.each([false, true])(
       http.get(`http://localhost/api/v1/buildRuns/${runId}`, () => HttpResponse.json(run)),
       http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, () =>
         HttpResponse.json({
+          runId,
           logs: [
             { id: 'line', buildRunId: runId, createdAt: run.queuedAt, stream: 'stdout', message: 'Reading Dockerfile' },
           ],
@@ -161,7 +169,7 @@ it.each([false, true])(
 
 it('renders the build list when a queued run has no platform snapshot', async () => {
   const project = {
-    capabilities: { canRead: true, canWrite: true, canExecute: true },
+    capabilities: { canApply: true, canRead: true, canWrite: true, canExecute: true },
     id: projectId,
     name: 'New build',
     normalizedName: 'new-build',
@@ -199,6 +207,65 @@ it('renders the build list when a queued run has no platform snapshot', async ()
   expect(await screen.findByText('platform-fallback')).toBeVisible();
 });
 
+it('shows source, image tags and duration with expandable details for a completed run', async () => {
+  const run = {
+    id: runId,
+    buildProjectId: projectId,
+    projectNameSnapshot: 'Builder',
+    status: 'Succeeded',
+    trigger: 'Manual',
+    branch: 'main',
+    resolvedCommitSha: 'abcdef1234567890',
+    gitRepositoryNameSnapshot: 'app',
+    dockerfilePath: 'src/Dockerfile',
+    contextPath: 'src',
+    imageDigest: 'sha256:example',
+    exitCode: 0,
+    queuedAt: '2026-10-04T11:59:58Z',
+    startedAt: '2026-10-04T12:00:00Z',
+    completedAt: '2026-10-04T12:00:05Z',
+    imageReferences: ['example/app:main', 'example/app:latest'],
+  };
+  server.use(
+    http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
+    http.get('http://localhost/api/v1/profile', () => HttpResponse.json({ authorization: { isAdministrator: false } })),
+    http.get('http://localhost/api/v1/buildRuns', () => HttpResponse.json({ runs: [run] })),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}`, () => HttpResponse.json(run)),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, () =>
+      HttpResponse.json({
+        runId,
+        logs: [{ id: 'one', buildRunId: runId, message: 'Done', stream: 'stdout', createdAt: run.completedAt }],
+      }),
+    ),
+  );
+  const fake = new FakeRealtimeConnection();
+  const { user } = renderCitadel(<BuildRunsTab resource={applyProject} />, {
+    groups: {
+      connectionFactory: () => fake.asRealtimeConnection(),
+      startConnection: (connection) => connection.start(),
+    },
+  });
+  expect(await screen.findByText('main')).toBeVisible();
+  expect(screen.getByText('abcdef123456')).toBeVisible();
+  expect(screen.getByText('example/app:main')).toBeVisible();
+  expect(screen.getByText('+1')).toBeVisible();
+  expect(screen.getByText('5s')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'View logs' }));
+  const sheet = within(await screen.findByRole('dialog', { name: 'Builder' }));
+  expect(sheet.getByRole('button', { name: 'Copy run link' })).toBeVisible();
+  expect(sheet.queryByRole('navigation', { name: 'Build stages' })).toBeNull();
+  expect(await sheet.findByText(/Done/)).toBeVisible();
+  expect(sheet.getByRole('button', { name: 'Copy logs' })).toBeEnabled();
+  expect(sheet.getByRole('button', { name: 'Download logs' })).toBeEnabled();
+  expect(sheet.getByText('sha256:example')).not.toBeVisible();
+  await user.click(sheet.getByText('Build details'));
+  expect(sheet.getByText('sha256:example')).toBeVisible();
+  expect(sheet.getByText('example/app:latest')).toBeVisible();
+  expect(sheet.getByText('src/Dockerfile')).toBeVisible();
+  act(() => fake.emit('BuildRunInfoUpdated', { id: runId }, 'delete', `build-run:${runId}`));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
 it('streams build logs without fetching them on status changes and catches up after reconnect', async () => {
   const run = {
     id: runId,
@@ -210,7 +277,7 @@ it('streams build logs without fetching them on status changes and catches up af
     imageReferences: [],
   };
   let savedLogs: unknown[] = [];
-  const readLogs = vi.fn(() => HttpResponse.json({ logs: savedLogs }));
+  const readLogs = vi.fn(() => HttpResponse.json({ runId, logs: savedLogs }));
   server.use(
     http.get('http://localhost/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get('http://localhost/api/v1/buildRuns', () => HttpResponse.json({ runs: [run] })),
@@ -290,20 +357,17 @@ it('waits for a build outcome after cancellation is accepted and allows completi
     http.get('http://localhost/api/v1/profile', () => HttpResponse.json({ authorization: { isAdministrator: false } })),
     http.get('http://localhost/api/v1/buildRuns', () => HttpResponse.json({ runs: [run] })),
     http.get(`http://localhost/api/v1/buildRuns/${runId}`, () => HttpResponse.json(run)),
-    http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, () => HttpResponse.json({ logs: [] })),
+    http.get(`http://localhost/api/v1/buildRuns/${runId}/logs`, () => HttpResponse.json({ runId, logs: [] })),
     http.post(`http://localhost/api/v1/buildRuns/${runId}/cancel`, cancel),
   );
   const fake = new FakeRealtimeConnection();
-  const { user } = renderCitadel(
-    <BuildRunsTab resource={{ id: projectId, capabilities: { canExecute: true } } as AuthorizedProject} />,
-    {
-      route: `/builds/edit/${projectId}?runId=${runId}#runs`,
-      groups: {
-        connectionFactory: () => fake.asRealtimeConnection(),
-        startConnection: (connection) => connection.start(),
-      },
+  const { user } = renderCitadel(<BuildRunsTab resource={applyProject} />, {
+    route: `/builds/edit/${projectId}?runId=${runId}#runs`,
+    groups: {
+      connectionFactory: () => fake.asRealtimeConnection(),
+      startConnection: (connection) => connection.start(),
     },
-  );
+  });
   const sheet = within(await screen.findByRole('dialog'));
   const cancelButton = await sheet.findByRole('button', { name: 'Cancel' });
   const stages = sheet.getByRole('navigation', { name: 'Build stages' });
@@ -332,7 +396,7 @@ it('waits for a build outcome after cancellation is accepted and allows completi
 });
 
 it('does not open or subscribe to logs from another project through a deep link', async () => {
-  const logs = vi.fn(() => HttpResponse.json({ logs: [] }));
+  const logs = vi.fn(() => HttpResponse.json({ runId, logs: [] }));
   server.use(
     http.get('http://localhost/api/v1/buildRuns', () => HttpResponse.json({ runs: [] })),
     http.get(`http://localhost/api/v1/buildRuns/${runId}`, () =>
@@ -377,16 +441,13 @@ it('keeps a completed build when the older history request finishes late', async
   queryClient.setQueryData(['listBuildRuns', { query: { projectId, limit: 50 } }], {
     data: { runs: [run, { ...run, id: 'expired', trigger: 'Manual' }] },
   });
-  renderCitadel(
-    <BuildRunsTab resource={{ id: projectId, capabilities: { canExecute: true } } as AuthorizedProject} />,
-    {
-      queryClient,
-      groups: {
-        connectionFactory: () => fake.asRealtimeConnection(),
-        startConnection: (connection) => connection.start(),
-      },
+  renderCitadel(<BuildRunsTab resource={applyProject} />, {
+    queryClient,
+    groups: {
+      connectionFactory: () => fake.asRealtimeConnection(),
+      startConnection: (connection) => connection.start(),
     },
-  );
+  });
   await waitFor(() => expect(list).toHaveBeenCalled());
   await waitFor(() => expect(fake.invoke).toHaveBeenCalledWith('JoinGroup', `build-runs:${projectId}`));
   expect(screen.getByText('Manual')).toBeVisible();

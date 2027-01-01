@@ -1,3 +1,4 @@
+import { WorkflowMembership } from '@/features/workflows/definitions';
 import { activitiesTab, configTab, resourceActions, resourceTags } from '@/components/custom/resource-form-parts';
 import { History } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -46,6 +47,7 @@ export const BuildFormComponents: RequiredFormComponents<BuildFormResource> = {
         </AlertMessage>
       );
     },
+    TabActions: ({ resource }) => <WorkflowMembership buildProjectId={resource.id} />,
     Tabs: [
       configTab(BuildForm),
       {

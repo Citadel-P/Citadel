@@ -7,16 +7,21 @@ import { TabActions } from './tab-actions';
 import { WorkflowRunActivity } from '@/features/workflows/run-activity';
 import { EmptyValue } from '@/features/tags/components';
 import { useProfileDateTimeFormatter } from '@/lib/use-profile-date-time';
+import { formatRunDuration } from '@/lib/date-time';
 import { Timestamp } from '@/components/custom/timestamp';
 import { OperationScope, Operations } from '@/lib/operations';
 import { lazy, Suspense, memo, ReactNode, useContext, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import {
+  Activity,
   ArrowRight,
   Calendar,
   Check,
   CheckCheck,
   Clock,
+  Fingerprint,
+  SquareTerminal,
+  Zap,
   GitBranch,
   GitCommitHorizontal,
   KeyRound,
@@ -69,7 +74,7 @@ import {
   SwarmServiceProgressItem,
   NodeAgentProgress,
 } from '@/api/generated/api.types';
-import { cn, formatActivityEvent, formatActivityTitle } from '@/lib/utils';
+import { formatActivityEvent, formatActivityTitle } from '@/lib/utils';
 import Loader from '../ui/loader';
 import { MonacoDiff, MonacoEditor } from '@/lib/monaco';
 import { Button } from '@/components/ui/button';
@@ -87,7 +92,7 @@ import { FindingList } from './finding-list';
 import { PolicyFindings } from './policy-findings';
 import { DockerTaskProgress, type DockerOperation } from './docker-task-progress';
 import { BackupRunSheet } from './backup-run-sheet';
-import { OperationHeader } from './operation-header';
+import { OperationHeader, OperationSheetFrame, OperationMetadata, OperationField } from './operation-header';
 import { SheetLinkActions, WorkflowRunAnchor } from './sheet-link-actions';
 import { OperationOutput, TaskLogs } from './task-progress';
 
@@ -228,29 +233,38 @@ function TaskStreamLayout({ title, refName, kind, state, platformName, stages, a
   );
 }
 
-export function ActivityOperation({ activityId, inSheet = false }: { activityId: string; inSheet?: boolean }) {
+type OperationReference = { activityId: string; buildRun?: { id: string; projectId: string } };
+
+export function ActivityOperation({ inSheet = false, ...reference }: OperationReference & { inSheet?: boolean }) {
   const inspect = useContext(Operations)?.inspect;
   const scope = useContext(OperationScope);
-  if (!inspect || scope || !activityId) return null;
-  return <LinkedOperation activityId={activityId} inSheet={inSheet} inspect={inspect} />;
+  if (!inspect || scope || !reference.activityId) return null;
+  return <LinkedOperation {...reference} inSheet={inSheet} inspect={inspect} />;
 }
 
 function LinkedOperation({
   activityId,
+  buildRun,
   inSheet,
   inspect,
-}: {
-  activityId: string;
+}: OperationReference & {
   inSheet: boolean;
   inspect: (item: import('@/api/generated/api.types').OperationHistoryItem) => void;
 }) {
   const { data, error } = useRead(
     'listOperations',
-    { query: { activityId, pageSize: 1 } },
+    // A build run has several activity events. Its operation is keyed by the run ID.
+    { query: buildRun ? { id: buildRun.id, pageSize: 1 } : { activityId, pageSize: 1 } },
     { retry: false, gcTime: 0, meta: { suppressErrorToast: true } },
   );
   const item = data?.data.items[0];
-  if (error || !item || item.activityId !== activityId) return null;
+  if (error || !item) return null;
+  if (
+    buildRun
+      ? item.kind !== 'Build' || item.id !== buildRun.id || item.resourceId !== buildRun.projectId
+      : item.activityId !== activityId
+  )
+    return null;
   const button = (
     <Button
       type="button"
@@ -299,6 +313,13 @@ export function TaskActivityLayout({ activityId }: { activityId: string }) {
           eventLabel="activity">
           {['StackApplied', 'StackRollback', 'DeploymentApplied'].includes(activity.eventType) && (
             <ActivityOperation activityId={activity.id} inSheet />
+          )}
+          {info.$type.startsWith('BuildRun') && 'runId' in info && activity.resourceId && (
+            <ActivityOperation
+              activityId={activity.id}
+              buildRun={{ id: info.runId, projectId: activity.resourceId }}
+              inSheet
+            />
           )}
           {workflowRun && (
             <SheetClose asChild>
@@ -1032,7 +1053,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
   ),
 
   BuildUpdated: (info) => (
-    <ActivityConfiguration kind="build" previous={info.oldBuild} value={info.newBuild} title="Configuration changes" />
+    <ActivityConfiguration kind="build" previous={info.oldBuild} value={info.newBuild} title="Saved configuration" />
   ),
 
   BuildRenamed: (info) => renderRename('Build', info),
@@ -1045,7 +1066,7 @@ const activityInfoRenderers: ActivityInfoRendererMap = {
 
   BuildRunSucceeded: (info) => <BuildRunActivityDetails info={info} status="Succeeded" />,
 
-  BuildRunFailed: (info) => <BuildRunActivityDetails info={info} status="Failed" />,
+  BuildRunFailed: (info) => <BuildRunActivityDetails info={info} status={info.status} />,
 
   BuildRunTimedOut: (info) => <BuildRunActivityDetails info={info} status="Timed out" />,
 
@@ -1394,18 +1415,52 @@ function ScriptRunDetails({ info, status }: { info: any; status: string }) {
   return <KeyValueBlock label="Run details" value={details} />;
 }
 
-function BuildRunActivityDetails({ info, status }: { info: any; status: string }) {
-  const details = [
-    `Status: ${status}`,
-    `Run ID: ${info.runId}`,
-    `Trigger: ${info.trigger}`,
-    info.exitCode !== undefined && info.exitCode !== null ? `Exit code: ${info.exitCode}` : null,
-    info.durationMs !== undefined && info.durationMs !== null ? `Duration: ${formatDurationMs(info.durationMs)}` : null,
-    info.imageDigest ? `Image digest: ${info.imageDigest}` : null,
-    info.errorMessage ? `Error: ${info.errorMessage}` : null,
-  ].filter(Boolean) as string[];
-
-  return <KeyValueBlock label="Run details" value={details} />;
+function BuildRunActivityDetails({
+  info,
+  status,
+}: {
+  info: InfoOf<
+    | 'BuildRunQueued'
+    | 'BuildRunStarted'
+    | 'BuildRunSucceeded'
+    | 'BuildRunFailed'
+    | 'BuildRunTimedOut'
+    | 'BuildRunCancelled'
+  >;
+  status: string;
+}) {
+  return (
+    <div className="space-y-4">
+      {'errorMessage' in info && info.errorMessage && (
+        <AlertMessage type="error" defaultExpanded className="whitespace-pre-wrap wrap-anywhere">
+          {info.errorMessage}
+        </AlertMessage>
+      )}
+      <OperationMetadata>
+        <OperationField icon={Activity} label="Status">
+          <StateBadge kind="run" value={status === 'Started' ? 'Running' : status} label={status} />
+        </OperationField>
+        <OperationField icon={Zap} label="Trigger">
+          {info.trigger}
+        </OperationField>
+        {'durationMs' in info && info.durationMs != null && (
+          <OperationField icon={Clock} label="Duration">
+            {formatRunDuration(info.durationMs)}
+          </OperationField>
+        )}
+        {'exitCode' in info && info.exitCode != null && (
+          <OperationField icon={SquareTerminal} label="Exit code">
+            {info.exitCode}
+          </OperationField>
+        )}
+        {'imageDigest' in info && info.imageDigest && (
+          <OperationField icon={Fingerprint} label="Image digest">
+            <code className="text-xs">{info.imageDigest}</code>
+          </OperationField>
+        )}
+      </OperationMetadata>
+    </div>
+  );
 }
 
 function formatDurationMs(value: unknown) {
@@ -2276,44 +2331,23 @@ function SelectedOperationSheet({ children }: { children: ReactNode }) {
   const [showActivity, setShowActivity] = useState(false);
   const side = operation.inspecting || showActivity ? 'top' : 'bottom';
   return (
-    <Sheet
-      open
-      onOpenChange={(open) => {
-        if (!open) operation.close();
-      }}>
-      <SheetContent
-        onOpenAutoFocus={(event) => {
-          // Keep the first log action's tooltip from intercepting Escape.
-          event.preventDefault();
-          if (event.target instanceof HTMLElement) event.target.focus();
-        }}
-        onEscapeKeyDown={(event) => {
-          if (event.target instanceof Element && event.target.closest('[data-slot="log-search"]'))
-            event.preventDefault();
-        }}
-        onMinimize={operation.minimize}
-        side={side}
-        className={cn(
-          'outline-none mx-auto max-h-[90dvh] w-300 max-w-full overflow-y-auto motion-reduce:animate-none',
-          side === 'top' ? 'rounded-b-md' : 'rounded-t-md',
-        )}>
-        {showActivity && operation.activityId ? (
-          <>
-            <div className="pl-4 pt-3">
-              <Button size="sm" variant="outline" onClick={() => setShowActivity(false)}>
-                Back to logs
-              </Button>
-            </div>
-            <TaskActivityLayout activityId={operation.activityId} />
-          </>
-        ) : (
-          <OperationScope.Provider
-            value={{ ...operation, viewActivity: operation.activityId ? () => setShowActivity(true) : undefined }}>
-            {children}
-          </OperationScope.Provider>
-        )}
-      </SheetContent>
-    </Sheet>
+    <OperationSheetFrame onClose={operation.close} onMinimize={operation.minimize} side={side}>
+      {showActivity && operation.activityId ? (
+        <>
+          <div className="pl-4 pt-3">
+            <Button size="sm" variant="outline" onClick={() => setShowActivity(false)}>
+              Back to logs
+            </Button>
+          </div>
+          <TaskActivityLayout activityId={operation.activityId} />
+        </>
+      ) : (
+        <OperationScope.Provider
+          value={{ ...operation, viewActivity: operation.activityId ? () => setShowActivity(true) : undefined }}>
+          {children}
+        </OperationScope.Provider>
+      )}
+    </OperationSheetFrame>
   );
 }
 

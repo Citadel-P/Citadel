@@ -1,6 +1,6 @@
-import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, TriangleAlert } from 'lucide-react';
-import { parameterError, parameterLimit, type Parameter } from '../contract';
+import { isDraftInput, parameterError, parameterLimit, type Parameter } from '../contract';
 import { ParameterValue } from '@/components/custom/parameter-value';
 import { parameterValueError, parameterTypes, initialValue, typeLabel } from '@/lib/parameters';
 import { FieldInput, FieldSelect } from '@/components/custom/form-builder';
@@ -17,13 +17,15 @@ function readDefaults(json?: string | null): Record<string, unknown> | undefined
   }
 }
 
+type InputPatch = { inputs?: Parameter[]; autoInputs?: boolean; defaultArgsJson?: string };
+
 export type InputSettings = {
   inputs: Parameter[];
   autoInputs: boolean;
   defaultArgsJson?: string | null;
   disabled?: boolean;
   defaultIssue?: string | null;
-  onChange: (patch: { inputs: Parameter[]; autoInputs?: boolean } | { defaultArgsJson: string }) => void;
+  onChange: (patch: InputPatch) => void;
 };
 
 export function Parameters({
@@ -44,6 +46,10 @@ export function Parameters({
   goTo: (line: number) => void;
 }) {
   const [editing, setEditing] = useState<number>();
+  // Monaco undo restores text only. Keep removed settings in memory for
+  // this edit session, outside the active contract and persisted draft.
+  const removed = useRef(new Map<string, { row: Parameter; index: number; value: unknown }>());
+  const previousJson = useRef<string | null | undefined>(undefined);
   const defaults = useMemo(() => readDefaults(defaultArgsJson), [defaultArgsJson]);
   const issue = parameterError(inputs);
   const error = issue ?? defaultIssue;
@@ -63,6 +69,9 @@ export function Parameters({
   }
   function detectedRow(name: string, previous?: Parameter): Parameter {
     const suggested = hint(name);
+    if (previous?.inferred === 'saved') {
+      return suggested && suggested !== previous.type ? { ...previous, type: suggested } : previous;
+    }
     // Keep an existing default-based choice stable while editing JSON.
     // Revisit a code-based choice when its type evidence disappears.
     if (!suggested && previous?.inferred === 'default') return previous;
@@ -71,20 +80,48 @@ export function Parameters({
     const inferred = suggested || !type ? 'code' : 'default';
     return previous?.inferred === inferred && previous.type === type ? previous : { name, type, inferred };
   }
-  function detectedRows() {
-    const rows = inputs.flatMap((row) => {
+  function sync(force = false) {
+    if (disabled || !canInfer || overLimit) return;
+    if (!force && !autoInputs && !removed.current.size && !inputs.some(isDraftInput)) return;
+    const nextDefaults = { ...defaults };
+    const next = inputs.flatMap((row, index) => {
       if (!row.inferred) return [row];
-      if (!locations.has(row.name)) return [];
-      return [detectedRow(row.name, row)];
+      if (locations.has(row.name)) return [detectedRow(row.name, row)];
+      if (row.inferred === 'saved' && !autoInputs && !force) return [row];
+      removed.current.set(row.name, { row, index, value: defaults?.[row.name] });
+      delete nextDefaults[row.name];
+      return [];
     });
-    for (const name of available) rows.push(detectedRow(name));
-    return rows;
+    // Restore in declaration order even when the code references them in a different order.
+    const returning = [...removed.current.values()].filter(({ row }) => available.includes(row.name));
+    for (const { row, index, value } of returning.sort((a, b) => a.index - b.index)) {
+      next.splice(index, 0, detectedRow(row.name, row));
+      if (value !== undefined && !Object.hasOwn(nextDefaults, row.name)) nextDefaults[row.name] = value;
+      removed.current.delete(row.name);
+    }
+    if (autoInputs || force) {
+      for (const name of available) {
+        if (!next.some((row) => row.name === name)) next.push(detectedRow(name));
+      }
+    }
+    while (removed.current.size > parameterLimit) removed.current.delete(removed.current.keys().next().value!);
+    if (!force && next.length === inputs.length && next.every((row, i) => row === inputs[i])) return;
+    const patch: InputPatch = { inputs: next };
+    if (force) patch.autoInputs = true;
+    if (defaults && JSON.stringify(nextDefaults) !== JSON.stringify(defaults)) {
+      const previous = readDefaults(previousJson.current);
+      patch.defaultArgsJson =
+        previous &&
+        previousJson.current &&
+        Object.keys(previous).length === Object.keys(nextDefaults).length &&
+        Object.keys(previous).every((key) => JSON.stringify(previous[key]) === JSON.stringify(nextDefaults[key]))
+          ? previousJson.current
+          : JSON.stringify(nextDefaults, null, 2);
+      previousJson.current = defaultArgsJson;
+    }
+    onChange(patch);
   }
-  const syncInputs = useEffectEvent(() => {
-    if (!autoInputs || disabled || !canInfer || !defaults || overLimit) return;
-    const next = detectedRows();
-    if (next.length !== inputs.length || next.some((row, i) => row !== inputs[i])) onChange({ inputs: next });
-  });
+  const syncInputs = useEffectEvent(() => sync());
   useEffect(() => {
     syncInputs();
   }, [autoInputs, disabled, canInfer, locations, hints, defaults, inputs]);
@@ -94,6 +131,26 @@ export function Parameters({
   });
   function add(name: string) {
     onChange({ inputs: [...inputs, { name, type: initialType(name) }] });
+  }
+  function removeInputs(selection: number | 'detected') {
+    const next = inputs.filter((row, i) => (selection === 'detected' ? !isDraftInput(row) : i !== selection));
+    const patch: InputPatch = { inputs: next };
+    if (selection === 'detected' || locations.has(inputs[selection].name)) {
+      patch.autoInputs = false;
+      removed.current.clear();
+      previousJson.current = undefined;
+    }
+    // Switching to free-form JSON keeps the values. Deleting a declaration
+    // removes its default unless another row still owns it.
+    if (defaults && (selection !== 'detected' || next.length)) {
+      const remaining = { ...defaults };
+      for (const { name } of inputs) {
+        if (!next.some((row) => row.name === name)) delete remaining[name];
+      }
+      if (Object.keys(remaining).length !== Object.keys(defaults).length)
+        patch.defaultArgsJson = JSON.stringify(remaining, null, 2);
+    }
+    onChange(patch);
   }
   function change(index: number, patch: Partial<Parameter>) {
     onChange({ inputs: inputs.map((row, i) => (i === index ? { name: row.name, type: row.type, ...patch } : row)) });
@@ -146,6 +203,9 @@ export function Parameters({
                   />
                 </div>
               )}
+              {name && !lines.length && canInfer && !isDraftInput(inputs[i]) && (
+                <StateBadge tone="neutral" value="Unused" />
+              )}
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {suggestions.includes(inputs[i]) && (
                   <span className="text-muted-foreground">Suggested {typeLabel(hint(name))}</span>
@@ -194,7 +254,7 @@ export function Parameters({
                   variant="ghost"
                   size="icon-sm"
                   disabled={disabled}
-                  onClick={() => onChange({ inputs: inputs.filter((_, n) => n !== i), autoInputs: false })}>
+                  onClick={() => removeInputs(i)}>
                   <Trash2 className="size-3.5 text-muted-foreground" />
                 </Button>
               </div>
@@ -257,18 +317,18 @@ export function Parameters({
               variant="outline"
               size="xs"
               disabled={disabled || !canInfer || overLimit}
-              onClick={() => onChange({ inputs: detectedRows(), autoInputs: true })}>
+              onClick={() => sync(true)}>
               Use detected inputs
             </Button>
           )}
-          {inputs.some((row) => row.inferred) && (
+          {inputs.some(isDraftInput) && (
             <Button
               type="button"
               variant="outline"
               size="xs"
               disabled={disabled}
-              onClick={() => onChange({ inputs: inputs.filter((row) => !row.inferred), autoInputs: false })}>
-              {inputs.every((row) => row.inferred) ? 'Use free-form JSON' : 'Remove detected inputs'}
+              onClick={() => removeInputs('detected')}>
+              {inputs.every(isDraftInput) ? 'Use free-form JSON' : 'Remove detected inputs'}
             </Button>
           )}
           <Button

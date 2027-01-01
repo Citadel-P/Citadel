@@ -44,6 +44,7 @@ function Start() {
     <>
       <input aria-label="Draft description" />
       <WorkflowRunAnchor runId={platformId}>Past run</WorkflowRunAnchor>
+      <button onClick={() => tracker!.track('build', id.slice(5), platformId)}>Start build</button>
       <button onClick={() => tracker!.track('workflow', platformId, platformId)}>Start workflow</button>
       <button
         onClick={() =>
@@ -609,6 +610,35 @@ it('loads minimized Script summaries without fetching logs', async () => {
   expect(detail.getByRole('button', { name: 'Minimize operation' })).toBeVisible();
 });
 
+it('opens live Build progress without loading the project run list', async () => {
+  const runId = id.slice(5);
+  const list = vi.fn(() => HttpResponse.json({ runs: [] }));
+  server.use(
+    http.get(api + '/buildRuns', list),
+    http.get(api + '/buildRuns/:id', () =>
+      HttpResponse.json({
+        id: runId,
+        buildProjectId: platformId,
+        projectNameSnapshot: 'Builder',
+        status: 'Running',
+        trigger: 'Manual',
+        queuedAt: receipt.startedAt,
+      }),
+    ),
+    http.get(api + '/buildProjects/:id', () => HttpResponse.json({ id: platformId, capabilities: { canApply: true } })),
+    http.get(api + '/buildRuns/:id/logs', () => HttpResponse.json({ runId, logs: [] })),
+  );
+  const { user } = renderPanel(() => new FakeRealtimeConnection());
+  await user.click(screen.getByRole('button', { name: 'Start build' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Builder' });
+  expect(dialog).toHaveClass('bottom-0');
+  const sheet = within(dialog);
+  expect(await sheet.findByRole('button', { name: 'Cancel' })).toBeEnabled();
+  expect(sheet.getByRole('navigation', { name: 'Build stages' })).toBeVisible();
+  expect(sheet.getByRole('button', { name: 'Minimize operation' })).toBeVisible();
+  expect(list).not.toHaveBeenCalled();
+});
+
 it('follows a Build log with the same inspector and respects execution capabilities', async () => {
   const runId = id.slice(5);
   saveRows(actor, [{ ...row, kind: 'build', id: runId, ownerId: platformId }]);
@@ -624,7 +654,7 @@ it('follows a Build log with the same inspector and respects execution capabilit
   server.use(
     http.get(api + '/buildRuns/:id', () => HttpResponse.json(run)),
     http.get(api + '/buildProjects/:id', () =>
-      HttpResponse.json({ id: platformId, capabilities: { canExecute: false } }),
+      HttpResponse.json({ id: platformId, capabilities: { canExecute: true, canApply: false } }),
     ),
     http.get(api + '/buildRuns/:id/logs', () => HttpResponse.json({ runId, logs: [] })),
   );

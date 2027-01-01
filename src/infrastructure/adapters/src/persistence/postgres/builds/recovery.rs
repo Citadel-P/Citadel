@@ -32,7 +32,7 @@ pub(crate) async fn recover_with_mode(
             .map_err(storage)?;
         sqlx::query("UPDATE buildruns SET errorcode='build.cleanup_pending',errormessage='Build interrupted. Executor capacity remains reserved until cleanup is verified.' WHERE id=$1 AND EXISTS(SELECT 1 FROM buildexecutorreservations WHERE runid=$1)")
             .bind(id).execute(&mut **tx).await.map_err(storage)?;
-        record_run_activity(tx, id).await?;
+        record_run_transition(tx, id).await?;
         sqlx::query("UPDATE buildprojects SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2").bind(project).bind(id).execute(&mut **tx).await.map_err(storage)?;
     }
     Ok(changed)

@@ -211,6 +211,119 @@ describe('ScriptForm licensing', () => {
     expect(mocks.mutate.mock.calls[0][0].data.contract).toEqual({ inputs: {} });
   });
 
+  it('removes only the deleted declaration’s default, including the last unused input', async () => {
+    const resource = {
+      ...script,
+      contract: { inputs: { unknown: 'string', count: 'number' }, outputs: {} },
+      defaultArgsJson: '{"unknown":"stale","count":0}',
+    };
+    const { user } = renderCitadel(<ScriptForm mode="edit" resource={resource} />);
+    const defaults = screen.getByRole('textbox', { name: 'args.json' });
+    await user.click(screen.getByRole('button', { name: 'Remove input 1' }));
+    expect(defaults).toHaveValue(JSON.stringify({ count: 0 }, null, 2));
+    expect(screen.getByRole('spinbutton', { name: 'count default' })).toHaveValue(0);
+    await user.click(screen.getByRole('button', { name: 'Remove input 1' }));
+    expect(defaults).toHaveValue('{}');
+  });
+
+  it('clears saved references and their defaults, then restores them on undo without dirtying the form', async () => {
+    const resource = {
+      ...script,
+      code: 'const tag: string = args.tag; const n: number = args.count; run.setOutput("image", tag)',
+      contract: { inputs: { count: 'number', tag: 'string' }, outputs: { image: 'string' } },
+      analysis: {
+        inferredInputs: { tag: 'string', count: 'number' },
+        references: ['tag', 'count'].map((name) => ({ name, line: 1, column: 8, output: false })),
+        truncated: false,
+      },
+      defaultArgsJson: '{"count":0,"tag":"latest"}',
+    };
+    mocks.detect.mockResolvedValue({ data: { analysis: resource.analysis, outputs: resource.contract.outputs } });
+    renderCitadel(<ScriptForm mode="edit" resource={resource} />);
+    const edit = (value: string) =>
+      fireEvent.change(screen.getByRole('textbox', { name: 'script.mts' }), { target: { value } });
+    const save = () => screen.getAllByRole('button', { name: 'Save' })[0];
+    expect(save()).toBeDisabled();
+    edit('  ');
+    expect(screen.getByText('Inputs')).toHaveTextContent('Inputs0');
+    expect(screen.getByText('Outputs')).toHaveTextContent('Outputs0');
+    expect(screen.queryByText(/Review workflow inputs/)).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'args.json' })).toHaveValue('{}');
+    expect(save()).toBeDisabled();
+    edit(resource.code);
+    await waitFor(() => expect(screen.getByText('Inputs')).toHaveTextContent('Inputs2'), { timeout: 2500 });
+    expect(screen.getByText('Outputs')).toHaveTextContent('Outputs1');
+    expect(screen.getByRole('spinbutton', { name: 'count default' })).toHaveValue(0);
+    expect(screen.getByRole('textbox', { name: 'tag default' })).toHaveValue('latest');
+    expect(save()).toBeDisabled();
+  });
+
+  it('forgets removed draft defaults when the form is reset', async () => {
+    const code = 'const version: number = args.version;';
+    const resource = { ...script, contract: { inputs: { manual: 'string' }, outputs: {} } };
+    mocks.detect.mockResolvedValue({
+      data: {
+        outputs: {},
+        analysis: {
+          references: [{ name: 'version', line: 1, column: 30, output: false }],
+          inferredInputs: { version: 'number' },
+          truncated: false,
+        },
+      },
+    });
+    const { user } = renderCitadel(<ScriptForm mode="edit" resource={resource} />);
+    const edit = (name: string, value: string) =>
+      fireEvent.change(screen.getByRole('textbox', { name }), { target: { value } });
+    edit('args.json', '{"version":42}');
+    edit('script.mts', code);
+    expect(await screen.findByRole('spinbutton', { name: 'version default' }, { timeout: 2500 })).toHaveValue(42);
+    edit('script.mts', '');
+    expect(screen.getByText('Inputs')).toHaveTextContent('Inputs1');
+    await user.click(screen.getAllByRole('button', { name: 'Reset' })[0]);
+    edit('script.mts', code);
+    expect(await screen.findByRole('combobox', { name: 'version requirement' }, { timeout: 2500 })).toHaveTextContent(
+      'Required',
+    );
+  });
+
+  it('replaces previously inferred inputs and keeps explicit inputs separate from detected references', async () => {
+    const resource = {
+      ...script,
+      code: 'const count: number = args.count;',
+      contract: { inputs: { count: 'number', manual: 'string' }, outputs: {} },
+      analysis: {
+        inferredInputs: { count: 'number' },
+        references: [{ name: 'count', line: 1, column: 28, output: false }],
+        truncated: false,
+      },
+      defaultArgsJson: '{"count":0,"manual":"keep"}',
+    };
+    mocks.detect.mockResolvedValue({
+      data: {
+        outputs: {},
+        analysis: {
+          references: [{ name: 'ready', output: false, line: 1, column: 29 }],
+          inferredInputs: { ready: 'boolean' },
+          truncated: false,
+        },
+      },
+    });
+    const { user } = renderCitadel(<ScriptForm mode="edit" resource={resource} />);
+    const change = (value: string) =>
+      fireEvent.change(screen.getByRole('textbox', { name: 'script.mts' }), { target: { value } });
+    change('');
+    expect(screen.getByText('Inputs')).toHaveTextContent('Inputs1');
+    expect(screen.getByText('Unused')).toBeVisible();
+    change('const ready: boolean = args.ready;');
+    await screen.findByText('ready', {}, { timeout: 2500 });
+    expect(screen.getByRole('combobox', { name: 'input 2 type' })).toHaveTextContent('Boolean');
+    mocks.save.mockImplementationOnce((payload) => mocks.update(payload));
+    await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    const data = mocks.mutate.mock.calls[0][0].data;
+    expect(data.contract.inputs).toEqual({ manual: 'string', ready: 'boolean' });
+    expect(JSON.parse(data.defaultArgsJson)).toEqual({ manual: 'keep' });
+  });
+
   it('configures a detected input and edits its default through the same FormBuilder draft', async () => {
     const resource = {
       ...script,
@@ -386,6 +499,7 @@ describe('ScriptForm licensing', () => {
     const resource = {
       ...script,
       code: 'if (args.ready !== true) throw Error()',
+      defaultArgsJson: '{"ready":false}',
       analysis: {
         references: [{ name: 'ready', line: 1, column: 10, output: false }],
         inferredInputs: { ready: 'boolean' },
@@ -397,8 +511,40 @@ describe('ScriptForm licensing', () => {
     await user.click(screen.getByRole('button', { name: 'Use detected inputs' }));
     expect(screen.getByRole('combobox', { name: 'input 1 type' })).toHaveTextContent('Boolean');
     await user.click(screen.getByRole('button', { name: 'Use free-form JSON' }));
+    expect(screen.getByRole('textbox', { name: 'args.json' })).toHaveValue('{"ready":false}');
     expect(screen.queryByRole('combobox', { name: 'input 1 type' })).toBeNull();
     expect(mocks.detect).not.toHaveBeenCalled();
+  });
+
+  it('does not restore previously removed inputs after switching to free-form JSON', async () => {
+    const preview = (name: string) => ({
+      data: {
+        outputs: {},
+        analysis: {
+          references: [{ name, line: 1, column: 25, output: false }],
+          inferredInputs: { [name]: 'string' },
+          truncated: false,
+        },
+      },
+    });
+    mocks.detect
+      .mockResolvedValueOnce(preview('image'))
+      .mockResolvedValueOnce(preview('tag'))
+      .mockResolvedValue(preview('image'));
+    const { user } = renderCitadel(<ScriptForm mode="add" />);
+    const edit = (name: string) =>
+      fireEvent.change(screen.getByRole('textbox', { name: 'script.mts' }), {
+        target: { value: 'const v: string = args.' + name },
+      });
+    edit('image');
+    await screen.findByRole('combobox', { name: 'image requirement' }, { timeout: 2500 });
+    edit('tag');
+    await screen.findByRole('combobox', { name: 'tag requirement' }, { timeout: 2500 });
+    await user.click(screen.getByRole('button', { name: 'Use free-form JSON' }));
+    edit('image');
+    await screen.findByText('image', {}, { timeout: 2500 });
+    expect(screen.queryByRole('combobox', { name: 'input 1 type' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Use detected inputs' })).toBeEnabled();
   });
 
   it('keeps reference navigation available on a blocking preview error without reporting spurious removals', async () => {

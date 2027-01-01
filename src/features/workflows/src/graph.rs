@@ -140,6 +140,15 @@ impl Definition {
                 skipped_on_success |= 1 << i;
             }
             match self.nodes[i] {
+                Node::Build { .. } => {
+                    // A Build Project advances its version across queue, execution and cleanup.
+                    // Never guess a later pin from the live project.
+                    if self.nodes[..i].contains(&self.nodes[i]) {
+                        return Err(Invalid(
+                            "Choose a different Build Project for each Build step.",
+                        ));
+                    }
+                }
                 Node::Script { .. } | Node::StackAction { .. } | Node::Deployment { .. } => {
                     if self.nodes[..i]
                         .iter()

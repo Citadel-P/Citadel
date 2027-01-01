@@ -133,6 +133,58 @@ impl WorkflowRepository for PostgresWorkflows {
         })
     }
 
+    fn build_result(
+        &self,
+        actor: ActorId,
+        workflow: Uuid,
+        project: Uuid,
+        run: Uuid,
+    ) -> ResultOf<'_, Option<Completion>> {
+        Box::pin(async move {
+            let row = sqlx::query(
+                "SELECT status,completedat IS NOT NULL AS finished,
+                    coalesce(errorcode='build.cleanup' OR starts_with(errorcode,'build.cleanup_'), false) AS uncertain,
+                    imagereferences,imagedigest,resolvedcommitsha
+                FROM buildruns WHERE id=$1 AND buildprojectid=$2 AND triggeredbyactorid=$3
+                    AND trigger='Workflow' AND triggersourceid=$4
+                    AND EXISTS (SELECT FROM workflowstepclaims c WHERE c.runid=$4
+                        AND c.kind='Build' AND c.operationid=$1::uuid::text AND c.targetid=$2)",
+            )
+            .bind(run)
+            .bind(project)
+            .bind(actor.value())
+            .bind(workflow)
+            .fetch_optional(&self.0)
+            .await
+            .map_err(storage)?;
+            let uncertain = Some(Completion::without_output(Outcome::Unconfirmed));
+            let Some(row) = row else { return Ok(uncertain) };
+            match (
+                row.try_get::<&str, _>("status").map_err(storage)?,
+                row.try_get::<bool, _>("finished").map_err(storage)?,
+                row.try_get::<bool, _>("uncertain").map_err(storage)?,
+            ) {
+                ("Queued" | "Preparing" | "Running", false, _) => return Ok(None),
+                ("Succeeded", true, false) => {}
+                ("Failed" | "TimedOut" | "Cancelled" | "Rejected", true, false) => {
+                    return Ok(Some(Completion::without_output(Outcome::Failed)));
+                }
+                _ => return Ok(uncertain),
+            }
+            Ok(Some(Completion {
+                outcome: Outcome::Succeeded,
+                output: Some(StepOutput::build(
+                    run,
+                    row.try_get::<sqlx::types::Json<Vec<String>>, _>("imagereferences")
+                        .map_err(storage)?
+                        .0,
+                    row.try_get("imagedigest").map_err(storage)?,
+                    row.try_get("resolvedcommitsha").map_err(storage)?,
+                )),
+            }))
+        })
+    }
+
     fn script_result(
         &self,
         actor: ActorId,

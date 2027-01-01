@@ -198,6 +198,10 @@ impl BuildService {
             self.ensure_entitled(citadel_licensing::LicenseCapability::AutomatedOperations)
                 .await?;
         }
+        self.ensure_builder_entitlements(project).await
+    }
+
+    async fn ensure_builder_entitlements(&self, project: &BuildProject) -> Result<(), BuildError> {
         if project.builder_kind == "BuildAgentPool" {
             self.ensure_entitled(citadel_licensing::LicenseCapability::ElasticBuildExecution)
                 .await?;

@@ -1514,7 +1514,7 @@
           {
             "properties": {
               "capabilities": {
-                "$ref": "#/components/schemas/ResourceCapabilitiesView"
+                "$ref": "#/components/schemas/BuildProjectCapabilities"
               }
             },
             "required": [
@@ -4107,6 +4107,24 @@
         ],
         "type": "string"
       },
+      "BuildProjectCapabilities": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ResourceCapabilitiesView"
+          },
+          {
+            "properties": {
+              "canApply": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "canApply"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "BuildProjectDuplicateDraftView": {
         "properties": {
           "draft": {
@@ -4481,6 +4499,7 @@
       },
       "BuildRunTrigger": {
         "enum": [
+          "Workflow",
           "Manual",
           "Script",
           "Schedule",
@@ -28658,6 +28677,25 @@
             },
             "required": [
               "scriptId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "buildProjectId": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "Build"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "buildProjectId",
               "kind"
             ],
             "type": "object"

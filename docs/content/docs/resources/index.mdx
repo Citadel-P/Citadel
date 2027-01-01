@@ -162,7 +162,7 @@ default arguments and run-as identity. You need Execute access.
   restarting Core does not restart the countdown.
 
 Workflows are personal. Add up to 32 actions with at least one backup,
-Stack action, Script or Deployment. Choose **Create Workflow**. On a saved workflow, edit
+Stack action, Build, Script or Deployment. Choose **Create Workflow**. On a saved workflow, edit
 the name, description and tags in the header. Use **Config** to change the
 graph, triggers and alerts, then choose **Save Changes**. Save or discard
 pending configuration changes before editing the header. You can rename
@@ -199,6 +199,37 @@ after edits or deletion. If a target changes before its step starts,
 Citadel can block that step. If another tab saves changes, open the latest
 version and review it before running.
 
+### Build an image and use it in a Script
+
+Choose **Run Build** and select an enabled [Build Project](/resources/builds).
+You need Read and Apply access. In Community, you can start a workflow
+manually to build on a Platform. Scheduled and event-triggered workflows
+require **Automated Operations**. A Build Pool always requires **Elastic
+Build Execution**. Use each project once
+in a workflow. The step uses its saved branch, builder and publishing settings.
+Check **Redeploy On Build** on linked workloads before running. Those redeploys
+run independently and can change a target before a later step starts.
+
+Connect **Run Script** after the build. An input named `image` of type Text
+can link automatically to the first image reference. For example, this YAML
+passes it to a Script named `verify-image`.
+
+```yaml
+name: build-and-verify
+steps:
+  - id: package
+    build: app
+  - script: verify-image
+    inputs:
+      image: ${{ steps.package.outputs.image }}
+```
+
+Other outputs include `buildRunId`, `imageReferences` (a list of up to 64),
+`commitSha` and `imageDigest` when available. A local image may only exist
+on its builder. A required missing output blocks the consuming step.
+Open the Build step in **Runs** to follow logs. Cancelling the workflow
+stops pending steps. A build already queued continues under **Build Projects → Runs**.
+
 ### Control a Stack
 
 In the workflow designer, select **Add step** → **Stack action**. Choose **Start**, **Stop**, **Pause**, **Resume** or **Restart**, then select a Stack. Searching for an action such as “restart” in the step picker preselects it.
@@ -225,12 +256,12 @@ Open the run and select a Stack action to review the target, timing and result. 
 
 ### Find linked workflows
 
-Look for the workflow icon on the tab bar of a Stack, Deployment, Script or Backup Policy. It appears when the resource belongs to a workflow you can view. Script links include both steps and event triggers. On a Stack with an active workflow, the icon opens the run directly.
+Look for the workflow icon on the tab bar of a Stack, Deployment, Build Project, Script or Backup Policy. It appears when the resource belongs to a workflow you can view. Script links include both steps and event triggers. On a Stack with an active workflow, the icon opens the run directly.
 
 ### Review step results
 
 Select a step in the run sheet to see its status and recorded output.
-For example, Script steps can show an exit code, backup steps show the
+For example, Build steps can show image references, Script steps can show an exit code, backup steps show the
 snapshot count and successful health checks show the verification time.
 Open **Technical details** from the run menu to see up to 64 snapshot IDs.
 If the list is shortened, Citadel shows the total. Choose **View backup**
@@ -311,7 +342,7 @@ A failed check skips dependent success steps. Independent branches can
 finish, and a failure handler can run cleanup. The run still reports the
 failure. Cancellation, lost execution permissions and unconfirmed
 operations stop new actions, including cleanup. Check an interrupted
-backup or Script before starting another run. A Script may have changed
+build, backup or Script before starting another run. A Script may have changed
 its target before Core lost contact with the executor.
 
 ### Edit as YAML

@@ -1,8 +1,8 @@
 {
-  "schemaVersion": 24,
+  "schemaVersion": 25,
   "schema": {
     "file": "src/schema/schema.sql",
-    "sha256": "fc6370250afd077c93c1851f4bf04eccca868e88faaaa4d9bbe5b008eb60651f"
+    "sha256": "8762acf236024bdcfd199153db5430174bf59d92edd367e83d826ab39f2eb970"
   },
   "migrations": [
     {
@@ -194,6 +194,14 @@
       "name": "script_contracts",
       "file": "0024_script_contracts.sql",
       "sha256": "402a1140a5a89ca8ce4fd88c1057ff84136e5662ae96cec5ac4e733e6550a05f",
+      "transactional": true,
+      "generatedBy": "citadel-xtask-v1"
+    },
+    {
+      "id": "0025",
+      "name": "workflow_build",
+      "file": "0025_workflow_build.sql",
+      "sha256": "b59ac763c5eb27b58ceb928cbab159fc84261b3e0a7b036dd279ac9ab02c4ea3",
       "transactional": true,
       "generatedBy": "citadel-xtask-v1"
     }

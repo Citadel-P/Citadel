@@ -1265,6 +1265,7 @@ dependencies = [
  "chrono",
  "citadel-alerts",
  "citadel-backups",
+ "citadel-builds",
  "citadel-deployments",
  "citadel-identity",
  "citadel-platforms",

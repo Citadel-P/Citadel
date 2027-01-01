@@ -29,7 +29,7 @@ impl PostgresBuildRepository {
             .bind(claim.project.id).bind(claim.run.id).bind(queued).execute(&mut *tx).await.map_err(storage)?;
         // Do not emit a new Queued activity on every busy response.
         if !queued {
-            record_run_activity(&mut tx, claim.run.id).await?;
+            record_run_transition(&mut tx, claim.run.id).await?;
         }
         tx.commit().await.map_err(storage)?;
         Ok(true)

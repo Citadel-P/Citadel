@@ -278,6 +278,27 @@ describe('Recorded activity configuration', () => {
     expect(screen.getByTestId('changes')).toHaveTextContent('Write');
   });
 
+  it('opens build changes first and lets operators review the recorded configuration', () => {
+    const oldBuild = {
+      name: 'web',
+      branch: 'main',
+      builderKind: 'Platform',
+      timeoutSeconds: 300,
+      webhook: { enabled: true, secret: 'private-value' },
+    };
+    open('Build', 'BuildUpdated', { oldBuild, newBuild: { ...oldBuild, timeoutSeconds: 600 } });
+    expect(screen.getByTestId('changes')).toHaveTextContent('300');
+    expect(screen.getByTestId('changes')).toHaveTextContent('600');
+    expect(screen.getByTestId('changes')).not.toHaveTextContent('main');
+    fireEvent.click(screen.getByRole('radio', { name: 'Snapshot' }));
+    expect(screen.getByTestId('snapshot')).toHaveTextContent('enabled: true');
+    expect(screen.getByTestId('snapshot')).not.toHaveTextContent('private-value');
+    select('Runner');
+    expect(screen.getByTestId('snapshot')).toHaveTextContent('timeoutSeconds: 600');
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(screen.getByTestId('changes')).toHaveTextContent('300');
+  });
+
   it('keeps build webhook credentials masked across tabs', () => {
     const build = {
       name: 'image',

@@ -6,6 +6,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+citadel-builds = { path = "../builds" }
 citadel-deployments = { path = "../deployments" }
 citadel-scripts = { path = "../scripts" }
 citadel-primitives = { path = "../primitives" }

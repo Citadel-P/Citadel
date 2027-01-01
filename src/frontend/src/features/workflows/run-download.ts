@@ -32,7 +32,11 @@ export function useRunDownload(run: WorkflowRunView) {
         if (step?.output) lines.push('Result ' + JSON.stringify(step.output));
         if (step?.errorCode) lines.push('Error code ' + step.errorCode);
         if (step?.reason) lines.push(step.reason);
-        if (id && (node.kind === 'Backup' || node.kind === 'Script')) {
+        if (id && node.kind === 'Build') {
+          const { data } = await invokeResource(apiClient, 'getBuildRunLogs', { id }, { signal });
+          if (data.runId !== id) throw new Error();
+          for (const entry of data.logs) lines.push(entry.createdAt + ' [' + entry.stream + '] ' + entry.message);
+        } else if (id && (node.kind === 'Backup' || node.kind === 'Script')) {
           const { data } =
             node.kind === 'Backup'
               ? await invokeResource(apiClient, 'getBackupRunLogs', { id }, { signal })

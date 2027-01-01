@@ -19,6 +19,13 @@ impl Step {
     pub fn output_fields(self) -> &'static [(&'static str, Type)] {
         match self {
             Self::Script => &[("scriptRunId", Type::String), ("exitCode", Type::Number)],
+            Self::Build => &[
+                ("buildRunId", Type::String),
+                ("image", Type::String),
+                ("imageReferences", Type::Strings),
+                ("imageDigest", Type::String),
+                ("commitSha", Type::String),
+            ],
             Self::Deployment => &[("deploymentId", Type::String), ("activityId", Type::String)],
             Self::StackAction => &[("stackId", Type::String), ("action", Type::String)],
             Self::Backup => &[
@@ -42,6 +49,13 @@ pub enum StepOutput {
         outputs: ParameterValues,
         script_run_id: Uuid,
         exit_code: Option<i32>,
+    },
+    Build {
+        build_run_id: Uuid,
+        image: Option<String>,
+        image_references: Option<Vec<String>>,
+        image_digest: Option<String>,
+        commit_sha: Option<String>,
     },
     Deployment {
         deployment_id: Uuid,
@@ -69,6 +83,27 @@ pub enum StepOutput {
 }
 
 impl StepOutput {
+    /// Omit oversized or private metadata without changing a confirmed build
+    /// outcome. A consumer requiring the missing output will stop at admission.
+    pub fn build(
+        build_run_id: Uuid,
+        references: Vec<String>,
+        digest: Option<String>,
+        commit: Option<String>,
+    ) -> Self {
+        let public = |value: &String| Type::String.accepts(&Value::String(value.clone()));
+        let image = references.first().filter(|s| public(s)).cloned();
+        let image_references =
+            (references.len() <= 64 && references.iter().all(public)).then_some(references);
+        Self::Build {
+            build_run_id,
+            image,
+            image_references,
+            image_digest: digest.filter(public),
+            commit_sha: commit.filter(public),
+        }
+    }
+
     pub(crate) fn field(&self, step: Step, status: StepStatus, field: &str) -> Option<Value> {
         // A failed Script can expose diagnostic metadata, never user output.
         if status != StepStatus::Succeeded

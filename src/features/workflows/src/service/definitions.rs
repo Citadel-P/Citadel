@@ -8,20 +8,8 @@ impl WorkflowService {
         &self,
         actor: ActorId,
         tags: &[String],
-        stack: Option<Uuid>,
-        deployment: Option<Uuid>,
-        script: Option<Uuid>,
-        backup_policy: Option<Uuid>,
+        target: Option<crate::WorkflowTarget>,
     ) -> Result<Vec<crate::WorkflowSummary>, Error> {
-        use crate::WorkflowTarget;
-        let target = match (stack, deployment, script, backup_policy) {
-            (Some(id), None, None, None) => Some(WorkflowTarget::Stack(id)),
-            (None, Some(id), None, None) => Some(WorkflowTarget::Deployment(id)),
-            (None, None, Some(id), None) => Some(WorkflowTarget::Script(id)),
-            (None, None, None, Some(id)) => Some(WorkflowTarget::BackupPolicy(id)),
-            (None, None, None, None) => None,
-            _ => return Err(Error::Invalid("Filter by one workflow resource at a time.")),
-        };
         let p = self
             .identity
             .execution_principal(actor)

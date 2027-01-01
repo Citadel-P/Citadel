@@ -9,15 +9,11 @@ import { OperationOutput } from '@/components/custom/task-progress';
 import { OperationSheet } from '@/components/custom/task-sheet';
 import { RunCancelButton } from '@/components/custom/run-cancel-button';
 import { useBackupRunDetail } from '@/hooks/useBackupRunDetail';
-import { BuildRunsTab } from '@/features/builds/form/runs';
-import { BuildRunRecovery } from '@/features/builds/form/run-recovery';
-import { isActiveBuildRun, isTerminalBuildRunStatus } from '@/features/builds/build-run-state';
-import { useBuildRunLogs } from '@/features/builds/hooks/useBuildRunLogs';
+import { BuildRunDetails } from '@/features/builds/form/run-details';
+import { isActiveBuildRun } from '@/features/builds/build-run-state';
 import { ScriptRunRecovery } from '@/features/scripts/form/run-recovery';
 import { useRead } from '@/lib/hooks';
-import { OperationScope } from '@/lib/operations';
-import { useContext } from 'react';
-import { Diagnostic, OperationDetails } from './details';
+import { Diagnostic, OperationDetails, useOperationHistory, OperationResourceLink } from './details';
 import { active, failed, type Row } from './model';
 
 const quiet = { retry: false, meta: { suppressErrorToast: true }, refetchOnMount: 'always' as const };
@@ -92,45 +88,24 @@ export function BackupDetail({ row, run }: { row: Row; run: BackupRunView | Back
 }
 
 export function BuildDetail({ row, run }: { row: Row; run: BuildRunView }) {
-  const { close } = useContext(OperationScope)!;
   const running = isActiveBuildRun(run);
-  const project = useRead(
-    'getBuildProject',
-    { id: run.buildProjectId },
-    { ...quiet, enabled: running || !row.inspecting },
-  );
-  if (!row.inspecting && project.isLoading)
-    return (
-      <OperationSheet>
-        <OperationDetails row={row}>
-          <p>Loading build…</p>
-        </OperationDetails>
-      </OperationSheet>
-    );
-  if (!row.inspecting && project.data && !project.error)
-    return <BuildRunsTab resource={project.data.data} operation={{ id: run.id, close }} />;
-  const canCancel = !!(running && !project.isFetching && !project.error && project.data?.data.capabilities?.canExecute);
-  return <BuildOutput row={row} run={run} canCancel={canCancel} />;
-}
-
-function BuildOutput({ row, run, canCancel }: { row: Row; run: BuildRunView; canCancel: boolean }) {
-  const { logs, logViewerEntries } = useBuildRunLogs(run.id);
-  const running = isActiveBuildRun(run);
+  const history = useOperationHistory(row, !!row.inspecting);
+  const item = history?.resourceId === run.buildProjectId ? history : undefined;
+  const project = useRead('getBuildProject', { id: run.buildProjectId }, { ...quiet, enabled: running });
+  const canCancel = running && !project.isFetching && !project.error && project.data?.data.capabilities?.canApply;
   return (
     <OperationSheet>
-      <OperationDetails
-        row={row}
-        trigger={run.trigger}
-        actions={canCancel && <RunCancelButton kind="build" runId={run.id} />}>
-        <Diagnostic message={run.errorMessage} />
-        {isTerminalBuildRunStatus(run.status) && <BuildRunRecovery run={run} />}
-        <OperationOutput
-          logs={logs.error ? [] : logViewerEntries}
-          live={running}
-          failed={failed(row)}
-          emptyMessage={emptyMessage(logs.isLoading, logs.isError, running)}
-        />
-      </OperationDetails>
+      <BuildRunDetails
+        key={run.id}
+        run={run}
+        actorName={row.inspecting ? (item?.actorName ?? '—') : undefined}
+        actions={
+          <>
+            {canCancel && <RunCancelButton kind="build" runId={run.id} />}
+            {row.inspecting && <OperationResourceLink item={item} />}
+          </>
+        }
+      />
     </OperationSheet>
   );
 }

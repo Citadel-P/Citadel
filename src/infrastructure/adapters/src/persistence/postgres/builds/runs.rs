@@ -8,8 +8,8 @@ impl PostgresBuildRepository {
         id: Uuid,
         trigger: &'a str,
         expected_version: Option<i64>,
-        branch: Option<&'a str>,
-        commit: Option<&'a str>,
+        source: Option<(&'a str, Option<&'a str>)>,
+        workflow: Option<(Uuid, i32)>,
     ) -> BoxFuture<'a, Result<BuildRun, BuildError>> {
         Box::pin(async move {
             let mut tx = self.pool.begin().await.map_err(storage)?;
@@ -22,6 +22,7 @@ impl PostgresBuildRepository {
                     "Build Project configuration changed.".into(),
                 ));
             }
+            let (branch, commit) = source.unzip();
             let branch = branch
                 .map(str::to_owned)
                 .unwrap_or(project.try_get::<String, _>("branch").map_err(storage)?);
@@ -40,6 +41,14 @@ impl PostgresBuildRepository {
                 ));
             }
             let run_id = Uuid::now_v7();
+            if let Some(step) = workflow
+                && !super::super::workflows::link_child::<citadel_builds::permissions::QueueBuildRun>(
+                    &mut tx, actor, step, id, expected_version.ok_or(BuildError::Forbidden)?,
+                    &run_id.to_string(), None,
+                ).await.map_err(storage)?
+            {
+                return Err(BuildError::Conflict("Workflow step no longer active.".into()));
+            }
             let platform = serde_json::json!({"gitAssociationVersion":project.try_get::<i64,_>("gitversion").map_err(storage)?,"id":project.try_get::<Option<Uuid>,_>("platformid").map_err(storage)?,"name":project.try_get::<Option<String>,_>("platformname").map_err(storage)?,"address":project.try_get::<Option<String>,_>("platformaddress").map_err(storage)?,"builderKind":project.try_get::<String,_>("builderkind").map_err(storage)?,"buildAgentPoolId":project.try_get::<Option<Uuid>,_>("buildagentpoolid").map_err(storage)?});
             let registry = if project
                 .try_get::<bool, _>("pushtoregistry")
@@ -67,13 +76,13 @@ impl PostgresBuildRepository {
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            sqlx::query("INSERT INTO buildruns(id,buildprojectid,projectnamesnapshot,gitrepositoryid,gitrepositorynamesnapshot,branch,resolvedcommitsha,contextpath,dockerfilepath,target,buildargssnapshot,buildsecretidssnapshot,platformsnapshot,registrysnapshot,imagerepository,tagtemplatessnapshot,imagereferences,trigger,triggersourceid,status,timeoutseconds,triggeredbyactorid) VALUES($1,$2,$3,$4,$5,$6,$19,$7,$8,$9,$10,$11,$12,$13,$14,$15,'[]'::jsonb,$16,CASE WHEN $16='Webhook' THEN $2 ELSE NULL END,'Queued',$17,$18)")
+            sqlx::query("INSERT INTO buildruns(id,buildprojectid,projectnamesnapshot,gitrepositoryid,gitrepositorynamesnapshot,branch,resolvedcommitsha,contextpath,dockerfilepath,target,buildargssnapshot,buildsecretidssnapshot,platformsnapshot,registrysnapshot,imagerepository,tagtemplatessnapshot,imagereferences,trigger,triggersourceid,status,timeoutseconds,triggeredbyactorid) VALUES($1,$2,$3,$4,$5,$6,$19,$7,$8,$9,$10,$11,$12,$13,$14,$15,'[]'::jsonb,$16,CASE WHEN $16='Webhook' THEN $2 ELSE $20 END,'Queued',$17,$18)")
                 .bind(run_id).bind(id).bind(project.try_get::<String,_>("name").map_err(storage)?).bind(project.try_get::<Uuid,_>("gitrepositoryid").map_err(storage)?)
                 .bind(project.try_get::<String,_>("gitrepositoryname").map_err(storage)?).bind(branch)
                 .bind(project.try_get::<String,_>("contextpath").map_err(storage)?).bind(project.try_get::<String,_>("dockerfilepath").map_err(storage)?)
                 .bind(project.try_get::<Option<String>,_>("target").map_err(storage)?).bind(project.try_get::<serde_json::Value,_>("buildargs").map_err(storage)?)
                 .bind(serde_json::to_value(secret_ids).map_err(storage)?).bind(platform).bind(registry).bind(image_repository)
-                .bind(project.try_get::<serde_json::Value,_>("tagtemplates").map_err(storage)?).bind(trigger).bind(project.try_get::<i32,_>("timeoutseconds").map_err(storage)?).bind(actor.value()).bind(commit)
+                .bind(project.try_get::<serde_json::Value,_>("tagtemplates").map_err(storage)?).bind(trigger).bind(project.try_get::<i32,_>("timeoutseconds").map_err(storage)?).bind(actor.value()).bind(commit.flatten()).bind(workflow.map(|step|step.0))
                 .execute(&mut *tx).await.map_err(database)?;
             sqlx::query("SELECT pg_notify('citadel_build_work','')")
                 .execute(&mut *tx)
@@ -87,7 +96,7 @@ impl PostgresBuildRepository {
                 .await
                 .map_err(storage)?;
             sqlx::query("UPDATE buildprojects SET controlstate='Queued',currentrunid=$2,rowversion=rowversion+1,updatedat=CURRENT_TIMESTAMP WHERE id=$1").bind(id).bind(run_id).execute(&mut *tx).await.map_err(storage)?;
-            record_run_activity(&mut tx, run_id).await?;
+            record_run_transition(&mut tx, run_id).await?;
             let query = format!("SELECT {RUN_COLUMNS} FROM buildruns WHERE id=$1");
             let run = sqlx::query(AssertSqlSafe(query.as_str()))
                 .bind(run_id)
@@ -124,8 +133,8 @@ impl PostgresBuildRepository {
             current.id,
             "Webhook",
             Some(current.row_version),
-            Some(branch),
-            commit,
+            Some((branch, commit)),
+            None,
         )
     }
 }
@@ -167,7 +176,7 @@ impl PostgresBuildRepository {
                 BuildChange::include_project(&mut change, project);
                 sqlx::query("UPDATE buildprojects SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2")
                     .bind(project).bind(run).execute(&mut *tx).await.map_err(storage)?;
-                record_run_activity(&mut tx, run).await?;
+                record_run_transition(&mut tx, run).await?;
             }
             // One undispatched preparation/probe per configured target. A refused target shares
             // its cooldown across queued projects; retries yield to untouched work.
@@ -181,7 +190,7 @@ impl PostgresBuildRepository {
             let attempt_id = Uuid::now_v7();
             sqlx::query("UPDATE buildruns SET status='Preparing',startedat=CURRENT_TIMESTAMP,attemptid=$2,nextattemptat=NULL,errorcode=NULL,errormessage=NULL WHERE id=$1 AND status='Queued'").bind(run_id).bind(attempt_id).execute(&mut *tx).await.map_err(storage)?;
             sqlx::query("UPDATE buildprojects SET controlstate='Processing',controlstartedat=EXTRACT(EPOCH FROM CURRENT_TIMESTAMP)::bigint,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2").bind(project_id).bind(run_id).execute(&mut *tx).await.map_err(storage)?;
-            record_run_activity(&mut tx, run_id).await?;
+            record_run_transition(&mut tx, run_id).await?;
             let mut project = map_project(
                 self.protector.as_deref(),
                 sqlx::query("SELECT * FROM buildprojects WHERE id=$1")
@@ -190,11 +199,21 @@ impl PostgresBuildRepository {
                     .await
                     .map_err(storage)?,
             )?;
-            let row = sqlx::query("SELECT * FROM buildruns WHERE id=$1")
-                .bind(run_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(storage)?;
+            // The run plan records the actual trigger. A scheduled definition
+            // can also be started manually. Missing provenance must not grant an exemption.
+            let row = sqlx::query(
+                "SELECT b.*, b.trigger='Workflow' AND EXISTS (
+                    SELECT FROM workflowstepclaims c JOIN workflowruns w ON w.id=c.runid
+                    WHERE c.kind='Build' AND c.operationid=b.id::text AND c.targetid=b.buildprojectid
+                      AND w.id=b.triggersourceid AND w.actorid=b.triggeredbyactorid
+                      AND w.plan ? 'definition' AND NOT (w.plan ? 'trigger')
+                 ) AS manual_workflow FROM buildruns b WHERE b.id=$1",
+            )
+            .bind(run_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(storage)?;
+            let manual_workflow = row.try_get("manual_workflow").map_err(storage)?;
             let target: serde_json::Value = row.try_get("platformsnapshot").map_err(storage)?;
             project.builder_kind =
                 serde_json::from_value(target["builderKind"].clone()).map_err(storage)?;
@@ -218,6 +237,7 @@ impl PostgresBuildRepository {
             BuildChange::include_project(&mut change, project.id);
             Ok(BuildClaimOutcome {
                 claim: Some(BuildClaim {
+                    manual_workflow,
                     git_association_version: target["gitAssociationVersion"]
                         .as_i64()
                         .ok_or_else(|| BuildError::Storage("Missing Git association.".into()))?,
@@ -276,13 +296,15 @@ impl PostgresBuildRepository {
                     )
                     .await?;
                 }
-                record_run_activity(&mut tx, claim.run.id).await?;
+                record_run_transition(&mut tx, claim.run.id).await?;
                 for log in &result.logs {
                     sqlx::query("INSERT INTO buildrunlogs(id,buildrunid,createdat,message,stream) VALUES($1,$2,CURRENT_TIMESTAMP,$3,$4)").bind(Uuid::now_v7()).bind(claim.run.id).bind(&log.message).bind(&log.stream).execute(&mut *tx).await.map_err(storage)?;
                 }
                 sqlx::query("UPDATE buildprojects SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1,updatedat=CURRENT_TIMESTAMP WHERE id=$1 AND currentrunid=$2").bind(claim.project.id).bind(claim.run.id).execute(&mut *tx).await.map_err(storage)?;
                 sqlx::query(
-                    "WITH retained AS (SELECT id FROM buildruns WHERE buildprojectid=$1 AND status IN ('Succeeded','Failed','TimedOut','Cancelled','Interrupted') ORDER BY completedat DESC NULLS LAST,id DESC LIMIT $2) DELETE FROM buildruns b WHERE buildprojectid=$1 AND status IN ('Succeeded','Failed','TimedOut','Cancelled','Interrupted') AND id NOT IN (SELECT id FROM retained) AND NOT EXISTS(SELECT 1 FROM buildexecutorreservations reservation WHERE reservation.runid=b.id) AND NOT EXISTS(SELECT 1 FROM buildcompletionqueue q WHERE q.buildrunid=b.id) AND NOT EXISTS(SELECT 1 FROM buildspecassignments ref WHERE ref.referenceid=b.id)",
+                    "WITH retained AS (SELECT id FROM buildruns WHERE buildprojectid=$1 AND status IN ('Succeeded','Failed','TimedOut','Cancelled','Interrupted') ORDER BY completedat DESC NULLS LAST,id DESC LIMIT $2) DELETE FROM buildruns b WHERE buildprojectid=$1 AND status IN ('Succeeded','Failed','TimedOut','Cancelled','Interrupted') AND id NOT IN (SELECT id FROM retained) AND NOT EXISTS(SELECT 1 FROM buildexecutorreservations reservation WHERE reservation.runid=b.id) AND NOT EXISTS(SELECT 1 FROM buildcompletionqueue q WHERE q.buildrunid=b.id) AND NOT EXISTS(SELECT 1 FROM buildspecassignments ref WHERE ref.referenceid=b.id)
+                     AND NOT EXISTS (SELECT FROM workflowstepclaims step JOIN workflowruns w ON w.id=step.runid
+                                     WHERE step.kind='Build' AND step.operationid=b.id::text AND w.finishedat IS NULL)",
                 )
                 .bind(claim.project.id)
                 .bind(i64::from(claim.project.retention_run_count.max(1)))
@@ -378,7 +400,7 @@ impl PostgresBuildRepository {
             let row=sqlx::query("UPDATE buildruns SET status='Cancelled',completedat=CURRENT_TIMESTAMP,errorcode='build.cancelled',errormessage='Build run cancelled.' WHERE id=$1 AND status='Queued' RETURNING buildprojectid").bind(id).fetch_optional(&mut *tx).await.map_err(storage)?;
             if let Some(row) = row {
                 let project: Uuid = row.try_get("buildprojectid").map_err(storage)?;
-                record_run_activity(&mut tx, id).await?;
+                record_run_transition(&mut tx, id).await?;
                 sqlx::query("UPDATE buildprojects SET controlstate='Idle',currentrunid=NULL,controlstartedat=NULL,rowversion=rowversion+1 WHERE id=$1 AND currentrunid=$2").bind(project).bind(id).execute(&mut *tx).await.map_err(storage)?;
                 tx.commit().await.map_err(storage)?;
                 Ok(true)

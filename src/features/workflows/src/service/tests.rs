@@ -1405,3 +1405,39 @@ fn failed_steps_expose_only_script_diagnostics() {
         None
     );
 }
+
+#[test]
+fn build_metadata_binds_only_complete_public_artifacts_after_success() {
+    use crate::{StepOutput, StepStatus};
+    use serde_json::json;
+    let id = Uuid::now_v7();
+    let output = StepOutput::build(
+        id,
+        vec!["registry/app:42".into()],
+        Some("sha256:0123".into()),
+        Some("abc".into()),
+    );
+    for (field, expected) in [
+        ("buildRunId", json!(id)),
+        ("image", json!("registry/app:42")),
+        ("imageReferences", json!(["registry/app:42"])),
+        ("imageDigest", json!("sha256:0123")),
+        ("commitSha", json!("abc")),
+    ] {
+        assert_eq!(
+            output.field(Step::Build, StepStatus::Succeeded, field),
+            Some(expected)
+        );
+        assert_eq!(output.field(Step::Build, StepStatus::Failed, field), None);
+    }
+    let large = StepOutput::build(id, vec!["app:tag".into(); 65], None, None);
+    assert_eq!(
+        large.field(Step::Build, StepStatus::Succeeded, "imageReferences"),
+        None
+    );
+    let hidden = StepOutput::build(id, vec!["token=value".into()], None, None);
+    assert_eq!(
+        hidden.field(Step::Build, StepStatus::Succeeded, "image"),
+        None
+    );
+}

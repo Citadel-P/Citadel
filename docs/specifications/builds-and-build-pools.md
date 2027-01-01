@@ -39,6 +39,40 @@ hosts. Citadel does not provision EC2 instances. See [Build Pools](../content/do
    disappear with the builder. Linked Deployment and Stack image sources
    require a published artifact.
 
+## Run details and activity
+
+The Runs tab and Operations share the build detail sheet. Active progress shows
+the current stage. Opening an operation requires only the selected run, without
+loading the project's run list. Workflow build steps reuse the same log viewer.
+The Runs tab keeps the selected run subscription through completion so a
+retention event can close the sheet.
+
+Several activity events can describe one run. Resolve the linked operation
+by run ID and verify the Build kind and project ID before offering the link.
+Keep the event's recorded outcome visible when the run has expired.
+
+## Workflow builds
+
+Run Build queues an enabled project at the version captured during preparation.
+The native queue requires Read plus Apply. Manual runs on Platforms are available
+in Community. Workflow admission and dispatch check Automated Operations for
+scheduled and event-triggered runs. The Build worker rechecks that entitlement
+unless the exact linked workflow run has a manual plan. The saved definition's
+schedule does not determine how an individual run started. Pool builds always
+require Elastic Build Execution. A workflow can target a given project
+once because the project version changes during queueing and execution.
+
+The [queue transaction](../../src/infrastructure/adapters/src/persistence/postgres/builds/runs.rs)
+links the child under the workflow cancellation, target, permission and version
+checks before committing the build. Recovery observes the exact child, project,
+actor and workflow run. Interrupted builds and uncertain cleanup leave the
+step unconfirmed. Workflow cancellation waits for admitted builds to settle.
+Every terminal build transition wakes the linked workflow in the same
+transaction. Both retention jobs preserve claimed build results and logs
+until the parent finishes. Only confirmed success supplies bounded image references, digest and commit
+metadata. [Persistence tests](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs)
+exercise the grant, correlation and output checks.
+
 ## Consumer and failure boundaries
 
 The [build completion queue](../../src/infrastructure/adapters/src/persistence/postgres/builds/completion.rs)

@@ -27,7 +27,7 @@ import {
 export const maxYamlBytes = 64 * 1024;
 const parseOptions = { prettyErrors: false, stringKeys: true, resolveKnownTags: false };
 type Option = { label: string; value: string; name?: string; type?: AlertType; stackId?: string; stackIds?: string[] };
-export type Catalog = Record<'deployments' | 'stacks' | 'actionStacks' | 'policies' | 'rules', Option[]> & {
+export type Catalog = Record<'builds' | 'deployments' | 'stacks' | 'actionStacks' | 'policies' | 'rules', Option[]> & {
   scripts: (ScriptOption & Option)[];
 };
 const alertTypes = {
@@ -332,6 +332,7 @@ export type YamlTargets = {
   stacks: boolean;
   stackActions?: boolean;
   scripts: boolean;
+  builds?: boolean;
   deployments: boolean;
   rules: boolean;
 };
@@ -373,6 +374,7 @@ export function readWorkflowYaml(
       stacks: root.stack !== undefined || root.backupPolicy !== undefined || includes(registry.Backup.yaml),
       ...(includes(registry.StackAction.yaml) && { stackActions: true }),
       scripts: root.event !== undefined || includes(registry.Script.yaml),
+      ...(includes(registry.Build.yaml) && { builds: true }),
       deployments: includes(registry.Deployment.yaml),
       rules: root.alerts !== undefined,
     };

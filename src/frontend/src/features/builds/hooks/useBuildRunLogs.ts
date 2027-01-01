@@ -6,7 +6,7 @@ import { useRead } from '@/lib/hooks';
 import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { hasBuildPush, formatBuildRunLogViewerEntries, mergeBuildRunLogEntries } from '../build-run-logs';
 
-export function useBuildRunLogs(logRunId?: string) {
+export function useBuildRunLogs(logRunId?: string, live = true) {
   const queryClient = useQueryClient();
   const [liveLogState, setLiveLogState] = useState<{ runId?: string; entries: BuildLogEntry[]; pushStarted: boolean }>({
     entries: [],
@@ -22,6 +22,7 @@ export function useBuildRunLogs(logRunId?: string) {
     { id: logRunId ?? '' },
     {
       enabled: Boolean(logRunId),
+      ...(!live && { refetchOnMount: 'always' as const, gcTime: 0, retry: false, meta: { suppressErrorToast: true } }),
     },
   );
   const logEntries = useMemo(() => {
@@ -73,7 +74,7 @@ export function useBuildRunLogs(logRunId?: string) {
     setupEventListeners: setupLogEventListeners,
     removeEventListeners: removeLogEventListeners,
     onJoinedGroup: handleRunGroupJoined,
-    skip: !logRunId,
+    skip: !logRunId || !live,
   });
 
   return { logs, logEntries, logViewerEntries, pushStarted };

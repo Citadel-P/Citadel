@@ -18,6 +18,7 @@ impl Run {
             .map(|target| match target {
                 NodeTarget::StackAction(id, _) => ("Stack", id),
                 NodeTarget::Script(id) => ("Script", id),
+                NodeTarget::Build(id) => ("Build", id),
                 NodeTarget::Deployment(id) => ("Deployment", id),
             });
         let first = targets.next()?;

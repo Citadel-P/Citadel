@@ -39,7 +39,7 @@ import { LicensedFeatureLabel } from '@/components/custom/license-feature-indica
 import { DescribedSelect } from '@/components/custom/described-select';
 import { useLicenseEntitlements } from '@/features/license/use-license-entitlements';
 import { ScriptInputsDialog } from '../run-inputs';
-import { defaultsError, parameterError, parameters, toContract, type Parameter } from '../contract';
+import { defaultsError, isDraftInput, parameterError, parameters, toContract, type Parameter } from '../contract';
 import { ScriptEditor } from './script-editor';
 import { useDetectedOutputs } from '../hooks/useDetectedOutputs';
 
@@ -154,7 +154,7 @@ export function ScriptForm({
     (!duplicateFrom &&
       !current.webhook?.enabled &&
       (mode === 'add' ||
-        current.inputs.some((row) => row.inferred) ||
+        current.inputs.some(isDraftInput) ||
         (original.inputs.length > 0 && current.code !== original.code)));
   const detected = useDetectedOutputs(current.code, current.inputs, resource, inputsChanged, disabled);
   const { defaultIssue, showInputIssue, testArgsIssue } = useMemo(() => {
@@ -338,6 +338,7 @@ export function ScriptForm({
                   <div className="flex flex-col gap-2">
                     <ScriptEditor
                       code={value ?? ''}
+                      inputSession={`${id ?? 'new'}:${update.code !== undefined}`}
                       inputs={current.inputs}
                       autoInputs={autoInputs}
                       defaultArgsJson={current.defaultArgsJson}
@@ -574,6 +575,7 @@ export function ScriptForm({
       currentScheduleEnabled,
       autoInputs,
       current.code,
+      update.code,
       current.inputs,
       current.defaultArgsJson,
       defaultIssue,
@@ -661,7 +663,7 @@ function toFormValue(script?: AuthorizedScript, defaultTimeoutSeconds?: number):
     name: script.name,
     description: script.description ?? '',
     code: script.code,
-    inputs: parameters(script.contract?.inputs),
+    inputs: parameters(script.contract?.inputs, script.analysis),
     defaultArgsJson: script.defaultArgsJson || '{}',
     enabled: script.enabled,
     scheduleEnabled: script.scheduleEnabled,
