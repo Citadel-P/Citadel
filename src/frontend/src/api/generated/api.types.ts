@@ -1422,6 +1422,10 @@ export enum ActivityEventType {
   WorkflowCreated = "WorkflowCreated",
   WorkflowUpdated = "WorkflowUpdated",
   WorkflowDeleted = "WorkflowDeleted",
+  WorkflowRunSucceeded = "WorkflowRunSucceeded",
+  WorkflowRunFailed = "WorkflowRunFailed",
+  WorkflowRunCancelled = "WorkflowRunCancelled",
+  WorkflowRunUnconfirmed = "WorkflowRunUnconfirmed",
   DashboardCreated = "DashboardCreated",
   DashboardUpdated = "DashboardUpdated",
   DashboardSharingChanged = "DashboardSharingChanged",
@@ -7078,6 +7082,34 @@ export type PublicActivityEventInfo =
       $type: "WorkflowDeleted";
       /** @format int64 */
       revision: number;
+    }
+  | {
+      $type: "WorkflowRunSucceeded";
+      /** @format int64 */
+      revision?: number | null;
+      /** @format uuid */
+      runId: string;
+    }
+  | {
+      $type: "WorkflowRunFailed";
+      /** @format int64 */
+      revision?: number | null;
+      /** @format uuid */
+      runId: string;
+    }
+  | {
+      $type: "WorkflowRunCancelled";
+      /** @format int64 */
+      revision?: number | null;
+      /** @format uuid */
+      runId: string;
+    }
+  | {
+      $type: "WorkflowRunUnconfirmed";
+      /** @format int64 */
+      revision?: number | null;
+      /** @format uuid */
+      runId: string;
     }
   | {
       $type: "DashboardCreated";

@@ -1,12 +1,10 @@
-import { Activity, ArrowDown, Play } from 'lucide-react';
+import { ArrowDown, Play } from 'lucide-react';
 import type { WorkflowRunView } from '@/api/generated/api.types';
-import { CitadelIcons } from '@/lib/icons';
+import { defaultNodes, registry } from './nodes';
 
 const nodes = [
   { kind: 'Start', title: 'Manual start', Icon: Play },
-  { kind: 'Backup', title: 'Back up', Icon: CitadelIcons.BackupPolicy },
-  { kind: 'Deploy', title: 'Deploy Stack', Icon: CitadelIcons.Stack },
-  { kind: 'Health', title: 'Check health', Icon: Activity },
+  ...defaultNodes.map(({ kind }) => ({ kind, ...registry[kind] })),
 ] as const;
 type Kind = (typeof nodes)[number]['kind'];
 

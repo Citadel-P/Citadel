@@ -112,9 +112,14 @@ impl citadel_workflows::WorkflowChangeNotifier for WorkflowsRealtimeNotifier {
             hub.publish_workflow_definition(actor, id);
         }
     }
-    fn run_changed(&self, actor: citadel_primitives::ActorId, id: Uuid) {
+    fn run_changed(
+        &self,
+        actor: citadel_primitives::ActorId,
+        id: Uuid,
+        activity_resource: Option<Uuid>,
+    ) {
         if let Some(hub) = &self.realtime {
-            hub.publish_workflow_run(actor, id);
+            hub.publish_workflow_run(actor, id, activity_resource);
         }
     }
 }

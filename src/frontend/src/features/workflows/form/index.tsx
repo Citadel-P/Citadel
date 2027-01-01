@@ -57,14 +57,13 @@ export const WorkflowFormComponents: RequiredFormComponents<WorkflowResource> = 
         ),
       Tags: WorkflowTags,
       PrimaryAction: RunAction,
-      ActionButtons: WorkflowActions.delete,
-      SecondaryActions: ({ resource }) => (
-        <GenericActionBarButtons
-          resource={resource}
-          standaloneActions={[RunAction, WorkflowActions.duplicate]}
-          actions={[]}
-        />
+      ActionButtons: ({ resource }) => (
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2 sm:w-auto">
+          <GenericActionBarButtons resource={resource} standaloneActions={[RunAction]} actions={[]} />
+          <WorkflowActions.delete resource={resource} />
+        </div>
       ),
+      SecondaryActions: WorkflowActions.duplicate,
     },
     Tabs: [
       {

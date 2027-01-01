@@ -12,39 +12,8 @@ import { useRealtimeGroup } from '@/hooks/useRealtimeGroup';
 import { useRead } from '@/lib/hooks';
 import { Elapsed, RunStatus } from './runs';
 import { nodeState } from './graph';
-import type { useNodeTargets } from './targets';
 import { cn } from '@/lib/utils';
-import { defaultNodes, registry, progress, type Node } from './nodes';
-
-export type Labels = {
-  trigger?: string;
-  targets: ReturnType<typeof useNodeTargets>;
-  stack: string;
-  policy: string;
-};
-
-export function describe(node: Node, { stack, policy, targets }: Labels) {
-  switch (node.kind) {
-    case 'Backup':
-      return policy;
-    case 'Deploy':
-      return stack;
-    case 'Health':
-      return 'All Stack containers · 5 min';
-    case 'Delay':
-      return node.seconds === 1 ? '1 second' : node.seconds + ' seconds';
-    case 'Script':
-      return (
-        targets.scripts.find((s) => s.id === node.scriptId)?.name ??
-        (node.scriptId ? 'Script unavailable' : 'Choose a Script')
-      );
-    case 'Deployment':
-      return (
-        targets.deployments.find((d) => d.id === node.deploymentId)?.name ??
-        (node.deploymentId ? 'Deployment unavailable' : 'Choose a Deployment')
-      );
-  }
-}
+import { defaultNodes, registry, progress, describe, type Labels, type Node } from './nodes';
 
 const RunCanvas = lazy(() => import('./canvas').then((m) => ({ default: m.RunCanvas })));
 

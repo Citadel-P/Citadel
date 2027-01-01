@@ -14,9 +14,10 @@ import {
   type FieldChange,
 } from '@/components/custom/form-builder';
 import { TimezoneSelectField } from '@/components/custom/timezone-select';
-import type { useNodeTargets } from './targets';
+import { defaultParallelism, maxParallelism } from './nodes';
 
 import { ResourceTagSelector } from '@/features/tags/components';
+import type { ReviewedTargets, useNodeTargets } from './targets';
 import type { Step } from './designer';
 import { CitadelIcons } from '@/lib/icons';
 import type { StartWorkflowInput } from '@/api/generated/api.types';
@@ -26,7 +27,7 @@ export type WorkflowFields = Config & {
   tagIds: string[];
   steps: Step[];
   rules: Pick<StartWorkflowInput, 'successRuleId' | 'failureRuleId' | 'cancellationRuleId' | 'unconfirmedRuleId'>;
-  reviewed?: Pick<StartWorkflowInput, 'stackId' | 'backupPolicyId' | 'stackVersion' | 'backupPolicyVersion'>;
+  reviewed?: ReviewedTargets;
 };
 
 type Config = {
@@ -43,7 +44,7 @@ type Config = {
 export function initialConfig(source?: WorkflowDefinitionView, copying = false): Config {
   return {
     description: source?.description ?? '',
-    parallelism: source?.parallelism ?? 4,
+    parallelism: source?.parallelism ?? defaultParallelism,
     trigger: source?.schedule ? 'Schedule' : source?.event ? 'Event' : 'Manual',
     enabled: !copying && (source?.enabled ?? true),
     cron: source?.schedule?.cron ?? '',
@@ -63,8 +64,10 @@ export function definitionConfig(config: Config) {
   };
 }
 
-function checkParallelism(value: number | null) {
-  return !value || !Number.isInteger(value) || value < 1 || value > 8 ? 'Choose a whole number from 1 to 8.' : null;
+export function checkParallelism(value: number | null) {
+  return !value || !Number.isInteger(value) || value < 1 || value > maxParallelism
+    ? 'Choose a whole number from 1 to 8.'
+    : null;
 }
 
 // Mirror the numeric ranges in CronSchedule::parse. Core checks that a
@@ -95,24 +98,21 @@ export function checkCron(value: string) {
 }
 
 export function configIssue(config: Config, licensed: boolean, targets: ReturnType<typeof useNodeTargets>) {
-  if ([...config.description].length > 1024) return 'Limit the description to 1,024 characters.';
-  const invalid = checkParallelism(config.parallelism);
+  const invalid = validateDescription(config.description) ?? checkParallelism(config.parallelism);
   if (invalid) return invalid;
   if (config.trigger === 'Manual') return;
   if (config.enabled && !licensed) return 'Automated Operations is required. Pause automation or choose Manual only.';
   if (config.trigger === 'Schedule') return checkCron(config.cron);
-  if (!targets.issue && !targets.scriptOptions.some((s) => s.value === config.scriptId))
+  if (!targets.issue && !targets.options.scripts.some((s) => s.value === config.scriptId))
     return 'Choose an enabled Script you can execute as the event source.';
 }
 
 export function validateName(value: string) {
-  return !value.trim() ||
-    [...value].length > 80 ||
-    [...value].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
-    ? 'Provide a workflow name of 1–80 characters.'
-    : null;
+  if (/\p{Cc}/u.test(value)) return 'Remove control characters from the workflow name.';
+  return !value.trim() || [...value].length > 80 ? 'Provide a workflow name of 1–80 characters.' : null;
 }
 export function validateDescription(value: string) {
+  if (value.includes('\0')) return 'Remove null characters from the description.';
   return [...value].length > 1024 ? 'Limit the description to 1,024 characters.' : null;
 }
 
@@ -178,7 +178,13 @@ export function workflowSchema(
           description: 'Maximum number of steps that can run at the same time. Choose 1 to run one step at a time.',
           validate: checkParallelism,
           render: (value, set) => (
-            <FieldNumber value={value} min={1} max={8} stepper onChange={(n) => set({ parallelism: n ?? null })} />
+            <FieldNumber
+              value={value}
+              min={1}
+              max={maxParallelism}
+              stepper
+              onChange={(n) => set({ parallelism: n ?? null })}
+            />
           ),
         }),
       ],
@@ -283,7 +289,7 @@ export function workflowSchema(
                       <SelectField
                         aria-label="Source Script"
                         value={value}
-                        options={targets.scriptOptions}
+                        options={targets.options.scripts}
                         placeholder="Choose a Script"
                         allLabel="Executable Scripts"
                         selectableLabel={false}

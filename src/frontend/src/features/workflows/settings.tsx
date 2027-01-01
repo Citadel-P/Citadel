@@ -3,23 +3,71 @@ import { SelectField } from '@/components/custom/common';
 import { ResourceReadError } from '@/components/custom/resource-read-error';
 import Loader from '@/components/ui/loader';
 import { CitadelIcons } from '@/lib/icons';
-import { useRead } from '@/lib/hooks';
-import type { useWorkflowTargets } from './targets';
-import type { useWorkflowHistory } from './runs';
+import { useState } from 'react';
+import { useNavigate } from 'react-router';
+import { randomUuid } from '@/lib/utils';
+import { useMutate, useRead } from '@/lib/hooks';
+import type { ReviewedTargets, useWorkflowTargets } from './targets';
+import type { useWorkflowHistory } from './hooks/useWorkflowRunsGroup';
 
 export const option = ({ id, name }: { id: string; name: string }) => ({ value: id, label: name });
 
 export function useSettings(
-  input: StartWorkflowInput,
+  values: Omit<StartWorkflowInput, 'requestId'>,
   targets: ReturnType<typeof useWorkflowTargets>,
   activity: ReturnType<typeof useWorkflowHistory>,
-  editing: boolean,
-  needsStack: boolean,
-  changed: boolean,
-  selected?: string | null,
+  {
+    reviewed,
+    needsStack,
+    editing = false,
+    selected,
+  }: {
+    reviewed?: ReviewedTargets;
+    needsStack: boolean;
+    editing?: boolean;
+    selected?: string | null;
+  },
 ) {
-  const { history, runs, run } = activity;
+  const { history, runs, run, accepted } = activity;
   const { stackList, policyList, failed, pending } = targets;
+  const navigate = useNavigate();
+  const [requestId, newRequest] = useState(randomUuid);
+  const [refreshing, setRefreshing] = useState(false);
+  const start = useMutate('startWorkflow', { retry: false, onSuccess: ({ data }) => accepted(data, true) });
+  const input: StartWorkflowInput = {
+    ...values,
+    requestId,
+    stackVersion: needsStack ? reviewed?.stackVersion : undefined,
+    backupPolicyVersion: needsStack ? reviewed?.backupPolicyVersion : undefined,
+  };
+  const target = run ?? input;
+  const stack = stackList.find((s) => s.id === target.stackId);
+  const policy = policyList.find((p) => p.id === target.backupPolicyId);
+  const changed = !!(
+    (input.stackId && (input.stackId !== reviewed?.stackId || stack?.rowVersion !== input.stackVersion)) ||
+    (input.backupPolicyId &&
+      (input.backupPolicyId !== reviewed?.backupPolicyId || policy?.rowVersion !== input.backupPolicyVersion))
+  );
+  function resetStart() {
+    start.reset();
+    newRequest(randomUuid());
+  }
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      const next = await targets.refreshTargets(input);
+      // An unchanged retry after an ambiguous response must keep the original ID.
+      if (
+        !next ||
+        (!changed && next.stackVersion === input.stackVersion && next.backupPolicyVersion === input.backupPolicyVersion)
+      )
+        return;
+      resetStart();
+      return next;
+    } finally {
+      setRefreshing(false);
+    }
+  }
   const id = input.workflow?.id;
   const coverage = useRead(
     'getStackBackupSourcePreview',
@@ -27,9 +75,6 @@ export function useSettings(
     { enabled: !selected && !!input.stackId, cacheRevision: String(input.stackVersion), staleTime: 0 },
   );
   const preview = coverage.data?.data;
-  const target = run ?? input;
-  const stack = stackList.find((s) => s.id === target.stackId);
-  const policy = policyList.find((p) => p.id === target.backupPolicyId);
   const candidates = stackList.filter(
     (s) =>
       s.capabilities?.canApply &&
@@ -38,29 +83,32 @@ export function useSettings(
       s.hasApplied &&
       !s.imported,
   );
-  const matching = policyList.filter(
-    (p) =>
-      p.capabilities?.canExecute &&
-      p.enabled &&
-      !p.archivedAt &&
-      p.source.$type === 'Stack' &&
-      p.source.stackId === stack?.id,
+  const eligible = policyList.flatMap((p) =>
+    p.capabilities?.canExecute && p.enabled && !p.archivedAt && p.source.$type === 'Stack'
+      ? [{ ...option(p), stackId: p.source.stackId, controlState: p.controlState }]
+      : [],
   );
+  const matching = eligible.filter((p) => p.stackId === stack?.id);
   const unavailable =
     input.stackId && !candidates.some((s) => s.id === input.stackId)
       ? 'The selected Stack is unavailable. Choose a different Stack.'
-      : input.backupPolicyId && !matching.some((p) => p.id === input.backupPolicyId)
+      : input.backupPolicyId && !matching.some((p) => p.value === input.backupPolicyId)
         ? 'The selected policy is unavailable. Choose an enabled backup policy for this Stack.'
+        : undefined;
+  const targetIssue = failed
+    ? 'Open Back up to retry loading the Stack and backup policy.'
+    : pending
+      ? 'Loading Stack and policy options…'
+      : changed
+        ? 'The Stack or backup policy changed. Refresh settings and review your selection.'
         : undefined;
   function runIssue() {
     if ((!editing || id) && history.isPending) return 'Loading recent runs…';
     if (id && runs.some((r) => r.definition?.id === id && r.status === 'Running'))
       return 'This workflow is already running.';
     if (!needsStack) return;
-    if (failed) return 'Open Back up to retry loading the Stack and backup policy.';
-    if (pending) return 'Loading Stack and policy options…';
-    if (unavailable) return unavailable;
-    if (changed) return 'The Stack or backup policy changed. Refresh settings and review your selection.';
+    if (failed || pending) return targetIssue;
+    if (unavailable || changed) return unavailable ?? targetIssue;
     if (!candidates.length) return 'You need Apply access to a deployed Standalone Web Editor Stack.';
     if (!stack) return editing ? 'Select Back up to choose a Stack and backup policy.' : undefined;
     if (stack.controlState !== 'Idle' || stack.status !== 'Healthy') return 'Choose an idle, running Stack.';
@@ -73,44 +121,56 @@ export function useSettings(
     if (!matching.length) return 'Enable a backup policy for this Stack and check your Execute access.';
     if (runs.some((r) => r.stackId === stack.id && r.status === 'Running'))
       return 'A workflow is already running on this Stack.';
-    if (!editing) return;
-    if (!policy) return 'Select Back up to choose a backup policy.';
+    if (!policy) return editing ? 'Select Back up to choose a backup policy.' : undefined;
     if (policy.controlState !== 'Idle') return 'Wait for this backup policy to finish its current run.';
     if (coverage.isFetching) return 'Checking storage…';
     if (!coverage.isSuccess || !preview?.volumes.length || preview.warnings?.length)
-      return 'Select Back up and review the storage preview before running.';
+      return editing
+        ? 'Select Back up and review the storage preview before running.'
+        : 'Review the storage preview before running.';
   }
   const issue = runIssue();
 
-  const ready =
-    !issue &&
-    !history.isError &&
-    (!needsStack ||
-      (!failed &&
-        !pending &&
-        candidates.some((s) => s.id === input.stackId) &&
-        matching.some((p) => p.id === input.backupPolicyId) &&
-        policy?.controlState === 'Idle' &&
-        coverage.isSuccess &&
-        !coverage.isFetching &&
-        !!preview?.volumes.length &&
-        !preview.warnings?.length));
-  return { stack, policy, coverage, preview, candidates, matching, issue, unavailable, ready };
+  const ready = !issue && !history.isError && (!needsStack || (!!stack && !!policy));
+  const busy = refreshing || start.isPending;
+  function startRun() {
+    if (ready && !busy)
+      start.mutate({ data: input }, { onSuccess: ({ data }) => navigate('/workflows?run=' + data.id) });
+  }
+  return {
+    input,
+    failed,
+    pending,
+    changed,
+    targetIssue,
+    resetStart,
+    refresh,
+    refreshing,
+    busy,
+    starting: start.isPending,
+    startRun,
+    review: (stack?: string | null, policy?: string | null) => targets.review(stack ?? '', policy ?? '', reviewed),
+    stack,
+    policy,
+    coverage,
+    preview,
+    candidates,
+    matching,
+    eligible,
+    issue,
+    unavailable,
+    ready,
+  };
 }
 
 export function StackFields({
-  targets,
   settings,
-  input,
   chooseBackup,
 }: {
-  targets: ReturnType<typeof useWorkflowTargets>;
   settings: ReturnType<typeof useSettings>;
-  input: StartWorkflowInput;
   chooseBackup: (stackId: string, policyId?: string) => void;
 }) {
-  const { failed, pending } = targets;
-  const { coverage, preview, candidates, matching } = settings;
+  const { failed, pending, input, coverage, preview, candidates, matching } = settings;
   return failed ? (
     <ResourceReadError error={failed.error} refetch={failed.refetch} isFetching={failed.isFetching} />
   ) : pending ? (
@@ -142,10 +202,10 @@ export function StackFields({
           disabled={!matching.length}
           selectableLabel={false}
           allLabel="Enabled policies for this Stack"
-          options={matching.map((p) => ({ ...option(p), icon: CitadelIcons.BackupPolicy }))}
+          options={matching.map(({ value, label }) => ({ value, label, icon: CitadelIcons.BackupPolicy }))}
           onChange={(backupPolicyId) => chooseBackup(input.stackId ?? '', backupPolicyId)}
         />
-        {matching.some((p) => p.id === input.backupPolicyId && p.controlState !== 'Idle') && (
+        {matching.some((p) => p.value === input.backupPolicyId && p.controlState !== 'Idle') && (
           <p role="status">Wait for this policy to finish its current run.</p>
         )}
       </div>

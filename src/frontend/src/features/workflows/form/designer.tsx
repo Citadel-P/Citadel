@@ -9,6 +9,7 @@ import Loader from '@/components/ui/loader';
 import { CitadelIcons } from '@/lib/icons';
 import type { FieldChange } from '@/components/custom/form-builder';
 import type { WorkflowFields } from '../config';
+import { maxSteps } from '../nodes';
 import { useDesigner } from '../designer';
 import { Inspector } from '../inspector';
 import { WorkflowAlerts } from '../alerts';
@@ -21,12 +22,9 @@ export function DesignerField({ state, set }: { state: WorkflowFormState; set: F
   const {
     config,
     details,
-    targets,
     nodeTargets,
     alerts,
     definitions,
-    settings,
-    input,
     draft,
     busy,
     yaml,
@@ -38,8 +36,7 @@ export function DesignerField({ state, set }: { state: WorkflowFormState; set: F
     stepNumber,
     stale,
   } = state;
-  const { stack, policy, candidates } = details;
-  const { stackList, policyList } = targets;
+  const { stack, policy, candidates, review } = details;
   const editor = useDesigner(config.steps, (steps) => set({ steps }));
   const inspector = useRef<HTMLElement>(null);
   const focusInspector = useRef(false);
@@ -49,28 +46,14 @@ export function DesignerField({ state, set }: { state: WorkflowFormState; set: F
     for (const key of Object.keys(rules) as (keyof typeof rules)[]) if (key in patch) rules[key] = patch[key] ?? null;
     set({ rules });
   }
-  function reviewed(stackId?: string | null, backupPolicyId?: string | null) {
-    return {
-      stackId: stackId ?? '',
-      backupPolicyId: backupPolicyId ?? '',
-      stackVersion:
-        stackId === settings?.stackId
-          ? settings?.stackVersion
-          : (stackList.find((s) => s.id === stackId)?.rowVersion ?? 0),
-      backupPolicyVersion:
-        backupPolicyId === settings?.backupPolicyId
-          ? settings?.backupPolicyVersion
-          : (policyList.find((p) => p.id === backupPolicyId)?.rowVersion ?? 0),
-    };
-  }
   function chooseBackup(stackId: string, backupPolicyId = '') {
     const steps = config.steps.map((s) =>
       s.node?.kind === 'Backup' ? { ...s, backup: { stackId, backupPolicyId } } : s,
     );
-    set({ steps, reviewed: reviewed(stackId, backupPolicyId) });
+    set({ steps, reviewed: review(stackId, backupPolicyId) });
   }
   function applyYaml(next: WorkflowDefinitionView) {
-    set({ ...workflowFields(next), tagIds: config.tagIds, reviewed: reviewed(next.stackId, next.backupPolicyId) });
+    set({ ...workflowFields(next), tagIds: config.tagIds, reviewed: review(next.stackId, next.backupPolicyId) });
     editor.clearHistory();
     setYamlDirty(false);
     setYaml(false);
@@ -89,7 +72,9 @@ export function DesignerField({ state, set }: { state: WorkflowFormState; set: F
   return (
     <>
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>{editor.nodes.length} / 32 steps</span>
+        <span>
+          {editor.nodes.length} / {maxSteps} steps
+        </span>
         <span role="status" className={state.problem ? 'text-destructive' : undefined}>
           {state.disabledReason ??
             details.issue ??
@@ -97,7 +82,7 @@ export function DesignerField({ state, set }: { state: WorkflowFormState; set: F
               ? 'Live file backups may be inconsistent. There is no automatic rollback.'
               : 'Independent steps can run together.')}
         </span>
-        {state.needsStack && state.changed && (
+        {state.needsStack && details.changed && (
           <Button
             type="button"
             size="sm"
@@ -166,17 +151,9 @@ export function DesignerField({ state, set }: { state: WorkflowFormState; set: F
               <WorkflowYaml
                 definition={draft}
                 catalog={{
-                  scripts: nodeTargets.scriptOptions,
-                  deployments: nodeTargets.deploymentOptions,
+                  ...nodeTargets.options,
                   stacks: candidates.map(option),
-                  policies: policyList
-                    .filter(
-                      (p) => p.capabilities?.canExecute && p.enabled && !p.archivedAt && p.source.$type === 'Stack',
-                    )
-                    .map((p) => ({
-                      ...option(p),
-                      stackId: p.source.$type === 'Stack' ? p.source.stackId : undefined,
-                    })),
+                  policies: details.eligible,
                   rules: alerts.catalog.map((rule) => ({
                     ...option(rule),
                     type: rule.type,
@@ -185,6 +162,7 @@ export function DesignerField({ state, set }: { state: WorkflowFormState; set: F
                 }}
                 onApply={applyYaml}
                 onDirtyChange={setYamlDirty}
+                onTargets={state.setYamlTargets}
               />
             </Suspense>
           </div>
@@ -207,7 +185,7 @@ export function DesignerField({ state, set }: { state: WorkflowFormState; set: F
               aria-label="Step settings"
               className="min-w-0 space-y-4 border-t p-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring lg:w-72 lg:shrink-0 lg:border-l lg:border-t-0">
               <Inspector editor={editor} labels={labels} error={errors.get(editor.selected.id)}>
-                <StackFields input={input} settings={details} targets={targets} chooseBackup={chooseBackup} />
+                <StackFields settings={details} chooseBackup={chooseBackup} />
               </Inspector>
               <WorkflowAlerts alerts={alerts} change={change} />
               {definitions.isError && (

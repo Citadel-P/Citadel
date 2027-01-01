@@ -12,7 +12,7 @@ import { useWorkflowForm, type WorkflowFormState } from './useWorkflowForm';
 
 export function AddWorkflowForm() {
   const [params] = useSearchParams();
-  return <NewWorkflow key={params.get('duplicateFrom') ?? params.get('template') ?? 'new'} />;
+  return <NewWorkflow key={params.get('duplicateFrom') ?? 'new'} />;
 }
 
 function NewWorkflow() {

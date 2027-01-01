@@ -46,6 +46,7 @@ it('round trips the visual graph, layout and trigger without importing a workflo
   expect(yaml).not.toContain('version:');
   expect(readWorkflowYaml(yaml, { ...draft, id: 'other', version: 0 }, catalog)).toEqual({
     definition: { ...draft, id: 'other', version: 0 },
+    targets: { stacks: false, scripts: true, deployments: true, rules: true },
   });
 });
 
@@ -85,6 +86,15 @@ alerts: {failure: Oops}
   expect(readWorkflowYaml(workflowYaml(result.definition!, catalog), draft, catalog).definition).toEqual(
     result.definition,
   );
+});
+
+it.each([
+  ['name: "bad\\u0085name"', 'workflow name'],
+  ['name: Valid\ndescription: "bad\\0value"', 'description'],
+])('rejects invalid metadata at the affected YAML field (%s)', (metadata, field) => {
+  const result = readWorkflowYaml(metadata + '\nsteps: [{script: Verify}]', draft, catalog);
+  expect(result.issue?.message).toContain(field);
+  expect(result.issue?.lineNumber).toBe(metadata.split('\n').length);
 });
 
 it.each([

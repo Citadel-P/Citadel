@@ -231,6 +231,10 @@
           "WorkflowCreated",
           "WorkflowUpdated",
           "WorkflowDeleted",
+          "WorkflowRunSucceeded",
+          "WorkflowRunFailed",
+          "WorkflowRunCancelled",
+          "WorkflowRunUnconfirmed",
           "DashboardCreated",
           "DashboardUpdated",
           "DashboardSharingChanged",
@@ -21590,6 +21594,110 @@
             },
             "required": [
               "revision",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "WorkflowRunSucceeded"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "runId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "runId",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "WorkflowRunFailed"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "runId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "runId",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "WorkflowRunCancelled"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "runId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "runId",
+              "$type"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "$type": {
+                "enum": [
+                  "WorkflowRunUnconfirmed"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "format": "int64",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "runId": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "runId",
               "$type"
             ],
             "type": "object"

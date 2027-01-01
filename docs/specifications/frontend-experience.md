@@ -24,7 +24,7 @@ The [resource form](../../src/frontend/src/features/workflows/form/index.tsx)
 registers Add and Edit for the current actor. FormBuilder owns validation
 and browser drafts for metadata, parallelism, the optional
 [automatic trigger](gitops-and-automation.md#workflow-triggers), the designer
-and alerts. Drafts distinguish blank, template, copy and edit forms and
+and alerts. Drafts distinguish blank, copy and edit forms and
 are scoped by actor and source revision. Raw YAML stays in memory until
 applied. Copies start with automation paused.
 
@@ -36,7 +36,20 @@ preserve the active tab. The server applies all selected tags before
 returning workflow summaries. Stack and Deployment membership lookups
 request summaries scoped to the workload. Runs lists the selected
 workflow's executions across revisions. History scopes activities to that
-workflow. One-time Stack runs and run links open independently of the form.
+workflow, including each final outcome and a link to the run. The list
+uses the latest run summary from each row. Opening a run link requests
+that run by ID. One-time Stack runs open independently of the form.
+Both run forms use [shared settings](../../src/frontend/src/features/workflows/settings.tsx)
+for target review and readiness. Retrying an unchanged start after an
+ambiguous response keeps its request ID. Changing one target preserves
+the reviewed version of the other.
+
+The [node registry](../../src/frontend/src/features/workflows/nodes.ts)
+defines the actions, defaults, labels and input types used by the canvas,
+inspector and YAML editor. YAML and FormBuilder share validation for names,
+descriptions and parallelism. Switching to YAML keeps the current target
+subscriptions. Edits and imports request additional catalogs only when
+the document references them.
 
 The [designer](../../src/frontend/src/features/workflows/designer.ts)
 keeps stable step identities through dragging and reconnecting. Steps can

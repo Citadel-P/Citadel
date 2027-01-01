@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router';
 import { CalendarClock, Play, Zap } from 'lucide-react';
 import { type ColumnDef, type StockFeatures, sortFn_basic } from '@tanstack/react-table';
-import type { WorkflowSummaryView, WorkflowLastRunView, TagView } from '@/api/generated/api.types';
+import type { WorkflowSummaryView, TagView } from '@/api/generated/api.types';
 import { StateIndicator } from '@/components/custom/state-indicator';
 import SortableCell from '@/components/custom/sortable-cell';
 import { ProfileTimestamp } from '@/components/custom/timestamp';
@@ -10,12 +10,12 @@ import { DataTable } from '@/components/ui/data-table';
 import { actionsColumn, selectionColumn, tagsColumn } from '@/components/custom/resource-columns';
 import { useSetSelectedResources } from '@/lib/atoms';
 import type { DropdownActionComponent } from '@/pages/types';
-import { RecentRuns, RunStatus, latestRun, useStackNames, useWorkflowHistory } from './runs';
+import { useWorkflowRunEvents } from './hooks/useWorkflowRunsGroup';
+import { RunStatus } from './runs';
 import { useWorkflowTargets } from './targets';
 
 export type WorkflowRow = WorkflowSummaryView & {
   tags: TagView[];
-  latest?: WorkflowLastRunView | null;
   stack?: string;
 };
 
@@ -28,32 +28,28 @@ export function WorkflowsTable({
   actions: Record<string, DropdownActionComponent<WorkflowRow>>;
   isLoading: boolean;
 }) {
-  const { runs, history } = useWorkflowHistory(null);
-  const { stackList } = useWorkflowTargets(items.some((d) => d.stackId) || runs.some((r) => r.stackId), false);
-  const stacks = useStackNames(stackList);
+  useWorkflowRunEvents();
+  const { stackList } = useWorkflowTargets(
+    items.some((d) => d.stackId && !d.description),
+    false,
+  );
   const rows = useMemo(() => {
-    const recent = new Map<string, WorkflowLastRunView>();
-    for (const run of runs) {
-      if (run.definition && !recent.has(run.definition.id)) recent.set(run.definition.id, run);
-    }
-    return items.map((d) => {
-      const latest = latestRun(d.lastRun, recent.get(d.id));
-      return { ...d, stack: d.stackId ? (stacks.get(d.stackId) ?? 'Stack unavailable') : undefined, latest };
-    });
-  }, [items, runs, stacks]);
+    const stacks = new Map(stackList.map((s) => [s.id, s.name]));
+    return items.map((d) => ({
+      ...d,
+      stack: d.stackId ? (stacks.get(d.stackId) ?? 'Stack unavailable') : undefined,
+    }));
+  }, [items, stackList]);
   const setSelected = useSetSelectedResources<WorkflowRow>('Workflow');
   const cols = useMemo(() => columns(actions), [actions]);
   return (
-    <>
-      <DataTable
-        columns={cols}
-        data={rows}
-        isLoading={isLoading}
-        onSelectionChange={setSelected}
-        mobileColumns={['name']}
-      />
-      <RecentRuns runs={runs} history={history} stacks={stacks} quickLink />
-    </>
+    <DataTable
+      columns={cols}
+      data={rows}
+      isLoading={isLoading}
+      onSelectionChange={setSelected}
+      mobileColumns={['name']}
+    />
   );
 }
 
@@ -116,13 +112,13 @@ const columns = (
   },
   {
     id: 'latest',
-    accessorFn: (d) => (d.latest ? Date.parse(d.latest.startedAt) : undefined),
+    accessorFn: (d) => (d.lastRun ? Date.parse(d.lastRun.startedAt) : undefined),
     header: ({ column }) => <SortableCell cellName="Last run" column={column} />,
     sortUndefined: 'last',
     sortFn: sortFn_basic,
     cell: ({
       row: {
-        original: { latest },
+        original: { lastRun: latest },
       },
     }) =>
       latest ? (

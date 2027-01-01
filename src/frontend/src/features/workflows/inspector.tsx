@@ -5,19 +5,8 @@ import { SelectField } from '@/components/custom/common';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl } from '@/components/ui/segmented-control';
 import { Input } from '@/components/ui/input';
-import {
-  type Designer,
-  canConnect,
-  connect,
-  disconnect,
-  isLinear,
-  remove,
-  reorder,
-  singleton,
-  startId,
-} from './designer';
-import { registry } from './nodes';
-import { describe, type Labels } from './steps';
+import { type Designer, canConnect, connect, disconnect, isLinear, remove, reorder, startId } from './designer';
+import { registry, singleton, describe, nodeTarget, maxDelay, maxSteps, type Labels } from './nodes';
 
 export function Inspector({
   editor,
@@ -34,7 +23,10 @@ export function Inspector({
   const { targets } = labels;
   const { node, id } = selected;
   const startTitle = labels.trigger ?? 'Manual start';
-  const { Icon, title } = node ? registry[node.kind] : { Icon: Play, title: startTitle };
+  const spec = node && registry[node.kind];
+  const target = node && nodeTarget(node);
+  const backup = steps.find((s) => s.node?.kind === 'Backup');
+  const { Icon, title } = spec ?? { Icon: Play, title: startTitle };
   const index = ordered.indexOf(selected);
   const previous = steps.filter((s) => selected.inputs.includes(s.id));
   const linear = !detached.length && isLinear(ordered);
@@ -63,22 +55,14 @@ export function Inspector({
           parallel.
         </p>
       )}
-      {node?.kind === 'Backup' && children}
-      {(node?.kind === 'Deploy' || node?.kind === 'Health') && (
+      {spec?.input === 'backup' && children}
+      {spec?.input === 'stack' && (
         <>
-          <p className="break-words">
-            {node.kind === 'Deploy'
-              ? 'Apply the saved Stack configuration after a verified backup.'
-              : 'Verify every deployed container within five minutes of deployment.'}
-          </p>
+          <p className="break-words">{spec.help}</p>
           <div className="text-xs text-muted-foreground">Stack</div>
           <div className="break-words">{labels.stack}</div>
-          {steps.some((s) => s.node?.kind === 'Backup') ? (
-            <Button
-              size="sm"
-              type="button"
-              variant="outline"
-              onClick={() => editor.select(steps.find((s) => s.node?.kind === 'Backup')!.id)}>
+          {backup ? (
+            <Button size="sm" type="button" variant="outline" onClick={() => editor.select(backup.id)}>
               Configure backup
             </Button>
           ) : (
@@ -93,43 +77,26 @@ export function Inspector({
             id="workflow-delay"
             type="number"
             min={1}
-            max={86400}
+            max={maxDelay}
             value={node.seconds || ''}
             onChange={(e) => configure({ kind: 'Delay', seconds: Number(e.target.value) })}
           />
           <span className="text-xs text-muted-foreground">1 second to 24 hours</span>
         </label>
       )}
-      {node?.kind === 'Script' && (
+      {target && (
         <div className="space-y-1.5">
-          <span>Script</span>
+          <span>{target.spec.label}</span>
           <SelectField
-            aria-label="Script"
-            value={node.scriptId}
-            options={targets.scriptOptions}
+            aria-label={target.spec.label}
+            value={target.id}
+            options={targets.options[target.spec.catalog]}
             selectableLabel={false}
-            placeholder="Choose a Script"
-            allLabel="Enabled Scripts"
-            onChange={(scriptId) => configure({ kind: 'Script', scriptId })}
+            placeholder={'Choose a ' + target.spec.label}
+            allLabel={target.spec.allLabel}
+            onChange={(id) => configure(target.spec.select(id))}
           />
-          <p className="text-xs text-muted-foreground">Uses the saved code and default arguments.</p>
-        </div>
-      )}
-      {node?.kind === 'Deployment' && (
-        <div className="space-y-1.5">
-          <span>Deployment</span>
-          <SelectField
-            aria-label="Deployment"
-            value={node.deploymentId}
-            options={targets.deploymentOptions}
-            selectableLabel={false}
-            placeholder="Choose a Deployment"
-            allLabel="Deployments"
-            onChange={(deploymentId) => configure({ kind: 'Deployment', deploymentId })}
-          />
-          <p className="text-xs text-muted-foreground">
-            Applies the saved configuration. This action does not back up the Deployment.
-          </p>
+          <p className="text-xs text-muted-foreground">{target.spec.help}</p>
         </div>
       )}
       {node && (
@@ -239,7 +206,7 @@ export function Inspector({
                 size="icon"
                 title="Duplicate step"
                 aria-label={'Duplicate ' + title}
-                disabled={steps.length >= 33}
+                disabled={steps.length > maxSteps}
                 onClick={() => editor.duplicate()}>
                 <Copy />
               </Button>

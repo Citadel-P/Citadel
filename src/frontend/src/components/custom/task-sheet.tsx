@@ -76,7 +76,7 @@ import { SheetClose } from '@/components/ui/sheet';
 import { Label } from '@/components/ui/label';
 import { DetailSection } from './resource-detail';
 import { AlertMessage } from './alert-message';
-import { OperationsIcon } from '@/lib/icons';
+import { CitadelIcons, OperationsIcon } from '@/lib/icons';
 import { useQueryClient } from '@tanstack/react-query';
 import { StateIndicator } from './state-indicator';
 import { useBackupRunCompletion, useBackupRunDetail } from '@/hooks/useBackupRunDetail';
@@ -279,6 +279,14 @@ export function TaskActivityLayout({ activityId }: { activityId: string }) {
     );
   const activity = data.data;
   const releaseSource = getActivityReleaseSource(activity);
+  const info = activity.info;
+  const workflowRun =
+    info.$type === 'WorkflowRunSucceeded' ||
+    info.$type === 'WorkflowRunFailed' ||
+    info.$type === 'WorkflowRunCancelled' ||
+    info.$type === 'WorkflowRunUnconfirmed'
+      ? info
+      : undefined;
 
   return (
     <div className="p-2">
@@ -290,6 +298,16 @@ export function TaskActivityLayout({ activityId }: { activityId: string }) {
           eventLabel="activity">
           {['StackApplied', 'StackRollback', 'DeploymentApplied'].includes(activity.eventType) && (
             <ActivityOperation activityId={activity.id} inSheet />
+          )}
+          {workflowRun && (
+            <SheetClose asChild>
+              <Link
+                to={'/workflows?run=' + encodeURIComponent(workflowRun.runId)}
+                className="inline-flex items-center gap-1 text-xs text-primary hover:underline">
+                <CitadelIcons.Workflow aria-hidden className="size-3.5" />
+                View workflow run
+              </Link>
+            </SheetClose>
           )}
         </EventSheetTitle>
         <SheetDescription asChild>
@@ -667,7 +685,15 @@ function renderRename(resource: string, { oldName, newName }: { oldName: string;
   );
 }
 
+function runRevision(info: { revision?: number | null }) {
+  return <p>{info.revision == null ? 'One-time run' : 'Revision · ' + info.revision}</p>;
+}
+
 const activityInfoRenderers: ActivityInfoRendererMap = {
+  WorkflowRunSucceeded: runRevision,
+  WorkflowRunFailed: runRevision,
+  WorkflowRunCancelled: runRevision,
+  WorkflowRunUnconfirmed: runRevision,
   WorkflowCreated: (info) => <p>Revision · {info.revision}</p>,
   WorkflowUpdated: (info) => <p>Revision · {info.revision}</p>,
   WorkflowDeleted: (info) => <p>Revision · {info.revision}</p>,

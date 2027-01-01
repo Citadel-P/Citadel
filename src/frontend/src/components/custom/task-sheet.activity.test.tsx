@@ -959,6 +959,23 @@ describe('Failed stack activity context', () => {
     expect(screen.getByText('Docker: port 8080 is already allocated')).toBeVisible();
     expect(screen.queryByText('Applied configuration')).not.toBeInTheDocument();
   });
+  it.each(['WorkflowRunSucceeded', 'WorkflowRunFailed', 'WorkflowRunCancelled', 'WorkflowRunUnconfirmed'] as const)(
+    'links %s to the exact run beside the activity copy action',
+    (type) => {
+      mocks.activity = {
+        ...mocks.activity,
+        resourceType: 'Workflow',
+        eventType: type,
+        info: { $type: type, runId: 'target-run', revision: 3 },
+      } as ActivityView;
+      renderCitadel(<TaskSheet type="Activity" />);
+      const link = screen.getByRole('link', { name: 'View workflow run' });
+      expect(link).toHaveAttribute('href', '/workflows?run=target-run');
+      expect(link.parentElement).toBe(screen.getByRole('button', { name: 'Copy activity link' }).parentElement);
+      expect(screen.getByText('Revision · 3')).toBeVisible();
+    },
+  );
+
   it('places the linked operation beside the copy action in the activity title row', async () => {
     mocks.activity = {
       ...mocks.activity,

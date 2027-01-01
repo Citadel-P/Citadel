@@ -255,7 +255,7 @@ impl WorkflowService {
             .store
             .insert_plan(id, actor, t, stack_version, policy_version, plan)
             .await?;
-        self.notifier.run_changed(actor, run.id);
+        self.notifier.run_changed(actor, run.id, None);
         Ok(run)
     }
 
@@ -267,7 +267,7 @@ impl WorkflowService {
             .ok_or(Error::NotFound)?;
         self.authorize(actor, run.targets).await?;
         let run = self.store.cancel(actor, id).await?;
-        self.notifier.run_changed(actor, run.id);
+        self.notifier.run_changed(actor, run.id, None);
         Ok(run)
     }
 
@@ -299,7 +299,7 @@ impl WorkflowService {
                     Err(e) => return Err(e),
                 };
                 self.alerts.evaluate(&run, authorized).await?;
-                self.notifier.run_changed(actor, run.id);
+                self.notifier.run_changed(actor, run.id, None);
             }
             return Ok(());
         }
@@ -310,7 +310,7 @@ impl WorkflowService {
         let mut scope = None;
         let transition = self.transition(&mut run, stop, &mut scope).await?;
         if transition == Transition::Committed {
-            self.notifier.run_changed(actor, run.id);
+            self.notifier.run_changed(actor, run.id, None);
             return Ok(());
         }
         let revoked = transition == Transition::Revoked;
@@ -338,7 +338,11 @@ impl WorkflowService {
         // A rotating observation cursor is not a durable change. due()
         // already reserved the fallback check, including the earliest delay.
         if changed && self.store.save(&run).await? {
-            self.notifier.run_changed(actor, run.id);
+            self.notifier.run_changed(
+                actor,
+                run.id,
+                (run.outcome != Outcome::Running).then(|| run.activity_resource_id()),
+            );
         }
         Ok(())
     }

@@ -6,9 +6,11 @@ import type { WorkflowDefinitionView } from '@/api/generated/api.types';
 import { ConfirmDialog } from '@/components/custom/confirm-delete-dialog';
 import { downloadText } from '@/components/custom/workload-file-editor';
 import { Button } from '@/components/ui/button';
+import { registry, singleton } from './nodes';
 import { MonacoEditor } from '@/lib/monaco';
 import {
   type Catalog,
+  type YamlTargets,
   actions,
   activeStack,
   earlierSteps,
@@ -21,18 +23,24 @@ import {
   workflowYaml,
 } from './yaml-definition';
 
+const references: Record<string, keyof Catalog> = {
+  ...Object.fromEntries(
+    Object.values(registry)
+      .filter((s) => s.input === 'target')
+      .map((s) => [s.yaml, s.catalog]),
+  ),
+  stack: 'stacks',
+  backupPolicy: 'policies',
+  ...Object.fromEntries(outcomes.map((key) => [key, 'rules'])),
+};
+const flags = new Set<string>(
+  Object.values(registry)
+    .filter((s) => singleton(s.initial.kind))
+    .map((s) => s.yaml),
+);
+
 function suggestions(prefix: string, previous: string, catalog: Catalog, model: editor.ITextModel) {
   const match = /^\s*(?:-\s+)?(\w+):\s*(.*)$/.exec(prefix);
-  const references: Record<string, keyof Catalog> = {
-    script: 'scripts',
-    deployment: 'deployments',
-    stack: 'stacks',
-    backupPolicy: 'policies',
-    success: 'rules',
-    failure: 'rules',
-    cancellation: 'rules',
-    unconfirmed: 'rules',
-  };
   if (match) {
     const [, key, typed] = match;
     const start = prefix.length - typed.length + 1;
@@ -79,7 +87,7 @@ function suggestions(prefix: string, previous: string, catalog: Catalog, model: 
   return choices.map((label) => ({
     start: indent.length + 1,
     label,
-    insertText: label + ': ' + (['backup', 'deploy', 'health'].includes(label) ? 'true' : ''),
+    insertText: label + ': ' + (flags.has(label) ? 'true' : ''),
     detail: 'Workflow field',
   }));
 }
@@ -89,11 +97,13 @@ export function WorkflowYaml({
   catalog,
   onApply,
   onDirtyChange,
+  onTargets,
 }: {
   definition: WorkflowDefinitionView;
   catalog: Catalog;
   onApply: (definition: WorkflowDefinitionView) => void;
   onDirtyChange: (dirty: boolean) => void;
+  onTargets?: (targets?: YamlTargets) => void;
 }) {
   const [draft, setDraft] = useState<{ initial: string; source: string }>();
   const [incoming, setIncoming] = useState<string>();
@@ -102,10 +112,19 @@ export function WorkflowYaml({
   const monaco = useRef<Monaco>(null);
   const [model, setModel] = useState<editor.ITextModel>();
   const source = draft?.source ?? workflowYaml(definition, catalog);
-  const { issue, definition: next } = useMemo(
-    () => readWorkflowYaml(source, definition, catalog),
-    [source, definition, catalog],
-  );
+  const {
+    issue,
+    definition: next,
+    targets,
+  } = useMemo(() => readWorkflowYaml(source, definition, catalog), [source, definition, catalog]);
+
+  const dirty = !!draft;
+  const { stacks, scripts, deployments, rules } = targets ?? {};
+  useEffect(() => {
+    if (!dirty) onTargets?.(undefined);
+    else if (stacks !== undefined)
+      onTargets?.({ stacks, scripts: !!scripts, deployments: !!deployments, rules: !!rules });
+  }, [dirty, stacks, scripts, deployments, rules, onTargets]);
 
   // Restrict suggestions to this model. Other YAML editors (including Compose)
   // must never see workflow resource names.

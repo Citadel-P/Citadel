@@ -182,6 +182,15 @@ limiting results to 100 across revisions. It uses the same visibility checks
 as the recent list. The [definition store](../../src/infrastructure/adapters/src/persistence/postgres/workflows/definitions.rs)
 commits tag links and a personal create, update or delete activity with the
 revision change. Activities record the revision without copying the graph.
+The [run store](../../src/infrastructure/adapters/src/persistence/postgres/workflows/runs.rs)
+records one personal activity for a succeeded, failed, cancelled or
+unconfirmed run in the same transaction that sets its finish time. Only
+the winning versioned update writes the event. Progress and subsequent
+alert processing write no run activity. The event uses the definition
+ID, name and revision captured at start, even after edits or deletion.
+One-time runs use their run ID and omit the revision. The link opens
+the exact run through the usual target access checks.
+
 Tags are catalog metadata and stay outside execution plans and start retries.
 The history index orders runs by owner, definition, start time and run ID.
 A header patch requires the same owner and target visibility as a detail read.
@@ -321,4 +330,4 @@ channel ID. It never replays an ambiguous direct send.
 
 - [Deployment service tests](../../src/features/deployments/src/service/tests.rs) cover disconnected callers, rejected admission, preflight failure, completion retries and stale claims.
 - [Backup admission](../../src/infrastructure/adapters/tests/backup_execution/admission.rs) and [completion tests](../../src/infrastructure/adapters/tests/backup_execution/completion.rs) exercise contention, recovery and failed result writes.
-- [Workflow admission and recovery](../../src/infrastructure/adapters/tests/stack_persistence.rs) exercises request replay, atomic child correlation, expired snapshots and cancellation fencing. [Health evidence tests](../../src/features/workflows/src/service/evidence.rs) reject stale, mismatched and partial observations.
+- [Workflow admission and recovery](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs) exercises request replay, atomic child correlation, expired snapshots and cancellation fencing. [Health evidence tests](../../src/features/workflows/src/service/evidence.rs) reject stale, mismatched and partial observations.

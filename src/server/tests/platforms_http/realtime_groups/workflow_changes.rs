@@ -31,7 +31,7 @@ async fn workflow_snapshot_reads_only_the_changed_run_and_checks_target_access()
         .execute(&f.pool)
         .await
         .unwrap();
-    hub.publish_workflow_run(owner.actor_id, visible);
+    hub.publish_workflow_run(owner.actor_id, visible, None);
     barrier(&hub);
     let events = read_until_barrier(&mut socket).await;
     assert_eq!(events.len(), 1);
@@ -43,7 +43,7 @@ async fn workflow_snapshot_reads_only_the_changed_run_and_checks_target_access()
     assert!(read_until_barrier(&mut other).await.is_empty());
     assert_eq!(reads.take(), ["workflow-runs"]);
 
-    hub.publish_workflow_run(owner.actor_id, hidden);
+    hub.publish_workflow_run(owner.actor_id, hidden, None);
     barrier(&hub);
     let events = read_until_barrier(&mut socket).await;
     assert_eq!(events.len(), 1);
@@ -84,6 +84,20 @@ async fn workflow_history_follows_only_the_owner_and_selected_definition() {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["target"], "ActivityEventReceived");
     assert_eq!(events[0]["arguments"][0]["id"], json!(event));
+    assert!(read_until_barrier(&mut other).await.is_empty());
+    assert_eq!(reads.take(), [group.clone()]);
+    let run = Uuid::now_v7();
+    let finished = Uuid::now_v7();
+    sqlx::query("INSERT INTO activityevents(id,resourceid,resourcename,resourcetype,eventtype,info,createdbyactorid,status) VALUES($1,$2,'Nightly','Workflow','WorkflowRunSucceeded',$3,$4,'Success')")
+        .bind(finished).bind(id).bind(json!({"$type":"WorkflowRunSucceeded","Revision":2,"RunId":run}).to_string())
+        .bind(owner.actor_id.value()).execute(&f.pool).await.unwrap();
+    hub.publish_workflow_run(owner.actor_id, run, None);
+    hub.publish_workflow_run(owner.actor_id, run, Some(Uuid::now_v7()));
+    hub.publish_workflow_run(owner.actor_id, run, Some(id));
+    barrier(&hub);
+    let events = read_until_barrier(&mut socket).await;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["arguments"][0]["id"], json!(finished));
     assert!(read_until_barrier(&mut other).await.is_empty());
     assert_eq!(reads.take(), [group]);
     socket.close(None).await.unwrap();

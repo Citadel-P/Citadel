@@ -310,6 +310,30 @@ pub enum ActivityEventInfo {
         #[serde(rename = "Revision")]
         revision: i64,
     },
+    WorkflowRunSucceeded {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunFailed {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunCancelled {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunUnconfirmed {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
     DashboardCreated {
         #[serde(rename = "Visibility")]
         visibility: String,
@@ -1582,6 +1606,10 @@ impl ActivityEventInfo {
             Self::WorkflowCreated { .. } => ActivityEventType::WorkflowCreated,
             Self::WorkflowUpdated { .. } => ActivityEventType::WorkflowUpdated,
             Self::WorkflowDeleted { .. } => ActivityEventType::WorkflowDeleted,
+            Self::WorkflowRunSucceeded { .. } => ActivityEventType::WorkflowRunSucceeded,
+            Self::WorkflowRunFailed { .. } => ActivityEventType::WorkflowRunFailed,
+            Self::WorkflowRunCancelled { .. } => ActivityEventType::WorkflowRunCancelled,
+            Self::WorkflowRunUnconfirmed { .. } => ActivityEventType::WorkflowRunUnconfirmed,
             Self::DashboardCreated { .. } => ActivityEventType::DashboardCreated,
             Self::DashboardUpdated { .. } => ActivityEventType::DashboardUpdated,
             Self::DashboardSharingChanged { .. } => ActivityEventType::DashboardSharingChanged,

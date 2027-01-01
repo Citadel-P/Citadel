@@ -1,3 +1,4 @@
+use citadel_activities::ActivityEventInfo;
 use citadel_primitives::{ActorId, ResourceType};
 use citadel_workflows::{
     Outcome, ResultOf, Run, Settlement, Targets, WorkflowError as Error, WorkflowRepository,
@@ -393,7 +394,7 @@ impl WorkflowRepository for PostgresWorkflows {
     }
     fn save<'a>(&'a self, r: &'a Run) -> ResultOf<'a, bool> {
         Box::pin(async move {
-            let saved=sqlx::query("UPDATE workflowruns SET stage=$3,status=$4,failedstep=$5,reason=$6,snapshots=$7,
+            let update=sqlx::query("UPDATE workflowruns SET stage=$3,status=$4,failedstep=$5,reason=$6,snapshots=$7,
                 releaseid=$8,healthafter=$9,healthyat=$10,alertstatus=CASE WHEN $11 THEN 'Pending' ELSE alertstatus END,
                 finishedat=CASE WHEN $12 THEN clock_timestamp() END,
                 nodeindex=$13,resumeat=$14,
@@ -403,8 +404,49 @@ impl WorkflowRepository for PostgresWorkflows {
                 .bind(r.id).bind(r.version).bind(r.step.as_str()).bind(r.outcome.as_str()).bind(r.failed_step.map(|s|s.as_str()))
                 .bind(&r.reason).bind(&r.snapshots).bind(r.release).bind(r.health_after).bind(r.healthy_at).bind(r.selected_rule().is_some())
                 .bind(r.outcome!=Outcome::Running).bind(r.cursor).bind(r.resume_at).bind(r.plan.as_ref().filter(|p|!p.steps.is_empty()).map(|p|sqlx::types::Json(&p.steps)))
-                .bind(r.current_state().map_or(r.resume_at,|state|state.next_check)).execute(&self.0).await.map_err(storage)?;
-            Ok(saved.rows_affected() == 1)
+                .bind(r.current_state().map_or(r.resume_at,|state|state.next_check));
+
+            // Only the winning terminal transition writes activity. Keep ordinary
+            // progress updates on the single-statement path.
+            let run_id = r.id;
+            let definition = r.plan.as_ref().map(|plan| &plan.definition);
+            let revision = definition.map(|d| d.version);
+            let info = match r.outcome {
+                Outcome::Running => {
+                    return Ok(update
+                        .execute(&self.0)
+                        .await
+                        .map_err(storage)?
+                        .rows_affected()
+                        == 1);
+                }
+                Outcome::Succeeded => ActivityEventInfo::WorkflowRunSucceeded { run_id, revision },
+                Outcome::Failed => ActivityEventInfo::WorkflowRunFailed { run_id, revision },
+                Outcome::Cancelled => ActivityEventInfo::WorkflowRunCancelled { run_id, revision },
+                Outcome::Unconfirmed => {
+                    ActivityEventInfo::WorkflowRunUnconfirmed { run_id, revision }
+                }
+            };
+            let mut tx = self.0.begin().await.map_err(storage)?;
+            if update
+                .execute(&mut *tx)
+                .await
+                .map_err(storage)?
+                .rows_affected()
+                != 1
+            {
+                return Ok(false);
+            }
+            super::definitions::record(
+                &mut tx,
+                r.actor,
+                r.activity_resource_id(),
+                definition.map_or("Back up and deploy", |d| d.name.as_str()),
+                info,
+            )
+            .await?;
+            tx.commit().await.map_err(storage)?;
+            Ok(true)
         })
     }
     fn settlement<'a>(&'a self, r: &'a Run) -> ResultOf<'a, Option<Settlement>> {

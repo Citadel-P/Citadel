@@ -32,36 +32,56 @@ const run: WorkflowRunView = {
   operationId: 'stack-stack-42',
   backupRunId: 'child',
 };
-function definitionReads(read: () => Response) {
+function backupWorkflow(version = 1, name = 'Maintenance', id = 'demo'): WorkflowDefinitionView {
+  return { id, version, name, stackId: 'stack', backupPolicyId: 'policy', nodes: [{ kind: 'Backup' }] };
+}
+
+function scriptCatalog(id: string, name: string) {
+  return http.get('*/api/v1/scripts', () =>
+    HttpResponse.json({ scripts: [{ id, name, enabled: true, capabilities: { canExecute: true } }] }),
+  );
+}
+
+function pendingResponse() {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { gate, release };
+}
+
+function saveWorkflow(store: (definition: WorkflowDefinitionView) => void) {
+  return http.put('*/api/v1/workflows/definitions', async ({ request }) => {
+    const body = (await request.json()) as WorkflowDefinitionView;
+    const saved = { ...body, version: body.version + 1 };
+    store(saved);
+    return HttpResponse.json(saved);
+  });
+}
+
+function definitionReads(read: () => WorkflowDefinitionView | Response | undefined) {
   return [
-    http.get('*/api/v1/workflows/definitions', async () => {
-      const response = read();
-      if (!response.ok) return response;
-      const rows = (await response.json()) as WorkflowDefinitionView[];
-      return HttpResponse.json(
-        rows.map(({ id, name, version, tagIds, stackId, description, enabled, event, schedule, nodes }) => ({
-          id,
-          name,
-          version,
-          tagIds: tagIds ?? [],
-          stackId,
-          description,
-          enabled,
-          event,
-          schedule,
-          stepCount: nodes.length,
-        })),
-      );
+    http.get('*/api/v1/workflows/definitions', () => {
+      const row = read();
+      if (row instanceof Response) return row;
+      if (!row) return HttpResponse.json([]);
+      const { id, name, version, tagIds = [], stackId, description, enabled, event, schedule, nodes } = row;
+      return HttpResponse.json([
+        { id, name, version, tagIds, stackId, description, enabled, event, schedule, stepCount: nodes.length },
+      ]);
     }),
-    http.get('*/api/v1/workflows/definitions/:id', async ({ params }) => {
-      const response = read();
-      if (!response.ok) return response;
-      const rows = (await response.json()) as WorkflowDefinitionView[];
-      const match = rows.find((row) => row.id === params.id);
-      return match ? HttpResponse.json(match) : new HttpResponse(null, { status: 404 });
+    http.get('*/api/v1/workflows/definitions/:id', ({ params }) => {
+      const row = read();
+      if (row instanceof Response) return row;
+      return row?.id === params.id ? HttpResponse.json(row) : new HttpResponse(null, { status: 404 });
     }),
   ];
 }
+
+const groups: NonNullable<Parameters<typeof renderCitadel>[1]>['groups'] = {
+  connectionFactory: () => (fake = new FakeRealtimeConnection()),
+  startConnection: (connection) => connection.start(),
+};
 
 const saveButton = () => screen.getAllByRole('button', { name: /^(Create Workflow|Save Changes)$/ })[0];
 let fake: FakeRealtimeConnection;
@@ -85,10 +105,7 @@ function show(route = '/workflows') {
     {
       route,
       auth: { accessToken: 'header.' + btoa(JSON.stringify({ sub: 'demo' })) + '.signature' },
-      groups: {
-        connectionFactory: () => (fake = new FakeRealtimeConnection()),
-        startConnection: (connection) => connection.start(),
-      },
+      groups,
     },
   );
 }
@@ -107,7 +124,8 @@ beforeEach(() => {
   };
   server.use(
     http.get('*/api/v1/tags', () => HttpResponse.json({ tags: [] })),
-    ...definitionReads(() => HttpResponse.json([])),
+    ...definitionReads(() => undefined),
+    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.get('*/api/v1/operations/:id/logs', ({ params }) =>
       HttpResponse.json({ id: params.id, entries: [], hasMore: false, expired: false }),
     ),
@@ -247,10 +265,7 @@ it('only adds a workflow link to the participating Stack', async () => {
     </>,
     {
       route: '/stacks/edit/stack',
-      groups: {
-        connectionFactory: () => new FakeRealtimeConnection(),
-        startConnection: (connection) => connection.start(),
-      },
+      groups,
     },
   );
   expect(await screen.findByRole('link', { name: 'View active workflow' })).toHaveAttribute(
@@ -303,7 +318,6 @@ async function selectTargets(user: ReturnType<typeof renderCitadel>['user']) {
 }
 
 it('blocks submission if the selected backup policy changes in realtime', async () => {
-  server.use(http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])));
   const { user } = show('/workflows?quick=stack');
   const start = await selectTargets(user);
   changePolicy();
@@ -332,7 +346,6 @@ function changePolicy() {
 it('offers only executable rules matching the outcome and Stack and submits the selected rule', async () => {
   let body: unknown;
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.post('*/api/v1/workflows/runs', async ({ request }) => {
       body = await request.json();
       return HttpResponse.json(run);
@@ -353,7 +366,6 @@ it('offers only executable rules matching the outcome and Stack and submits the 
 it('retains a global rule selected before choosing a Stack', async () => {
   let submitted: unknown;
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.post('*/api/v1/workflows/runs', async ({ request }) => {
       submitted = await request.json();
       return HttpResponse.json(run);
@@ -370,7 +382,6 @@ it('retains a global rule selected before choosing a Stack', async () => {
 });
 
 it('rechecks a selected rule when reopening Alerts after a remote edit', async () => {
-  server.use(http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])));
   const { user } = show('/workflows?quick=stack');
   const start = await selectTargets(user);
   const toggle = screen.getByRole('button', { name: /Alerts/ });
@@ -391,7 +402,6 @@ it.each(['rule removal', 'license downgrade'])(
   async (cause) => {
     let advanced = true;
     server.use(
-      http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
       http.get('*/api/v1/license/entitlements', () =>
         HttpResponse.json({ capabilities: [{ capability: 'AdvancedAlerting', enabled: advanced }] }),
       ),
@@ -449,12 +459,9 @@ it('saves the reordered graph and runs the exact revision with its selected targ
   let saved: WorkflowDefinitionView | undefined;
   let submitted: unknown;
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    ...definitionReads(() => HttpResponse.json(saved ? [saved] : [])),
-    http.put('*/api/v1/workflows/definitions', async ({ request }) => {
-      const body = (await request.json()) as WorkflowDefinitionView;
-      saved = { ...body, version: body.version + 1 };
-      return HttpResponse.json(saved);
+    ...definitionReads(() => saved),
+    saveWorkflow((d) => {
+      saved = d;
     }),
     http.post('*/api/v1/workflows/runs', async ({ request }) => {
       submitted = await request.json();
@@ -462,7 +469,9 @@ it('saves the reordered graph and runs the exact revision with its selected targ
     }),
   );
   const { user } = show();
-  await user.click(await screen.findByRole('link', { name: 'Back up and deploy' }));
+  await user.click(await screen.findByRole('button', { name: 'Add Workflow' }));
+  expect(screen.queryByText('Back up and deploy')).not.toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Back up' }));
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Safe update');
   for (const [name, value] of [
     ['Stack', 'counter'],
@@ -471,6 +480,8 @@ it('saves the reordered graph and runs the exact revision with its selected targ
     await user.click(screen.getByRole('combobox', { name }));
     await user.click(await screen.findByRole('option', { name: value }));
   }
+  await user.click(screen.getByRole('button', { name: 'Deploy Stack' }));
+  await user.click(screen.getByRole('button', { name: 'Check health' }));
   await user.click(screen.getByRole('button', { name: 'Add step' }));
   await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delay' }));
   await user.click(screen.getByRole('button', { name: 'Move Delay up' }));
@@ -478,6 +489,9 @@ it('saves the reordered graph and runs the exact revision with its selected targ
   await user.click(saveButton());
   await screen.findByRole('button', { name: 'Run workflow' });
   const start = () => screen.getByRole('button', { name: 'Run workflow' });
+  const remove = screen.getByRole('button', { name: /Delete/ });
+  expect(start().closest('header')).toContainElement(remove);
+  expect(start().compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(saved).toMatchObject({
     name: 'Safe update',
     version: 1,
@@ -536,18 +550,8 @@ it('renders a saved run snapshot with distinct results for repeated steps and na
 });
 
 it('duplicates as a new definition and protects the active editor from concurrent updates', async () => {
-  let original = {
-    id: 'demo',
-    version: 3,
-    name: 'Maintenance',
-    stackId: 'stack',
-    backupPolicyId: 'policy',
-    nodes: [{ kind: 'Backup' }],
-  };
-  server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    ...definitionReads(() => HttpResponse.json([original])),
-  );
+  let original = backupWorkflow(3);
+  server.use(...definitionReads(() => original));
   const { user, router } = show();
   await user.click(await screen.findByRole('button', { name: 'Open menu' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
@@ -566,23 +570,7 @@ it('duplicates as a new definition and protects the active editor from concurren
 it('confirms deletion of the displayed revision', async () => {
   let deleted = false;
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    ...definitionReads(() =>
-      HttpResponse.json(
-        deleted
-          ? []
-          : [
-              {
-                id: 'demo',
-                version: 3,
-                name: 'Maintenance',
-                stackId: 'stack',
-                backupPolicyId: 'policy',
-                nodes: [{ kind: 'Backup' }],
-              },
-            ],
-      ),
-    ),
+    ...definitionReads(() => (deleted ? undefined : backupWorkflow(3))),
     http.delete('*/api/v1/workflows/definitions/demo/3', () => {
       deleted = true;
       return HttpResponse.json(true);
@@ -617,10 +605,7 @@ it('links only participating Deployments and removes membership after realtime i
     </>,
     {
       route: '/deployments/edit/api',
-      groups: {
-        connectionFactory: () => (fake = new FakeRealtimeConnection()),
-        startConnection: (connection) => connection.start(),
-      },
+      groups,
     },
   );
   const button = await screen.findByRole('button', { name: 'Linked workflows' });
@@ -633,7 +618,6 @@ it('links only participating Deployments and removes membership after realtime i
 
 it('limits the node pickers to enabled executable Scripts and applicable Deployments', async () => {
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.get('*/api/v1/scripts', () =>
       HttpResponse.json({
         scripts: [
@@ -682,19 +666,10 @@ it('rejects delays that consume the health window but allows them after verifica
 
 it('blocks execution of a saved workflow when a Script is no longer executable', async () => {
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    ...definitionReads(() =>
-      HttpResponse.json([
-        {
-          id: 'demo',
-          version: 1,
-          name: 'Maintenance',
-          stackId: 'stack',
-          backupPolicyId: 'policy',
-          nodes: [{ kind: 'Backup' }, { kind: 'Script', scriptId: 'test' }],
-        },
-      ]),
-    ),
+    ...definitionReads(() => ({
+      ...backupWorkflow(),
+      nodes: [{ kind: 'Backup' }, { kind: 'Script', scriptId: 'test' }],
+    })),
     http.get('*/api/v1/scripts', () =>
       HttpResponse.json({
         scripts: [{ id: 'test', name: 'Smoke test', enabled: true, capabilities: { canExecute: false } }],
@@ -723,7 +698,6 @@ it('keeps the last authorized run outside the recent window and follows a newer 
         },
       ]);
     }),
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
   );
   show();
   const row = within(await screen.findByRole('row', { name: /Quiet workflow/ }));
@@ -741,7 +715,7 @@ it('keeps the last authorized run outside the recent window and follows a newer 
   expect(refreshed.queryByRole('link', { name: /Succeeded/ })).not.toBeInTheDocument();
 });
 
-it('refreshes only the affected list and reconciles both on reconnect', async () => {
+it('reconciles definition changes without downloading the recent runs list', async () => {
   let runs = 0,
     definitions = 0;
   server.use(
@@ -751,30 +725,26 @@ it('refreshes only the affected list and reconciles both on reconnect', async ()
     }),
     ...definitionReads(() => {
       definitions++;
-      return HttpResponse.json([]);
+      return undefined;
     }),
   );
   show();
   await screen.findByRole('button', { name: 'Add Workflow' });
   await waitFor(() => expect(definitions).toBeGreaterThan(0));
-  const baseline = [runs, definitions];
+  expect(screen.queryByText('Your recent runs')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Back up and deploy/)).not.toBeInTheDocument();
+  const baseline = definitions;
   act(() => fake.emit('WorkflowRunsChanged', 'WorkflowRun'));
-  await waitFor(() => expect(runs).toBeGreaterThan(baseline[0]));
-  expect(definitions).toBe(baseline[1]);
-  const before = runs;
+  expect(definitions).toBe(baseline);
   act(() => fake.emit('WorkflowRunsChanged', 'WorkflowDefinition'));
-  await waitFor(() => expect(definitions).toBeGreaterThan(baseline[1]));
-  expect(runs).toBe(before);
+  await waitFor(() => expect(definitions).toBeGreaterThan(baseline));
   const after = definitions;
   act(() => fake.emit('WorkflowRunsChanged', null));
-  await waitFor(() => {
-    expect(runs).toBeGreaterThan(before);
-    expect(definitions).toBeGreaterThan(after);
-  });
+  await waitFor(() => expect(definitions).toBeGreaterThan(after));
+  expect(runs).toBe(0);
 });
 
 it('restores the form and unsaved graph after reload and clears them on discard', async () => {
-  server.use(http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])));
   const { user, router } = show('/workflows/add');
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'Nightly backup');
   await user.click(await screen.findByRole('button', { name: 'Delay' }));
@@ -812,15 +782,10 @@ it('authors an independent Script workflow, repairs a detached path and starts t
       stackReads.push('policies');
       return HttpResponse.json({ policies: [] });
     }),
-    http.get('*/api/v1/scripts', () =>
-      HttpResponse.json({
-        scripts: [{ id: 'script', name: 'Smoke test', enabled: true, capabilities: { canExecute: true } }],
-      }),
-    ),
-    ...definitionReads(() => HttpResponse.json(saved ? [saved] : [])),
-    http.put('*/api/v1/workflows/definitions', async ({ request }) => {
-      saved = { ...((await request.json()) as WorkflowDefinitionView), version: 1 };
-      return HttpResponse.json(saved);
+    scriptCatalog('script', 'Smoke test'),
+    ...definitionReads(() => saved),
+    saveWorkflow((d) => {
+      saved = d;
     }),
     http.post('*/api/v1/workflows/runs', async ({ request }) => {
       submitted = await request.json();
@@ -845,13 +810,14 @@ it('authors an independent Script workflow, repairs a detached path and starts t
   await user.click(screen.getByRole('combobox', { name: 'Connect after' }));
   await user.click(await screen.findByRole('option', { name: 'Manual start' }));
   await user.click(save);
-  const start = await screen.findByRole('button', { name: 'Run workflow' });
+  await screen.findByRole('button', { name: 'Run workflow' });
+  const start = () => screen.getByRole('button', { name: 'Run workflow' });
   expect(saved?.nodes).toEqual([{ kind: 'Script', scriptId: 'script' }]);
   expect(saved?.positions).toHaveLength(2);
   expect(saved?.stackId).toBeUndefined();
   expect(saved?.backupPolicyId).toBeUndefined();
-  await waitFor(() => expect(start).toBeEnabled());
-  await user.click(start);
+  await waitFor(() => expect(start()).toBeEnabled());
+  await user.click(start());
   await waitFor(() => expect(submitted).toMatchObject({ workflow: { id: saved?.id, version: 1 } }));
   expect(submitted).not.toHaveProperty('stackId');
   expect(submitted).not.toHaveProperty('backupPolicyId');
@@ -862,21 +828,7 @@ it('authors an independent Script workflow, repairs a detached path and starts t
 });
 
 it('requires explicit review when a saved link opens a newer revision', async () => {
-  server.use(
-    ...definitionReads(() =>
-      HttpResponse.json([
-        {
-          id: 'demo',
-          version: 3,
-          name: 'Updated settings',
-          stackId: 'stack',
-          backupPolicyId: 'policy',
-          nodes: [{ kind: 'Backup' }],
-        },
-      ]),
-    ),
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-  );
+  server.use(...definitionReads(() => backupWorkflow(3, 'Updated settings', 'demo')));
   const { user } = show('/workflows?workflow=demo&revision=2');
   expect(await screen.findByText(/workflow changed elsewhere/i)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Run workflow' })).toBeDisabled();
@@ -885,16 +837,9 @@ it('requires explicit review when a saved link opens a newer revision', async ()
 });
 
 it('blocks a new Stack run while an earlier revision of the same workflow is running elsewhere', async () => {
-  const workflow = {
-    id: 'demo',
-    version: 2,
-    name: 'Maintenance',
-    stackId: 'stack',
-    backupPolicyId: 'policy',
-    nodes: [{ kind: 'Backup' }],
-  };
+  const workflow = backupWorkflow(2);
   server.use(
-    ...definitionReads(() => HttpResponse.json([workflow])),
+    ...definitionReads(() => workflow),
     http.get('*/api/v1/workflows/runs', () =>
       HttpResponse.json([{ ...run, stackId: 'other', definition: { ...workflow, version: 1, stackId: 'other' } }]),
     ),
@@ -905,21 +850,7 @@ it('blocks a new Stack run while an earlier revision of the same workflow is run
 });
 
 it('starts a replacement backup empty and restores its original targets on undo', async () => {
-  server.use(
-    ...definitionReads(() =>
-      HttpResponse.json([
-        {
-          id: 'demo',
-          version: 1,
-          name: 'Maintenance',
-          stackId: 'stack',
-          backupPolicyId: 'policy',
-          nodes: [{ kind: 'Backup' }],
-        },
-      ]),
-    ),
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-  );
+  server.use(...definitionReads(() => backupWorkflow()));
   const { user } = show('/workflows?workflow=demo');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Run workflow' })).toBeEnabled());
   await user.click(screen.getByRole('button', { name: 'Remove Back up' }));
@@ -935,16 +866,10 @@ it('starts a replacement backup empty and restores its original targets on undo'
 it('allows the same Script before and after a delay and saves each occurrence', async () => {
   let saved: WorkflowDefinitionView | undefined;
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    ...definitionReads(() => HttpResponse.json(saved ? [saved] : [])),
-    http.get('*/api/v1/scripts', () =>
-      HttpResponse.json({
-        scripts: [{ id: 'check', name: 'Smoke test', enabled: true, capabilities: { canExecute: true } }],
-      }),
-    ),
-    http.put('*/api/v1/workflows/definitions', async ({ request }) => {
-      saved = { ...((await request.json()) as WorkflowDefinitionView), version: 1 };
-      return HttpResponse.json(saved);
+    ...definitionReads(() => saved),
+    scriptCatalog('check', 'Smoke test'),
+    saveWorkflow((d) => {
+      saved = d;
     }),
   );
   const { user } = show('/workflows?workflow=new');
@@ -968,7 +893,6 @@ it('allows the same Script before and after a delay and saves each occurrence', 
 
 it('explains a disabled Save on hover and jumps to a duplicate Deployment for repair', async () => {
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.get('*/api/v1/deployments', () =>
       HttpResponse.json({
         deployments: ['API', 'Worker'].map((name) => ({ id: name, name, capabilities: { canApply: true } })),
@@ -1000,20 +924,12 @@ it('explains a disabled Save on hover and jumps to a duplicate Deployment for re
 
 it('uses the resource table and keeps automation and parallelism on the same draft across tabs', async () => {
   let saved: WorkflowDefinitionView | undefined;
-  const workflow: WorkflowDefinitionView = {
-    id: 'nightly',
-    version: 1,
-    name: 'Nightly backup',
-    stackId: 'stack',
-    backupPolicyId: 'policy',
-    nodes: [{ kind: 'Backup' }],
-  };
+  const workflow: WorkflowDefinitionView = backupWorkflow(1, 'Nightly backup', 'nightly');
   server.use(
     http.get('*/api/v1/license/entitlements', () =>
       HttpResponse.json({ capabilities: [{ capability: 'AutomatedOperations', enabled: true }] }),
     ),
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    ...definitionReads(() => HttpResponse.json([saved ?? workflow])),
+    ...definitionReads(() => saved ?? workflow),
     http.patch('*/api/v1/workflows/definitions/nightly', async ({ request }) => {
       const patch = (await request.json()) as PatchWorkflowMetadataInput;
       expect(patch).toEqual({ version: 1, description: 'Before deployment' });
@@ -1061,19 +977,11 @@ it('uses the resource table and keeps automation and parallelism on the same dra
 
 it('pauses automation on duplicate and makes saving without a license possible by disabling it', async () => {
   const definition = {
-    id: 'nightly',
-    version: 2,
-    name: 'Scheduled',
-    stackId: 'stack',
-    backupPolicyId: 'policy',
-    nodes: [{ kind: 'Backup' }],
+    ...backupWorkflow(2, 'Scheduled', 'nightly'),
     schedule: { cron: '0 2 * * *', timeZone: 'UTC' },
     enabled: true,
   };
-  server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    ...definitionReads(() => HttpResponse.json([definition])),
-  );
+  server.use(...definitionReads(() => definition));
   const { user, router } = show('/workflows?copy=nightly#config');
   const enabled = await screen.findByRole('switch', { name: 'Enable automatic runs' });
   expect(enabled).not.toBeChecked();
@@ -1092,11 +1000,7 @@ it('follows only the selected parallel step, clears ephemeral output and switche
   let done = false;
   let scriptLogRequests = 0;
   server.use(
-    http.get('*/api/v1/scripts', () =>
-      HttpResponse.json({
-        scripts: [{ id: 'script', name: 'Deploy test', enabled: true, capabilities: { canExecute: true } }],
-      }),
-    ),
+    scriptCatalog('script', 'Deploy test'),
     http.get('*/api/v1/scripts/script/runs/script-run/logs', () => {
       scriptLogRequests++;
       return HttpResponse.json({ runId: 'script-run', logs: 'Final saved output' });
@@ -1201,31 +1105,44 @@ it('streams receipt logs inline for the selected deployment', async () => {
   expect(await screen.findByText('Starting stack service')).toBeVisible();
 });
 
+it('loads only the catalogs referenced by the YAML draft, including flow-style steps', async () => {
+  const reads: string[] = [];
+  server.use(
+    ...definitionReads(() => backupWorkflow()),
+    http.get('*/api/v1/deployments', () => {
+      reads.push('deployments');
+      return HttpResponse.json({ deployments: [{ id: 'api', name: 'API', capabilities: { canApply: true } }] });
+    }),
+    http.get('*/api/v1/scripts', () => {
+      reads.push('scripts');
+      return HttpResponse.json({ scripts: [] });
+    }),
+  );
+  const { user } = show('/workflows/edit/demo/');
+  await user.click(await screen.findByRole('radio', { name: 'YAML' }));
+  const source = await screen.findByRole('textbox', { name: 'Workflow YAML' });
+  fireEvent.change(source, { target: { value: 'name: Test\n# deployment: ignored\nsteps: [{delay: 5}]' } });
+  expect(reads).toEqual([]);
+  fireEvent.change(source, { target: { value: 'name: Test\nsteps: [{deployment: API}]' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Apply YAML' })).toBeEnabled());
+  expect(reads).toEqual(['deployments']);
+  await user.click(screen.getByRole('button', { name: 'Apply YAML' }));
+  expect(await screen.findByText('API')).toBeVisible();
+  expect(reads).toEqual(['deployments']);
+});
+
 it('keeps unapplied YAML out of saves and applies the edited graph, metadata and Script event in one revision', async () => {
   let saved: WorkflowDefinitionView | undefined;
-  const workflow = {
-    id: 'nightly',
-    version: 1,
-    name: 'Nightly backup',
-    stackId: 'stack',
-    backupPolicyId: 'policy',
-    nodes: [{ kind: 'Backup' }],
-  };
+  const workflow = backupWorkflow(1, 'Nightly backup', 'nightly');
   server.use(
     http.get('*/api/v1/license/entitlements', () =>
       HttpResponse.json({ capabilities: [{ capability: 'AutomatedOperations', enabled: true }] }),
     ),
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    http.get('*/api/v1/scripts', () =>
-      HttpResponse.json({
-        scripts: [{ id: 'script', name: 'Smoke test', enabled: true, capabilities: { canExecute: true } }],
-      }),
-    ),
+    scriptCatalog('script', 'Smoke test'),
     http.get('*/api/v1/deployments', () => HttpResponse.json({ deployments: [] })),
-    ...definitionReads(() => HttpResponse.json([saved ?? workflow])),
-    http.put('*/api/v1/workflows/definitions', async ({ request }) => {
-      saved = { ...((await request.json()) as WorkflowDefinitionView), version: 2 };
-      return HttpResponse.json(saved);
+    ...definitionReads(() => saved ?? workflow),
+    saveWorkflow((d) => {
+      saved = d;
     }),
   );
   const { user } = show('/workflows?workflow=nightly#designer');
@@ -1304,20 +1221,8 @@ it('accepts a terminal cancellation response without waiting for another socket 
 it('stops showing the editor when an authorized definition becomes inaccessible', async () => {
   let revoked = false;
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     ...definitionReads(() =>
-      revoked
-        ? new HttpResponse(null, { status: 403 })
-        : HttpResponse.json([
-            {
-              id: 'demo',
-              version: 1,
-              name: 'Private workflow',
-              stackId: 'stack',
-              backupPolicyId: 'policy',
-              nodes: [{ kind: 'Backup' }],
-            },
-          ]),
+      revoked ? new HttpResponse(null, { status: 403 }) : backupWorkflow(1, 'Private workflow', 'demo'),
     ),
   );
   show('/workflows?workflow=demo');
@@ -1328,12 +1233,13 @@ it('stops showing the editor when an authorized definition becomes inaccessible'
   expect(screen.getByText(/do not have permission/)).toBeVisible();
 });
 
-it('stops the live output subscription after losing access without trying the older run fallback', async () => {
+it('stops live output when access is revoked and never falls back to the full history', async () => {
   let revoked = false;
-  let lookups = 0;
+  const lookups: (string | null)[] = [];
   server.use(
+    http.get('*/api/v1/profile/preferences', () => HttpResponse.json({})),
     http.get('*/api/v1/workflows/runs', ({ request }) => {
-      if (new URL(request.url).searchParams.has('runId')) lookups++;
+      lookups.push(new URL(request.url).searchParams.get('runId'));
       return revoked ? new HttpResponse(null, { status: 403 }) : HttpResponse.json([run]);
     }),
   );
@@ -1343,7 +1249,7 @@ it('stops the live output subscription after losing access without trying the ol
   act(() => fake.emit('WorkflowRunsChanged', 'WorkflowRun'));
   await waitFor(() => expect(fake.listenerCount('OperationLogsUpdated')).toBe(0));
   expect(screen.queryByText('Run details')).not.toBeInTheDocument();
-  expect(lookups).toBe(0);
+  expect(lookups).toEqual(['run', 'run']);
 });
 
 it('clears inline output when expiry is reported while loading older logs', async () => {
@@ -1368,21 +1274,9 @@ it('clears inline output when expiry is reported while loading older logs', asyn
 
 it('requires explicit review of a changed backup policy when applying unrelated YAML edits', async () => {
   server.use(
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.get('*/api/v1/scripts', () => HttpResponse.json({ scripts: [] })),
     http.get('*/api/v1/deployments', () => HttpResponse.json({ deployments: [] })),
-    ...definitionReads(() =>
-      HttpResponse.json([
-        {
-          id: 'demo',
-          version: 1,
-          name: 'Nightly backup',
-          stackId: 'stack',
-          backupPolicyId: 'policy',
-          nodes: [{ kind: 'Backup' }],
-        },
-      ]),
-    ),
+    ...definitionReads(() => backupWorkflow(1, 'Nightly backup', 'demo')),
   );
   const { user } = show('/workflows?workflow=demo#designer');
   await user.click(await screen.findByRole('radio', { name: 'YAML' }));
@@ -1398,10 +1292,7 @@ it('requires explicit review of a changed backup policy when applying unrelated 
 });
 
 it('keeps the selected run open if an earlier manual start finishes in the background', async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { gate, release } = pendingResponse();
   const earlier = { ...run, id: 'previous', status: 'Succeeded', step: 'Health' };
   let started = false;
   server.use(
@@ -1412,28 +1303,28 @@ it('keeps the selected run open if an earlier manual start finishes in the backg
       return HttpResponse.json(run);
     }),
   );
-  const { user, router } = show('/workflows?quick=stack');
+  const { user, router, queryClient } = show('/workflows?quick=stack');
   await user.click(await selectTargets(user));
   expect(await screen.findByRole('button', { name: 'Starting…' })).toBeDisabled();
-  await user.click(screen.getByRole('link', { name: /counter.*Succeeded/ }));
+  await act(() => router.navigate('/workflows?run=previous'));
   expect(await screen.findByText('Run details')).toBeVisible();
   release();
-  expect(await screen.findByRole('link', { name: /counter.*Running/ })).toBeVisible();
+  await waitFor(() =>
+    expect(queryClient.getQueryData<{ data: WorkflowRunView[] }>(['listWorkflowRuns', {}])?.data[0]?.id).toBe('run'),
+  );
   expect(router.state.location.search).toBe('?run=previous');
   expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
 });
 
-it('merges the committed run into a pending first page and keeps unrelated rows without more reads', async () => {
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+it('merges a committed run into a pending exact read without downloading the recent runs list', async () => {
+  const { gate, release } = pendingResponse();
   let reads = 0;
   server.use(
-    http.get('*/api/v1/workflows/runs', async () => {
+    http.get('*/api/v1/workflows/runs', async ({ request }) => {
       reads++;
+      expect(new URL(request.url).searchParams.get('runId')).toBe('run');
       await gate;
-      return HttpResponse.json([run, { ...run, id: 'other', status: 'Succeeded' }]);
+      return HttpResponse.json([run]);
     }),
   );
   show('/workflows?run=run');
@@ -1444,8 +1335,9 @@ it('merges the committed run into a pending first page and keeps unrelated rows 
   const finished = { ...run, status: 'Cancelled', cancelRequested: true, finishedAt: '2026-12-31T12:05:00Z' };
   act(() => fake.emit('WorkflowRunUpdated', finished));
   release();
-  expect(await screen.findByRole('link', { name: /counter.*Cancelled/ })).toBeVisible();
-  expect(screen.getByRole('link', { name: /counter.*Succeeded/ })).toBeVisible();
+  expect(await screen.findByText('Run details')).toBeVisible();
+  expect(screen.queryByText('Your recent runs')).not.toBeInTheDocument();
+  expect(within(screen.getByRole('list', { name: 'Workflow steps' })).getByText('Cancelled')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
   act(() => fake.emit('WorkflowRunUpdated', run));
   expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument();
@@ -1469,6 +1361,7 @@ it('patches an older selected run while preserving recent history ordering and s
     }),
   );
   const { queryClient } = show('/workflows?run=run');
+  queryClient.setQueryData(['listWorkflowRuns', {}], { data: recent });
   await screen.findByRole('button', { name: 'Cancel run' });
   act(() => fake.emit('WorkflowRunUpdated', { ...run, status: 'Cancelled', cancelRequested: true }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel run' })).not.toBeInTheDocument());
@@ -1479,7 +1372,7 @@ it('patches an older selected run while preserving recent history ordering and s
   act(() => fake.emit('WorkflowRunUpdated', { ...run, id: 'new', trigger: 'Schedule' }));
   expect(cached()).toHaveLength(100);
   expect(cached()[0].id).toBe('new');
-  expect(reads).toBe(2);
+  expect(reads).toBe(1);
 });
 
 it('updates only the matching active Stack and removes the link on settlement without reloading', async () => {
@@ -1498,10 +1391,7 @@ it('updates only the matching active Stack and removes the link on settlement wi
     {
       route: '/stacks/edit/stack',
       auth: { accessToken: 'header.' + btoa(JSON.stringify({ sub: 'demo' })) + '.signature' },
-      groups: {
-        connectionFactory: () => (fake = new FakeRealtimeConnection()),
-        startConnection: (connection) => connection.start(),
-      },
+      groups,
     },
   );
   await waitFor(() => expect(reads).toBe(2));
@@ -1528,6 +1418,10 @@ it('updates only the matching active Stack and removes the link on settlement wi
   await waitFor(() => expect(screen.queryByRole('link', { name: 'View active workflow' })).not.toBeInTheDocument());
   await act(async () => {
     fake.emit('WorkflowRunUpdated', { ...run, id: 'later', startedAt: '2026-12-31T12:05:00Z' });
+    // The first event for a short run may already be its final result.
+    const short = { ...run, id: 'short', startedAt: '2026-12-31T12:06:00Z' };
+    fake.emit('WorkflowRunUpdated', { ...short, status: 'Succeeded' });
+    fake.emit('WorkflowRunUpdated', short);
   });
   expect(screen.queryByRole('link', { name: 'View active workflow' })).not.toBeInTheDocument();
   expect(reads).toBe(2);
@@ -1543,8 +1437,8 @@ it('ignores a running snapshot that would regress a parallel step after a newer 
     ],
   };
   server.use(http.get('*/api/v1/workflows/runs', () => HttpResponse.json([existing])));
-  const { queryClient } = show();
-  expect(await screen.findByRole('link', { name: /counter.*Running/ })).toBeVisible();
+  const { queryClient } = show('/workflows?quick=stack');
+  await screen.findByRole('button', { name: 'Run workflow' });
   const cached = () => queryClient.getQueryData<{ data: WorkflowRunView[] }>(['listWorkflowRuns', {}])!.data[0];
   act(() =>
     fake.emit('WorkflowRunUpdated', {
@@ -1573,10 +1467,8 @@ it('loads the selected workflow runs across revisions and merges only matching l
   const earlier = { ...run, id: 'previous', status: 'Succeeded', definition: { ...definition, version: 1 } };
   let reads = 0;
   server.use(
-    ...definitionReads(() => HttpResponse.json([definition])),
-    http.get('*/api/v1/scripts', () =>
-      HttpResponse.json({ scripts: [{ id: 'test', enabled: true, capabilities: { canExecute: true }, name: 'Test' }] }),
-    ),
+    ...definitionReads(() => definition),
+    scriptCatalog('test', 'Test'),
     http.get('*/api/v1/workflows/runs', ({ request }) => {
       if (new URL(request.url).searchParams.get('definitionId') !== 'nightly') return HttpResponse.json([]);
       reads++;
@@ -1612,15 +1504,12 @@ it('saves header edits and tags against the displayed revision and scopes Histor
     http.get('*/api/v1/tags', () =>
       HttpResponse.json({ tags: [{ id: 'prod', name: 'Production', color: '#113355', normalizedName: 'production' }] }),
     ),
-    http.get('*/api/v1/scripts', () =>
-      HttpResponse.json({ scripts: [{ id: 'test', name: 'Test', enabled: true, capabilities: { canExecute: true } }] }),
-    ),
+    scriptCatalog('test', 'Test'),
     http.get('*/api/v1/workflows/definitions', () => {
       listReads++;
       return HttpResponse.json([]);
     }),
     http.get('*/api/v1/workflows/definitions/release', () => HttpResponse.json(definition)),
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.patch('*/api/v1/workflows/definitions/release', async ({ request }) => {
       const body = (await request.json()) as PatchWorkflowMetadataInput;
       writes.push(body);
@@ -1662,18 +1551,17 @@ it('saves header edits and tags against the displayed revision and scopes Histor
 });
 
 it('does not navigate away from the list when a pending header edit settles', async () => {
-  const definition = { id: 'release', version: 3, name: 'Release', nodes: [{ kind: 'Script', scriptId: 'test' }] };
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const definition: WorkflowDefinitionView = {
+    id: 'release',
+    version: 3,
+    name: 'Release',
+    nodes: [{ kind: 'Script', scriptId: 'test' }],
+  };
+  const { gate, release } = pendingResponse();
   let started = false;
   server.use(
-    ...definitionReads(() => HttpResponse.json([definition])),
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
-    http.get('*/api/v1/scripts', () =>
-      HttpResponse.json({ scripts: [{ id: 'test', name: 'Test', enabled: true, capabilities: { canExecute: true } }] }),
-    ),
+    ...definitionReads(() => definition),
+    scriptCatalog('test', 'Test'),
     http.patch('*/api/v1/workflows/definitions/release', async () => {
       started = true;
       await gate;
@@ -1705,7 +1593,6 @@ it('requires every selected tag in the workflow resource list', async () => {
         ],
       }),
     ),
-    http.get('*/api/v1/workflows/runs', () => HttpResponse.json([])),
     http.get('*/api/v1/workflows/definitions', ({ request }) => {
       const tags = new URL(request.url).searchParams
         .getAll('tags')

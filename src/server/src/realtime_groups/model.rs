@@ -80,7 +80,7 @@ impl Group {
         if let Topic::Activity { kind, id } = self.topic()
             && kind == "Workflow"
         {
-            return event.resource_type == "WorkflowDefinition"
+            return matches!(event.resource_type, "WorkflowDefinition" | "WorkflowRun")
                 && lease.belongs_to(event.resource_id)
                 && event.payload["definitionId"]
                     .as_str()

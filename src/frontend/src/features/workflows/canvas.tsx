@@ -48,12 +48,10 @@ import {
   initialGraph,
   height,
   remove,
-  singleton,
   startId,
   width,
 } from './designer';
-import { describe, type Labels } from './steps';
-import { progress, registry, type Kind } from './nodes';
+import { describe, type Labels, progress, registry, type Kind, maxSteps, singleton } from './nodes';
 import '@xyflow/react/dist/style.css';
 import './canvas.css';
 
@@ -151,7 +149,7 @@ function Palette({
       {choices.map((kind) => {
         const { title, Icon, initial } = registry[kind];
         const used = singleton(kind) && editor.steps.some((s) => s.node?.kind === kind);
-        const disabled = used || editor.steps.length >= 33 || (inherit && singleton(kind));
+        const disabled = used || editor.steps.length > maxSteps || (inherit && singleton(kind));
         return (
           <Button
             key={kind}
@@ -460,7 +458,7 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
         <div className="absolute left-3 top-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-1 rounded-lg border bg-card p-1 shadow-xs">
           <Popover open={adding} onOpenChange={setAdding}>
             <PopoverTrigger asChild>
-              <Button type="button" size="sm" variant="ghost" disabled={steps.length >= 33}>
+              <Button type="button" size="sm" variant="ghost" disabled={steps.length > maxSteps}>
                 <Plus />
                 Add step
               </Button>
@@ -478,7 +476,7 @@ export function Canvas({ editor, labels, errors }: { editor: Designer; labels: L
                 variant="ghost"
                 aria-label="Add branch"
                 title="Add branch from selected step"
-                disabled={steps.length >= 33}>
+                disabled={steps.length > maxSteps}>
                 <GitBranchPlus />
               </Button>
             </PopoverTrigger>

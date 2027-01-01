@@ -1,7 +1,6 @@
 import { type ReactNode } from 'react';
-import { Navigate, useSearchParams, Link } from 'react-router';
+import { Navigate, useSearchParams } from 'react-router';
 import { AppContent } from '@/components/custom/app-content';
-import { Button } from '@/components/ui/button';
 import { resourceGroupActions } from '@/components/custom/action-bar';
 import { useResourceTagFilter } from '@/features/tags/components';
 import { filterByText } from '@/lib/resource-search';
@@ -18,16 +17,8 @@ export const WorkflowComponents: RegularResourceComponents<WorkflowRow> = {
   header: {
     subtitle: 'Connect actions, run workflows and follow their progress.',
     showTagFilter: true,
-    Actions: () => (
-      <Button size="sm" variant="outline" asChild>
-        <Link to="/workflows/add?template=stack">
-          <CitadelIcons.Stack />
-          Back up and deploy
-        </Link>
-      </Button>
-    ),
   },
-  emptyState: { description: 'Start with a blank workflow or use the Back up and deploy template.' },
+  emptyState: { description: 'Add a workflow to connect actions and track their runs.' },
   showTaskSheet: false,
   Provider: WorkflowPage,
   Content: WorkflowsTable,

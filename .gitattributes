@@ -1,4 +1,9 @@
 * text=auto
+# OpenAPI output and the generated TypeScript client
+schema/v1.json linguist-generated=true
+schema/public-v1.json linguist-generated=true
+src/frontend/src/api/schema/swagger.json linguist-generated=true
+src/frontend/src/api/generated/*.ts linguist-generated=true
 *.sh text eol=lf
 deploy/install/docker-compose.yml text eol=lf
 *.rs text eol=lf

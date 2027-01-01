@@ -5,9 +5,18 @@ import {
   WorkflowEventOutcome,
   type WorkflowDefinitionView,
 } from '@/api/generated/api.types';
-import { checkCron } from './config';
+import { checkCron, checkParallelism, validateName, validateDescription } from './config';
 import { coordinateLimit, initialGraph } from './designer';
-import { linearGraph, stepIssues, type Node, type WorkflowLink } from './nodes';
+import {
+  linearGraph,
+  stepIssues,
+  type Node,
+  type WorkflowLink,
+  registry,
+  nodeTarget,
+  maxSteps,
+  defaultParallelism,
+} from './nodes';
 
 export const maxYamlBytes = 64 * 1024;
 const parseOptions = { prettyErrors: false, stringKeys: true, resolveKnownTags: false };
@@ -50,7 +59,7 @@ export function earlierSteps(previous: string, newStep: boolean): string[] {
   if (previous.length > maxYamlBytes) return [];
   try {
     const steps = parseDocument(previous, parseOptions).get('steps', true);
-    if (!isSeq(steps) || steps.items.length > 32) return [];
+    if (!isSeq(steps) || steps.items.length > maxSteps) return [];
     return steps.items.slice(0, newStep ? undefined : -1).flatMap((step, i) => {
       if (!isMap(step)) return [];
       const id = step.get('id') ?? 'step-' + (i + 1);
@@ -61,7 +70,8 @@ export function earlierSteps(previous: string, newStep: boolean): string[] {
   }
 }
 
-export const actions = ['script', 'deployment', 'delay', 'backup', 'deploy', 'health'] as const;
+const specs = Object.values(registry);
+export const actions = specs.map((s) => s.yaml);
 export const fields = [
   'name',
   'description',
@@ -87,20 +97,9 @@ export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog) {
     return value;
   }
   function action(node: Node) {
-    switch (node.kind) {
-      case 'Script':
-        return { script: reference(node.scriptId, catalog.scripts) ?? '' };
-      case 'Deployment':
-        return { deployment: reference(node.deploymentId, catalog.deployments) ?? '' };
-      case 'Delay':
-        return { delay: node.seconds };
-      case 'Backup':
-        return { backup: true };
-      case 'Deploy':
-        return { deploy: true };
-      case 'Health':
-        return { health: true };
-    }
+    const target = nodeTarget(node);
+    if (target) return { [target.spec.yaml]: reference(target.id, catalog[target.spec.catalog]) ?? '' };
+    return { [registry[node.kind].yaml]: node.kind === 'Delay' ? node.seconds : true };
   }
   const graph = def.graph?.length ? def.graph : linearGraph(def.nodes);
   const alerts = Object.fromEntries(outcomes.map((key) => [key, reference(def[`${key}RuleId`], catalog.rules)]));
@@ -109,7 +108,7 @@ export function workflowYaml(def: WorkflowDefinitionView, catalog: Catalog) {
       name: def.name,
       description: def.description ?? undefined,
       enabled: def.enabled ?? true,
-      parallelism: def.parallelism ?? 4,
+      parallelism: def.parallelism ?? defaultParallelism,
       schedule: def.schedule ?? undefined,
       event: def.event
         ? { script: reference(def.event.scriptId, catalog.scripts) ?? '', outcome: def.event.outcome }
@@ -175,31 +174,30 @@ function point(value: unknown) {
 }
 
 function readAction(step: Record<string, unknown>, catalog: Catalog): Node {
-  const present = actions.filter((key) => Object.hasOwn(step, key));
+  const present = specs.filter((s) => Object.hasOwn(step, s.yaml));
   if (present.length !== 1) throw new Error('Choose exactly one action per step.');
-  const action = present[0];
-  switch (action) {
-    case 'script':
-      return { kind: 'Script', scriptId: resolve(step.script, action, catalog.scripts) };
-    case 'deployment':
-      return { kind: 'Deployment', deploymentId: resolve(step.deployment, action, catalog.deployments) };
-    case 'delay': {
-      if (typeof step.delay !== 'number') throw new Error('Specify a delay in seconds.');
-      return { kind: 'Delay', seconds: step.delay };
-    }
-    default:
-      if (step[action] !== true) throw new Error('Set ' + action + ' to true to include this step.');
-      return { kind: action === 'backup' ? 'Backup' : action === 'deploy' ? 'Deploy' : 'Health' };
+  const spec = present[0];
+  const value = step[spec.yaml];
+  if (spec.input === 'target') return spec.select(resolve(value, spec.yaml, catalog[spec.catalog]));
+  if (spec.input === 'seconds') {
+    if (typeof value !== 'number') throw new Error('Specify a delay in seconds.');
+    return { kind: 'Delay', seconds: value };
   }
+  if (value !== true) throw new Error('Set ' + spec.yaml + ' to true to include this step.');
+  return { ...spec.initial };
 }
+
+export type YamlTargets = { stacks: boolean; scripts: boolean; deployments: boolean; rules: boolean };
 
 export function readWorkflowYaml(
   source: string,
   draft: WorkflowDefinitionView,
   catalog: Catalog,
-):
+): { targets?: YamlTargets } & (
   | { definition: WorkflowDefinitionView; issue?: never }
-  | { issue: { lineNumber: number; message: string }; definition?: never } {
+  | { issue: { lineNumber: number; message: string }; definition?: never }
+) {
+  let targets: YamlTargets | undefined;
   const lines = new LineCounter();
   let lineNumber = 1;
   try {
@@ -214,24 +212,31 @@ export function readWorkflowYaml(
       lineNumber = isNode(node) && node.range ? lines.linePos(node.range[0]).line : 1;
     }
     const root = object(doc.toJS({ maxAliasCount: 0 }), fields);
+    // Inspect actual YAML keys before validation so newly typed or imported
+    // references can resolve even while their values are still incomplete.
+    const steps = Array.isArray(root.steps) ? root.steps.slice(0, maxSteps) : [];
+    const includes = (key: string) => steps.some((step) => step && Object.hasOwn(step, key));
+    targets = {
+      stacks: root.stack !== undefined || root.backupPolicy !== undefined || includes(registry.Backup.yaml),
+      scripts: root.event !== undefined || includes(registry.Script.yaml),
+      deployments: includes(registry.Deployment.yaml),
+      rules: root.alerts !== undefined,
+    };
     mark('name');
     const name = text(root.name, 'name');
-    if ([...name].length > 80 || /\p{Cc}/u.test(name))
-      throw new Error('Use up to 80 characters without control characters.');
+    const nameError = validateName(name);
+    if (nameError) throw new Error(nameError);
     const def: WorkflowDefinitionView = { id: draft.id, version: draft.version, name, nodes: [] };
     mark('description');
     if (root.description !== undefined) {
-      if (
-        typeof root.description !== 'string' ||
-        [...root.description].length > 1024 ||
-        root.description.includes('\0')
-      )
-        throw new Error('Use a description of at most 1,024 characters.');
+      if (typeof root.description !== 'string') throw new Error('Enter a description as text.');
+      const issue = validateDescription(root.description);
+      if (issue) throw new Error(issue);
       def.description = root.description;
     }
     mark('parallelism');
-    const parallelism = root.parallelism === undefined ? 4 : root.parallelism;
-    if (typeof parallelism !== 'number' || !Number.isInteger(parallelism) || parallelism < 1 || parallelism > 8)
+    const parallelism = root.parallelism === undefined ? defaultParallelism : root.parallelism;
+    if (typeof parallelism !== 'number' || checkParallelism(parallelism))
       throw new Error('Choose a whole number from 1 to 8 for parallelism.');
     def.parallelism = parallelism;
     mark('enabled');
@@ -264,7 +269,7 @@ export function readWorkflowYaml(
       def.event = { scriptId: resolve(event.script, 'script', catalog.scripts), outcome: event.outcome };
     }
     mark('steps');
-    if (!Array.isArray(root.steps) || !root.steps.length || root.steps.length > 32)
+    if (!Array.isArray(root.steps) || !root.steps.length || root.steps.length > maxSteps)
       throw new Error('Include 1–32 steps.');
     const graph: WorkflowLink[] = [];
     mark('start');
@@ -313,8 +318,11 @@ export function readWorkflowYaml(
     }
     def.graph = graph;
     def.positions = initialGraph(def.nodes, points, undefined, graph).map(({ position }) => [position.x, position.y]);
-    return { definition: def };
+    return { definition: def, targets };
   } catch (error) {
-    return { issue: { lineNumber, message: error instanceof Error ? error.message : 'Invalid workflow YAML.' } };
+    return {
+      targets,
+      issue: { lineNumber, message: error instanceof Error ? error.message : 'Invalid workflow YAML.' },
+    };
   }
 }

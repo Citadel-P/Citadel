@@ -116,6 +116,6 @@ including a busy target at admission, creates no run. A committed request
 survives a restart without creating a second run.
 
 [Trigger validation](../../src/features/workflows/src/service/triggers.rs)
-covers invalid combinations and schedules. The [PostgreSQL regression](../../src/infrastructure/adapters/tests/stack_persistence.rs)
+covers invalid combinations and schedules. The [PostgreSQL regression](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs)
 covers actor filtering, private schedule projections, event matching,
 schedule races, retry fairness, edits, duplicate suppression and atomic admission.

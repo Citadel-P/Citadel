@@ -1,30 +1,114 @@
 import { Activity, Timer } from 'lucide-react';
 import { WorkflowCondition, type WorkflowDefinitionView, type WorkflowRunView } from '@/api/generated/api.types';
+import type { useNodeTargets } from './targets';
 import { CitadelIcons } from '@/lib/icons';
 
 export type Node = WorkflowDefinitionView['nodes'][number];
 export type Kind = Node['kind'];
 
-type NodeRegistry = {
-  [K in Kind]: {
-    title: string;
-    Icon: typeof CitadelIcons.Stack;
-    initial: Extract<Node, { kind: K }>;
-  };
-};
-export const registry: NodeRegistry = {
-  Backup: { title: 'Back up', Icon: CitadelIcons.BackupPolicy, initial: { kind: 'Backup' } },
-  Deploy: { title: 'Deploy Stack', Icon: CitadelIcons.Stack, initial: { kind: 'Deploy' } },
-  Health: { title: 'Check health', Icon: Activity, initial: { kind: 'Health' } },
-  Script: { title: 'Run Script', Icon: CitadelIcons.Script, initial: { kind: 'Script', scriptId: '' } },
+export const maxSteps = 32;
+export const maxDelay = 86_400;
+export const defaultParallelism = 4;
+export const maxParallelism = 8;
+
+type NodeSpec<K extends Kind> = {
+  title: string;
+  Icon: typeof CitadelIcons.Stack;
+  initial: Extract<Node, { kind: K }>;
+  yaml: Lowercase<K>;
+} & (
+  | { input: 'backup' | 'seconds' }
+  | { input: 'stack'; help: string }
+  | {
+      input: 'target';
+      catalog: 'scripts' | 'deployments';
+      label: string;
+      allLabel: string;
+      help: string;
+      unavailable: string;
+      select: (id: string) => Extract<Node, { kind: K }>;
+    }
+);
+
+export const registry = {
+  Backup: {
+    title: 'Back up',
+    Icon: CitadelIcons.BackupPolicy,
+    initial: { kind: 'Backup' },
+    input: 'backup',
+    yaml: 'backup',
+  },
+  Deploy: {
+    title: 'Deploy Stack',
+    Icon: CitadelIcons.Stack,
+    initial: { kind: 'Deploy' },
+    input: 'stack',
+    yaml: 'deploy',
+    help: 'Apply the saved Stack configuration after a verified backup.',
+  },
+  Health: {
+    title: 'Check health',
+    Icon: Activity,
+    initial: { kind: 'Health' },
+    input: 'stack',
+    yaml: 'health',
+    help: 'Verify every deployed container within five minutes of deployment.',
+  },
+  Script: {
+    title: 'Run Script',
+    Icon: CitadelIcons.Script,
+    initial: { kind: 'Script', scriptId: '' },
+    input: 'target',
+    yaml: 'script',
+    catalog: 'scripts',
+    label: 'Script',
+    allLabel: 'Enabled Scripts',
+    help: 'Uses the saved code and default arguments.',
+    unavailable: 'This Script is unavailable. Choose an enabled Script you can execute.',
+    select: (scriptId) => ({ kind: 'Script', scriptId }),
+  },
   Deployment: {
     title: 'Apply Deployment',
     Icon: CitadelIcons.Deployment,
     initial: { kind: 'Deployment', deploymentId: '' },
+    input: 'target',
+    yaml: 'deployment',
+    catalog: 'deployments',
+    label: 'Deployment',
+    allLabel: 'Deployments',
+    help: 'Applies the saved configuration. This action does not back up the Deployment.',
+    unavailable: 'This Deployment is unavailable. Choose a Deployment you can apply.',
+    select: (deploymentId) => ({ kind: 'Deployment', deploymentId }),
   },
-  Delay: { title: 'Delay', Icon: Timer, initial: { kind: 'Delay', seconds: 30 } },
+  Delay: { title: 'Delay', Icon: Timer, initial: { kind: 'Delay', seconds: 30 }, input: 'seconds', yaml: 'delay' },
+} satisfies { [K in Kind]: NodeSpec<K> };
+
+export const defaultNodes = [registry.Backup.initial, registry.Deploy.initial, registry.Health.initial];
+export const singleton = (kind: Kind) => registry[kind].input === 'backup' || registry[kind].input === 'stack';
+
+export function nodeTarget(node: Node) {
+  if (node.kind === 'Script') return { spec: registry.Script, id: node.scriptId };
+  if (node.kind === 'Deployment') return { spec: registry.Deployment, id: node.deploymentId };
+}
+
+export type Labels = {
+  trigger?: string;
+  targets: ReturnType<typeof useNodeTargets>;
+  stack: string;
+  policy: string;
 };
-export const defaultNodes: Node[] = [registry.Backup.initial, registry.Deploy.initial, registry.Health.initial];
+
+export function describe(node: Node, { stack, policy, targets }: Labels) {
+  const target = nodeTarget(node);
+  if (target) {
+    const { spec, id } = target;
+    return targets.names[spec.catalog].get(id) ?? (id ? spec.label + ' unavailable' : 'Choose a ' + spec.label);
+  }
+  if (node.kind === 'Delay') return node.seconds === 1 ? '1 second' : node.seconds + ' seconds';
+  if (node.kind === 'Backup') return policy;
+  if (node.kind === 'Deploy') return stack;
+  return 'All Stack containers · 5 min';
+}
 
 export type WorkflowLink = NonNullable<WorkflowDefinitionView['graph']>[number];
 
@@ -45,7 +129,7 @@ export function stepIssues(
   const links = graph?.length ? graph : linearGraph(nodes);
   const stack = nodes
     .map((n) => n.kind)
-    .filter((k) => ['Backup', 'Deploy', 'Health'].includes(k))
+    .filter(singleton)
     .join(',');
   const invalidStack = stack !== 'Backup' && stack !== 'Backup,Deploy,Health';
   const onlyDelays = nodes.every((n) => n.kind === 'Delay');
@@ -91,7 +175,7 @@ export function stepIssues(
     if (new Set(link.needs).size !== link.needs.length) return 'List each dependency once.';
     if (!parents.size && link.condition === 'Failure') return 'Connect a previous step before using On failure.';
     if (node.kind === 'Delay') {
-      if (!Number.isInteger(node.seconds) || node.seconds < 1 || node.seconds > 86400)
+      if (!Number.isInteger(node.seconds) || node.seconds < 1 || node.seconds > maxDelay)
         return 'Enter a whole number between 1 and 86,400 seconds.';
       if (onlyDelays) return 'Add a backup, Script or Deployment.';
     }
@@ -111,7 +195,7 @@ export function stepIssues(
       if (first) return 'Step ' + first + ' already applies this Deployment. Choose a different Deployment.';
       deployments.set(node.deploymentId, index + 1);
     }
-    if (['Backup', 'Deploy', 'Health'].includes(node.kind)) {
+    if (singleton(node.kind)) {
       if (invalidStack || (index === deploy && !parents.has(backup)) || (index === health && !parents.has(deploy)))
         return 'Stack deployment needs Back up → Deploy Stack → Check health, in that order.';
       if (
@@ -127,7 +211,7 @@ export function stepIssues(
   });
   // A critical path can be short while all mandatory waits together still
   // exhaust every execution slot before health verification can begin.
-  const slots = parallelism ?? 4;
+  const slots = parallelism ?? defaultParallelism;
   let mandatoryWait = 0;
   nodes.forEach((node, i) => {
     if (node.kind !== 'Delay' || !ancestors[i].has(deploy) || !ancestors[health]?.has(i) || issues[i]) return;

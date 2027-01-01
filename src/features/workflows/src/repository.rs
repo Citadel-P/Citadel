@@ -7,7 +7,7 @@ pub type ResultOf<'a, T> = BoxFuture<'a, Result<T, WorkflowError>>;
 
 pub trait WorkflowChangeNotifier: Send + Sync {
     fn definition_changed(&self, actor: ActorId, id: Uuid);
-    fn run_changed(&self, actor: ActorId, id: Uuid);
+    fn run_changed(&self, actor: ActorId, id: Uuid, activity_resource: Option<Uuid>);
 }
 
 pub trait WorkflowEntitlements: Send + Sync {

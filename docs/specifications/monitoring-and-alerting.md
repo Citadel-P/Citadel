@@ -66,7 +66,7 @@ hours and cooldown. No fallback rule can receive the event. The event, any
 automatic Info resolution, delivery outbox entries and run result commit
 together. A retry sees the recorded result. External delivery uses normal
 per-channel retries and cannot change the run outcome. The
-[PostgreSQL regression tests](../../src/infrastructure/adapters/tests/stack_persistence.rs)
+[PostgreSQL regression tests](../../src/infrastructure/adapters/tests/stack_persistence/workflows.rs)
 exercise explicit selection, replay, permissions, suppression and fan-out.
 
 ## Why an alert might stay quiet

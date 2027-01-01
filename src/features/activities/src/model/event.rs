@@ -6,13 +6,19 @@ impl ActivityEvent {
         actor: ActorId,
         info: ActivityEventInfo,
     ) -> Result<Self, ActivityInvariantError> {
+        let status = match &info {
+            ActivityEventInfo::WorkflowRunFailed { .. } => ActivityStatus::Failure,
+            ActivityEventInfo::WorkflowRunCancelled { .. }
+            | ActivityEventInfo::WorkflowRunUnconfirmed { .. } => ActivityStatus::Warning,
+            _ => ActivityStatus::Success,
+        };
         Self::new_resource_event(
             id,
             name,
             ActivityResourceType::Workflow,
             actor,
             info,
-            ActivityStatus::Success,
+            status,
             Utc::now(),
         )
     }

@@ -565,14 +565,19 @@ impl RealtimeHub {
         );
     }
 
-    pub fn publish_workflow_run(&self, actor: citadel_primitives::ActorId, run: Uuid) {
+    pub fn publish_workflow_run(
+        &self,
+        actor: citadel_primitives::ActorId,
+        run: Uuid,
+        activity_resource: Option<Uuid>,
+    ) {
         if self.inner.sender.receiver_count() > 0 {
             self.publish(
                 None,
                 "WorkflowRun",
                 actor.value(),
                 "ownerChanged",
-                json!({"runId":run}),
+                json!({"runId":run,"definitionId":activity_resource}),
             );
         }
     }

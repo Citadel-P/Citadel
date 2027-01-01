@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { WorkflowCondition } from '@/api/generated/api.types';
-import { type Node, type Kind, type WorkflowLink, registry, linearGraph } from './nodes';
+import { type Node, type WorkflowLink, registry, linearGraph, maxSteps, singleton } from './nodes';
 
 export const startId = 'start';
 export const width = 196;
@@ -17,7 +17,6 @@ export type Step = {
   position: Point;
   backup?: BackupSelection;
 };
-export const singleton = (kind: Kind) => ['Backup', 'Deploy', 'Health'].includes(kind);
 
 export function initialGraph(
   nodes: Node[],
@@ -164,7 +163,7 @@ function freePosition(steps: Step[], preferred: Point) {
 export function insert(steps: Step[], item: Step, after?: string, before?: string | null) {
   if (
     !item.node ||
-    steps.length >= 33 ||
+    steps.length > maxSteps ||
     steps.some((s) => s.id === item.id) ||
     (singleton(item.node.kind) && steps.some((s) => s.node?.kind === item.node?.kind))
   )

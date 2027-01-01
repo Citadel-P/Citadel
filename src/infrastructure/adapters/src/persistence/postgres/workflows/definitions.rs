@@ -184,7 +184,7 @@ impl WorkflowDefinitions for PostgresWorkflows {
     }
 }
 
-async fn record(
+pub(super) async fn record(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     actor: ActorId,
     id: Uuid,

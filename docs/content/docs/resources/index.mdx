@@ -110,9 +110,9 @@ New to Citadel? Start with the [quick start](/getting-started/quick-start).
 
 ## Back up and deploy a Stack
 
-Open **Automation → Workflows**. Choose **Back up and deploy once** for
-a single run or **Back up and deploy** to start a reusable workflow from
-the Stack template. Choose a running Docker Standalone Stack created with
+Open **Automation → Workflows → Add Workflow**. In the designer, connect
+**Back up**, **Deploy Stack** and **Check health** in that order. Select
+**Back up** and choose a running Docker Standalone Stack created with
 the Web Editor and an enabled Backup Policy for that Stack. You need Apply
 access to the Stack and Execute access to the policy. Every container needs
 a working health check. Stacks with host commands are excluded.
@@ -121,7 +121,7 @@ a working health check. Stacks with host commands are excluded.
 
 Open **Automation → Workflows** to search your workflows, filter by tag
 or see the latest run you can access for each workflow. This includes runs
-from earlier revisions and runs outside **Your recent runs**.
+from earlier revisions.
 Use the row menu to edit, duplicate or delete a
 workflow. Select several rows to delete them together. Deleting a workflow
 preserves existing runs.
@@ -163,7 +163,9 @@ form drafts in this browser for the current account and workflow revision.
 Apply YAML edits to include them in the draft.
 
 **Runs** shows up to 100 recent runs across revisions. Open a run to see its
-steps and logs. **History** shows recorded changes to the workflow itself.
+steps and logs. **History** shows workflow changes and one activity for
+each finished run. Open the activity and choose **View workflow run** to
+see the exact run, including the revision that ran.
 
 Choose **Run workflow** to start it manually. Workflows that back up a Stack
 require backup workers to be enabled. Each workflow and Stack can have
@@ -299,13 +301,13 @@ Docker reports a probe timestamp, that probe must also be newer than the
 completed deployment.
 
 You can close the page while the run continues. Reopen it from **Runs**,
-**Your recent runs** or the workflow icon on a participating Stack.
+the **Last run** column or the workflow icon on a participating Stack.
 Select a step in the graph or list for its status, timing and available
 output. Choose **Follow active step** to resume automatic selection. Live
 Script and backup output shows a recent preview and can miss lines during
 a disconnect. Markers indicate when earlier output was trimmed or live
-updates may have been missed. The completed step loads its stored logs. Recent runs show up to 100 of your runs, with
-active runs first. Saved run links can open older records while you still
+updates may have been missed. The completed step loads its stored logs.
+Saved run links can open older records while you still
 have access to the referenced resources. Completed run records are eligible
 for cleanup after 90 days. Backups and operation logs have their own
 retention rules.

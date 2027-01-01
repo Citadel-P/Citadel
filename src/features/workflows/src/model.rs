@@ -157,6 +157,13 @@ impl Run {
         self.outcome = Outcome::Failed;
     }
 
+    /// A one-time run has no saved definition to attach its activity to.
+    pub fn activity_resource_id(&self) -> Uuid {
+        self.plan
+            .as_ref()
+            .map_or(self.id, |plan| plan.definition.id)
+    }
+
     pub fn selected_rule(&self) -> Option<Uuid> {
         self.targets
             .rules

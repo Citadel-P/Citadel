@@ -409,6 +409,30 @@ pub enum ActivityEventInfoSchema {
         #[serde(rename = "Revision")]
         revision: i64,
     },
+    WorkflowRunSucceeded {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunFailed {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunCancelled {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
+    WorkflowRunUnconfirmed {
+        #[serde(rename = "RunId")]
+        run_id: Uuid,
+        #[serde(rename = "Revision", skip_serializing_if = "Option::is_none")]
+        revision: Option<i64>,
+    },
     DashboardCreated {
         #[serde(rename = "Visibility")]
         visibility: String,
@@ -1603,6 +1627,18 @@ impl From<citadel_activities::ActivityEventInfo> for ActivityEventInfoSchema {
             citadel_activities::ActivityEventInfo::WorkflowDeleted { revision } => {
                 Self::WorkflowDeleted { revision }
             }
+            citadel_activities::ActivityEventInfo::WorkflowRunSucceeded { run_id, revision } => {
+                Self::WorkflowRunSucceeded { run_id, revision }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowRunFailed { run_id, revision } => {
+                Self::WorkflowRunFailed { run_id, revision }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowRunCancelled { run_id, revision } => {
+                Self::WorkflowRunCancelled { run_id, revision }
+            }
+            citadel_activities::ActivityEventInfo::WorkflowRunUnconfirmed { run_id, revision } => {
+                Self::WorkflowRunUnconfirmed { run_id, revision }
+            }
             citadel_activities::ActivityEventInfo::DashboardCreated {
                 visibility,
                 configuration,
@@ -2545,6 +2581,10 @@ enum_schema!(
         WorkflowCreated,
         WorkflowUpdated,
         WorkflowDeleted,
+        WorkflowRunSucceeded,
+        WorkflowRunFailed,
+        WorkflowRunCancelled,
+        WorkflowRunUnconfirmed,
         DashboardCreated,
         DashboardUpdated,
         DashboardSharingChanged,
