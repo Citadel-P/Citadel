@@ -17,6 +17,7 @@ pub(super) async fn read(
 ) -> Result<Vec<ScheduleDefinition>, InstanceError> {
     let mut branches = Vec::new();
     let mut deadlines = serde_json::Map::new();
+    let service_accounts = store.access.service_accounts_enabled().await;
     for p in SchedulePurpose::ALL {
         if policy.blockers.contains_key(&p) {
             continue;
@@ -43,25 +44,22 @@ pub(super) async fn read(
         };
         let eligibility = if p == SchedulePurpose::Script {
             format!(
-                " AND timeoutseconds BETWEEN 1 AND {}",
-                policy.max_script_timeout
+                " AND timeoutseconds BETWEEN 1 AND {} AND (NOT automatic OR {})",
+                policy.max_script_timeout,
+                policy.automated_operations == Some(true)
             )
         } else {
             String::new()
         };
         let name = p.name();
-        let base = projection(
-            p,
-            p == SchedulePurpose::Backup && store.access.service_accounts_enabled().await,
-            true,
-        );
-        let timeout = if p == SchedulePurpose::Script {
-            "timeoutseconds"
+        let base = projection(p, service_accounts, true);
+        let script_fields = if p == SchedulePurpose::Script {
+            "automatic,timeoutseconds"
         } else {
-            "NULL::integer"
+            "false AS automatic,NULL::integer AS timeoutseconds"
         };
         let fields = format!(
-            "'{name}'::text AS purpose,ownerid,name,platformid,enabled,cron,zone,seconds,dockerimageid,blocker,paused,resourcestatus,{timeout} AS timeoutseconds"
+            "'{name}'::text AS purpose,ownerid,name,platformid,enabled,cron,zone,seconds,dockerimageid,blocker,paused,resourcestatus,{script_fields}"
         );
         let table = format!(
             "({base}) s{COLUMNS} WHERE enabled AND NOT paused AND blocker IS NULL {eligibility}{owner}"

@@ -16,8 +16,14 @@ pub trait ScriptRunTokenIssuer: Send + Sync {
     ) -> BoxFuture<'a, Result<String, ScriptError>>;
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct ScriptExecutionAccess {
+    pub automated_operations: bool,
+    pub service_accounts: bool,
+}
+
 pub trait ScriptEntitlements: Send + Sync {
-    fn automated_operations(&self) -> BoxFuture<'_, Result<bool, ScriptError>>;
+    fn execution_access(&self) -> BoxFuture<'_, Result<ScriptExecutionAccess, ScriptError>>;
 }
 
 pub struct ScriptRuntimeConfig {

@@ -23,7 +23,9 @@ pub use runs::{
     ScriptClaimResult, ScriptDraft, ScriptProgress, ScriptProgressError, ScriptRun, ScriptRunClaim,
     ScriptRunResult, code_hash, redact_logs,
 };
-pub use runtime::{ScriptEntitlements, ScriptRunTokenIssuer, ScriptRuntimeConfig};
+pub use runtime::{
+    ScriptEntitlements, ScriptExecutionAccess, ScriptRunTokenIssuer, ScriptRuntimeConfig,
+};
 pub use service::{ClaimedScriptRun, ScriptService};
 pub use tasks::ScriptTaskSpawner;
 #[cfg(test)]

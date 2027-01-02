@@ -249,7 +249,7 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
         .unwrap();
     assert!(
         store
-            .enqueue_scheduled(action.id, scheduled_minute, 1800)
+            .enqueue_scheduled(action.id, scheduled_minute, 1800, Default::default())
             .await
             .unwrap()
             .is_none()
@@ -264,8 +264,8 @@ async fn script_claim_is_exclusive_and_interrupted_runs_recover() {
     .await
     .unwrap();
     let (first, second) = tokio::join!(
-        store.enqueue_scheduled(action.id, scheduled_minute, 1800),
-        store.enqueue_scheduled(action.id, scheduled_minute, 1800)
+        store.enqueue_scheduled(action.id, scheduled_minute, 1800, Default::default()),
+        store.enqueue_scheduled(action.id, scheduled_minute, 1800, Default::default())
     );
     assert_eq!(
         usize::from(first.unwrap().is_some()) + usize::from(second.unwrap().is_some()),
@@ -467,13 +467,6 @@ impl citadel_scripts::ScriptRunTokenIssuer for SchedulerDependencies {
         Box::pin(async { panic!("scheduler must not execute code or issue tokens") })
     }
 }
-impl citadel_scripts::ScriptEntitlements for SchedulerDependencies {
-    fn automated_operations(
-        &self,
-    ) -> futures_util::future::BoxFuture<'_, Result<bool, citadel_scripts::ScriptError>> {
-        Box::pin(async { Ok(true) })
-    }
-}
 fn scheduler(pool: sqlx::PgPool) -> citadel_scripts::ScriptService {
     use std::sync::Arc;
     let script_shutdown = tokio_util::sync::CancellationToken::new();
@@ -503,5 +496,4 @@ fn scheduler(pool: sqlx::PgPool) -> citadel_scripts::ScriptService {
             stale_after: std::time::Duration::from_secs(300),
         },
     )
-    .with_entitlements(Arc::new(SchedulerDependencies))
 }

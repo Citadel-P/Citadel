@@ -942,6 +942,7 @@ async fn widget_sources_enforce_access_and_upcoming_orders_enabled_schedules() {
     let policy = ScheduleCatalogPolicy {
         blockers: Default::default(),
         max_script_timeout: 300,
+        automated_operations: Some(false),
         attention_only: false,
     };
     let rows = store.upcoming(&[], 1, now, fixed, &policy).await.unwrap();

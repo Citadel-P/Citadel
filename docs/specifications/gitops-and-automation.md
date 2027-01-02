@@ -12,7 +12,7 @@ decides whether a change is relevant and whether it can execute.
 | Git Stack webhook | An imported Stack first requires a full Apply. Require an enabled webhook, unpinned Git source, whole-Stack auto-deploy policy and no host commands. A delivery SHA alone does not pin the apply. |
 | Git Stack image update | Inspect eligible tagged images using Compose inputs from the applied commit or matching import revision. An automatic image-only update retains that revision. Digest pins and Build-supplied images have separate ownership. |
 | Build webhook | Check repository, branch and changed paths against context and Dockerfile. The [Build](builds-and-build-pools.md) records its own resolved commit. |
-| Scheduled action | Evaluate the resource schedule and run-as identity. Backup schedules, Script schedules and application updates have different [entitlements](authorization-and-licensing.md). |
+| Scheduled action | Evaluate the resource schedule, run-as identity and [execution entitlements](authorization-and-licensing.md). |
 
 [Webhook authentication](../content/docs/guides/webhooks.md) alone cannot
 authorize a mutation. Community supports Git synchronization and pending
@@ -67,7 +67,10 @@ actor, the saved run-as identity and the execution host. A Test can execute
 unsaved code with the saved identity even while the Script is disabled.
 It requires authority to use that identity and can cause real changes.
 Manual, scheduled and webhook runs use saved code. The [execution service](../../src/features/scripts/src/service/execution.rs)
-rechecks Automated Operations for schedules, webhooks and automatic placement.
+rechecks Automated Operations for webhooks and automatic placement.
+Scheduled admission checks placement and identity on the locked Script row.
+License changes trigger rediscovery of blocked schedules. The token issuer
+rechecks the identity and Service Account entitlement before execution.
 Cancelling a run cannot undo calls it already made.
 
 The [Script contract](../../src/features/scripts/src/contract.rs) declares
@@ -158,9 +161,9 @@ Unchanged saved names remain valid for execution. Empty new workflows cannot
 be saved and the designer waits for interaction before showing step errors.
 
 A saved personal workflow allows manual runs and at most one optional
-automatic trigger. Enabling automation requires Automated Operations.
-Core checks the capability again at scheduled admission, before creating
-an automatic run, and before dispatching its steps. Execution uses the
+automatic trigger. Schedules are available in Community. Script events
+require Automated Operations when enabled, when admitting a run and
+before dispatching steps. Execution uses the
 definition owner's current identity and resource grants. Pausing an
 automatic trigger preserves the configuration and leaves manual runs
 available. Execution changes, pausing and deletion drop pending occurrences.

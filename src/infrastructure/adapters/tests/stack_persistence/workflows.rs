@@ -2851,8 +2851,7 @@ async fn workflow_build_claim_is_atomic_authorized_and_recovers_exact_artifacts(
             .unwrap()
             .unwrap()
     };
-    // Recreate a queued attempt with each persisted workflow origin. Only the
-    // manual plan qualifies for Community, regardless of the Build trigger label.
+    // A scheduled plan must also have a matching trigger in its snapshot.
     let claim_next = async || {
         builds
             .claim_next(chrono::Utc::now() - chrono::Duration::minutes(10))
@@ -2864,10 +2863,10 @@ async fn workflow_build_claim_is_atomic_authorized_and_recovers_exact_artifacts(
     let mut claim = claim_next().await;
     assert_eq!(claim.run.id, child.id);
     assert_eq!(claim.run.trigger, "Workflow");
-    assert!(claim.manual_workflow);
-    for trigger in ["Schedule", "Event"] {
-        sqlx::query("UPDATE workflowruns SET plan=plan || jsonb_build_object('trigger',$2::text),nextcheck=now()+interval '1 hour' WHERE id=$1")
-            .bind(id).bind(trigger).execute(&pool).await.unwrap();
+    assert!(claim.community_workflow);
+    for (trigger, scheduled) in [("Schedule", false), ("Schedule", true), ("Event", true)] {
+        sqlx::query("UPDATE workflowruns SET plan=(CASE WHEN $3 THEN jsonb_set(plan,'{definition,schedule}',jsonb_build_object('cron','0 2 * * *','timeZone','UTC')) ELSE plan END) || jsonb_build_object('trigger',$2::text),nextcheck=now()+interval '1 hour' WHERE id=$1")
+            .bind(id).bind(trigger).bind(scheduled).execute(&pool).await.unwrap();
         sqlx::query(
             "UPDATE buildruns SET status='Queued',startedat=NULL,attemptid=NULL WHERE id=$1",
         )
@@ -2878,7 +2877,7 @@ async fn workflow_build_claim_is_atomic_authorized_and_recovers_exact_artifacts(
         claim = claim_next().await;
         assert_eq!(claim.run.id, child.id);
         assert_eq!(claim.run.trigger, "Workflow");
-        assert!(!claim.manual_workflow);
+        assert_eq!(claim.community_workflow, scheduled && trigger == "Schedule");
     }
     let success = citadel_builds::BuildExecutionResult {
         status: citadel_builds::BuildRunStatus::Succeeded,

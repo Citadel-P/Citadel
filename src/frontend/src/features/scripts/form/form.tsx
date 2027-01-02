@@ -511,7 +511,6 @@ export function ScriptForm({
             navigation: { icon: CalendarClock },
             label: 'Schedule',
             description: 'Run this script automatically from a cron expression.',
-            requiredLicense: automatedOperationsEnabled ? undefined : 'Team',
             items: [
               defineField({
                 key: 'scheduleEnabled',
@@ -521,7 +520,7 @@ export function ScriptForm({
                     checked={value ?? false}
                     id="script-schedule-enabled"
                     onChange={(scheduleEnabled) => set({ scheduleEnabled })}
-                    disabled={disabled || !!duplicateFrom || !automatedOperationsEnabled}
+                    disabled={disabled || !!duplicateFrom}
                   />
                 ),
               }),
@@ -538,7 +537,7 @@ export function ScriptForm({
                   <FieldInput
                     value={value ?? ''}
                     placeholder="*/15 * * * *"
-                    disabled={disabled || !currentScheduleEnabled || !automatedOperationsEnabled}
+                    disabled={disabled || !currentScheduleEnabled}
                     onChange={(scheduleCron) => set({ scheduleCron })}
                   />
                 ),
@@ -551,7 +550,7 @@ export function ScriptForm({
                 render: (value, set) => (
                   <TimezoneSelectField
                     value={value ?? 'UTC'}
-                    disabled={disabled || !currentScheduleEnabled || !automatedOperationsEnabled}
+                    disabled={disabled || !currentScheduleEnabled}
                     onChange={(scheduleTimeZone) => set({ scheduleTimeZone })}
                     className="w-full min-w-0 max-w-lg"
                   />

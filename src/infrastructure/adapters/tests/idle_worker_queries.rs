@@ -82,14 +82,25 @@ async fn concurrent_automation_admissions_share_only_reads_that_have_yet_to_star
     let calls = || {
         sqlx::query_scalar::<_,i64>("SELECT coalesce(sum(calls),0)::bigint FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND query LIKE 'SELECT i.instanceid, i.createdat, l.id AS licenseid%'").fetch_one(&pool)
     };
-    assert!(!service.automated_operations().await.unwrap());
+    assert!(
+        !service
+            .execution_access()
+            .await
+            .unwrap()
+            .automated_operations
+    );
     let before = calls().await.unwrap();
-    for result in
-        futures_util::future::join_all((0..12).map(|_| service.automated_operations())).await
+    for result in futures_util::future::join_all((0..12).map(|_| service.execution_access())).await
     {
-        assert!(!result.unwrap());
+        assert!(!result.unwrap().automated_operations);
     }
     assert_eq!(calls().await.unwrap() - before, 1);
-    assert!(!service.automated_operations().await.unwrap());
+    assert!(
+        !service
+            .execution_access()
+            .await
+            .unwrap()
+            .automated_operations
+    );
     assert_eq!(calls().await.unwrap() - before, 2);
 }

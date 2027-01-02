@@ -8,6 +8,33 @@ pub(super) async fn verify(
     service: &ScriptService,
     license: &webhooks::Entitlement,
 ) {
+    // A real Community schedule uses saved arguments and the User's identity.
+    license.0.store(false, Ordering::Relaxed);
+    let response = request(app, Method::POST, "/api/v1/scripts", Some(admin.clone()), Some(json!({
+        "name":format!("scheduled-{}", Uuid::now_v7()), "enabled":true,
+        "code":"console.log(run.trigger, args.message);", "defaultArgsJson":"{\"message\":\"scheduled-value\"}",
+        "scheduleEnabled":true, "scheduleCron":"* * * * *", "scheduleTimeZone":"Europe/Paris",
+        "alertOnFailure":false, "timeoutSeconds":10
+    }))).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let scheduled = Uuid::parse_str(body(response).await["id"].as_str().unwrap()).unwrap();
+    let minute =
+        chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp().div_euclid(60) * 60, 0)
+            .unwrap();
+    assert!(service.accept_occurrence(scheduled, minute).await.unwrap());
+    assert!(!service.accept_occurrence(scheduled, minute).await.unwrap());
+    assert!(
+        service
+            .process_one(&tokio_util::sync::CancellationToken::new())
+            .await
+            .unwrap()
+    );
+    let run = store.list_runs(scheduled, 1).await.unwrap().remove(0);
+    let run = store.get_run(scheduled, run.id).await.unwrap();
+    assert_eq!(run.status, citadel_scripts::ScriptRunStatus::Succeeded);
+    assert_eq!(run.run_as_actor_id, admin.actor_id.value());
+    assert!(run.logs.unwrap().contains("Schedule scheduled-value"));
+
     let payload = json!({
         "name": format!("automatic-{}", Uuid::now_v7()),
         "code": "console.log('automatic');", "enabled": true,

@@ -3,6 +3,8 @@ mod cli;
 #[cfg(target_os = "linux")]
 mod cli_updates;
 mod composition;
+#[cfg(test)]
+mod core_tests;
 mod logging;
 #[cfg(test)]
 mod realtime_tests;

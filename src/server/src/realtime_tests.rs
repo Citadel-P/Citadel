@@ -1,8 +1,7 @@
 //! Exercise the real composition graph without starting workers or accessing Docker.
-use crate::composition::{ServerComponents, connect_database};
+use crate::composition::connect_database;
 use citadel_adapters::security::identity::crypto::AesGcmSecretProtector;
 use citadel_identity::{InitializeCitadel, SYSTEM_ACTOR_ID, SessionMetadata};
-use citadel_server::config::Config;
 use citadel_stacks::{StackDriftPolicy, StackSpec, StackUpdateState};
 use citadel_swarm_services::SwarmServiceSpec;
 use futures_util::{SinkExt, StreamExt};
@@ -16,36 +15,13 @@ const SECRET: &str = "disposable-realtime-webhook";
 #[tokio::test]
 #[ignore = "requires an empty, disposable CITADEL_WORKLOAD_DATABASE_URL"]
 async fn encrypted_webhooks_survive_subscription_updates_and_reconnect() {
-    // Parse configuration with an isolated data root and no inherited credentials.
-    if std::env::var_os("CITADEL_TEST_REALTIME_CHILD").is_none() {
-        let root = std::env::temp_dir().join(format!("citadel-realtime-{}", Uuid::now_v7()));
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "encrypted_webhooks_survive_subscription_updates_and_reconnect",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env_clear()
-            .env("CITADEL_TEST_REALTIME_CHILD", "1")
-            .env("CITADEL_DATA_ROOT", &root)
-            .env("CITADEL_DOCKER_SOCKET", root.join("unused.sock"))
-            .env(
-                "CITADEL_DATABASE_URL",
-                std::env::var("CITADEL_WORKLOAD_DATABASE_URL").unwrap(),
-            )
-            .env("CITADEL_TRANSPORT_MODE", "Disabled")
-            .env("CITADEL_PUBLIC_URL", "http://localhost:8000")
-            .status()
-            .unwrap();
-        let _ = std::fs::remove_dir_all(root);
-        assert!(status.success());
+    let Some((config, core, _jobs)) = crate::core_tests::isolated_core(
+        "encrypted_webhooks_survive_subscription_updates_and_reconnect",
+    )
+    .await
+    else {
         return;
-    }
-    let config = Config::from_env().unwrap();
-    citadel_database::MigrationRunner::migrate(&config.database_url)
-        .await
-        .unwrap();
-    let (core, _jobs) = ServerComponents::build(&config).await.unwrap();
+    };
     let (_, tokens) = core
         .identity
         .initialize(

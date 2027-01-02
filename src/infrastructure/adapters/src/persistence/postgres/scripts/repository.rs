@@ -257,8 +257,9 @@ impl ScriptRepository for PostgresScriptRepository {
         script_id: Uuid,
         scheduled_minute: DateTime<Utc>,
         max_timeout_seconds: i32,
+        access: citadel_scripts::ScriptExecutionAccess,
     ) -> BoxFuture<'a, Result<Option<ScriptRun>, ScriptError>> {
-        self.enqueue_scheduled_impl(script_id, scheduled_minute, max_timeout_seconds)
+        self.enqueue_scheduled_impl(script_id, scheduled_minute, max_timeout_seconds, access)
     }
 
     fn cancel<'a>(

@@ -33,7 +33,7 @@ pub struct BuildRun {
 #[derive(Debug, Clone)]
 pub struct BuildClaim {
     /// Verified from the linked workflow run, never from a queue request.
-    pub manual_workflow: bool,
+    pub community_workflow: bool,
     pub git_association_version: i64,
     /// Durable ownership token, replaced whenever this run is claimed again.
     pub attempt_id: Uuid,

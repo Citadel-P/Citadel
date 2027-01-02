@@ -68,7 +68,7 @@ impl BuildService {
             self.on_log.clone(),
         );
         let execution = async {
-            let access = if claim.manual_workflow {
+            let access = if claim.community_workflow {
                 self.ensure_builder_entitlements(&claim.project).await
             } else {
                 self.ensure_execution_entitlements(&claim.project, &claim.run.trigger)

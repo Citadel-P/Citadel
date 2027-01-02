@@ -1382,9 +1382,6 @@ it('uses the resource table and keeps automation and parallelism on the same dra
   let saved: WorkflowDefinitionView | undefined;
   const workflow: WorkflowDefinitionView = backupWorkflow(1, 'Nightly backup', 'nightly');
   server.use(
-    http.get('*/api/v1/license/entitlements', () =>
-      HttpResponse.json({ capabilities: [{ capability: 'AutomatedOperations', enabled: true }] }),
-    ),
     ...definitionReads(() => saved ?? workflow),
     http.patch('*/api/v1/workflows/definitions/nightly', async ({ request }) => {
       const patch = (await request.json()) as PatchWorkflowMetadataInput;
@@ -1407,6 +1404,9 @@ it('uses the resource table and keeps automation and parallelism on the same dra
   await user.click(screen.getByTitle('Save'));
   await waitFor(() => expect(saved?.description).toBe('Before deployment'));
   await user.click(screen.getByRole('button', { name: 'Decrease Parallel steps' }));
+  const event = screen.getByRole('radio', { name: /Script event/ });
+  expect(event).toBeDisabled();
+  expect(event).toHaveTextContent('Team');
   await user.click(screen.getByRole('radio', { name: 'Schedule' }));
   expect(saveButton()).toBeDisabled();
   await user.type(screen.getByRole('textbox', { name: 'Cron' }), '0 2 * * *');
@@ -1432,7 +1432,7 @@ it('uses the resource table and keeps automation and parallelism on the same dra
   expect(saved?.event).toBeUndefined();
 });
 
-it('pauses automation on duplicate and makes saving without a license possible by disabling it', async () => {
+it('keeps duplicated schedules paused until enabled and allows Community to edit active schedules', async () => {
   const definition = {
     ...backupWorkflow(2, 'Scheduled', 'nightly'),
     schedule: { cron: '0 2 * * *', timeZone: 'UTC' },
@@ -1442,13 +1442,15 @@ it('pauses automation on duplicate and makes saving without a license possible b
   const { user, router } = show('/workflows?copy=nightly#config');
   const enabled = await screen.findByRole('switch', { name: 'Enable automatic runs' });
   expect(enabled).not.toBeChecked();
-  expect(enabled).toBeDisabled();
+  expect(enabled).toBeEnabled();
+  await user.click(enabled);
+  expect(enabled).toBeChecked();
   await waitFor(() => expect(saveButton()).toBeEnabled());
   await act(() => router.navigate('/workflows'));
   await user.click(await screen.findByRole('link', { name: 'Scheduled' }));
   await user.click(await screen.findByRole('tab', { name: 'Config' }));
   await user.click(screen.getByRole('button', { name: 'Decrease Parallel steps' }));
-  expect(saveButton()).toBeDisabled();
+  expect(saveButton()).toBeEnabled();
   await user.click(screen.getByRole('switch', { name: 'Enable automatic runs' }));
   expect(saveButton()).toBeEnabled();
 });

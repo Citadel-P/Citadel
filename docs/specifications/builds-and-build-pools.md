@@ -54,10 +54,11 @@ Keep the event's recorded outcome visible when the run has expired.
 ## Workflow builds
 
 Run Build queues an enabled project at the version captured during preparation.
-The native queue requires Read plus Apply. Manual runs on Platforms are available
-in Community. Workflow admission and dispatch check Automated Operations for
-scheduled and event-triggered runs. The Build worker rechecks that entitlement
-unless the exact linked workflow run has a manual plan. The saved definition's
+The native queue requires Read plus Apply. Manual and scheduled runs on Platforms are
+available in Community. Script events require Automated Operations at
+admission and dispatch. The Build worker checks the exact linked claim,
+actor and plan. Only manual starts and matching enabled schedule snapshots
+qualify for Community execution. The saved definition's
 schedule does not determine how an individual run started. Pool builds always
 require Elastic Build Execution. A workflow can target a given project
 once because the project version changes during queueing and execution.

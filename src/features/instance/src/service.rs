@@ -55,7 +55,7 @@ impl InstanceService {
             Install | Release if !policy.update_checks_allowed => {
                 Some(Blocked("Updates are disabled in Core settings."))
             }
-            Script | Workflow | Install => match *self.automation.borrow() {
+            Install => match *self.automation.borrow() {
                 Some(true) => None,
                 Some(false) => Some(Blocked("Requires Automated Operations.")),
                 None => Some(EligibilityUnknown),
@@ -64,6 +64,7 @@ impl InstanceService {
         }
     }
     pub fn apply_schedule_policy(&self, row: &mut crate::ScheduleDefinition) {
+        row.apply_script_placement(*self.automation.borrow());
         self.apply_schedule_blocker(row, self.schedule_blocker(row.purpose));
     }
     fn apply_schedule_blocker(
@@ -137,6 +138,7 @@ impl InstanceService {
                 .installation_policy
                 .running
                 .scripts_maximum_timeout_seconds,
+            automated_operations: *self.automation.borrow(),
             attention_only,
         }
     }

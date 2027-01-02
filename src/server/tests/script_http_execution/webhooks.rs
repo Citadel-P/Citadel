@@ -9,8 +9,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Entitlement(pub(super) AtomicBool);
 
 impl ScriptEntitlements for Entitlement {
-    fn automated_operations(&self) -> BoxFuture<'_, Result<bool, ScriptError>> {
-        Box::pin(async { Ok(self.0.load(Ordering::Relaxed)) })
+    fn execution_access(
+        &self,
+    ) -> BoxFuture<'_, Result<citadel_scripts::ScriptExecutionAccess, ScriptError>> {
+        Box::pin(async {
+            Ok(citadel_scripts::ScriptExecutionAccess {
+                automated_operations: self.0.load(Ordering::Relaxed),
+                service_accounts: false,
+            })
+        })
     }
 }
 

@@ -48,11 +48,7 @@ vi.mock('@/components/custom/common', () => ({
 }));
 
 vi.mock('@/components/custom/timezone-select', () => ({
-  TimezoneSelectField: () => null,
-}));
-
-vi.mock('@/components/custom/webhook-config-field', () => ({
-  WebhookConfigField: () => null,
+  TimezoneSelectField: ({ disabled }: { disabled: boolean }) => <select disabled={disabled} />,
 }));
 
 vi.mock('@/features/tags/components', () => ({
@@ -694,16 +690,19 @@ describe('ScriptForm licensing', () => {
     expect(screen.getByRole('button', { name: 'Test Draft' })).toBeDisabled();
   });
 
-  it('keeps the cron trigger disabled without Automated Operations', () => {
-    renderCitadel(<ScriptForm mode="edit" resource={script} />, {
+  it('allows Community schedules while keeping webhook activation locked', async () => {
+    const { user } = renderCitadel(<ScriptForm mode="edit" resource={script} />, {
       route: `/scripts/${script.id}`,
     });
-
-    const scheduleSwitch = document.querySelector('#script-schedule-enabled');
-
-    expect(scheduleSwitch).toBeInstanceOf(HTMLButtonElement);
-    expect(scheduleSwitch).toBeDisabled();
-    expect(scheduleSwitch).toHaveAttribute('aria-checked', 'false');
+    const schedule = within(document.getElementById('schedule')!);
+    await user.click(schedule.getByRole('switch'));
+    expect(schedule.getByRole('textbox', { name: 'Cron' })).toBeEnabled();
+    expect(schedule.getByRole('combobox')).toBeEnabled();
+    expect(within(document.getElementById('webhook')!).getByRole('switch')).toBeDisabled();
+    await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+    expect(mocks.save).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleEnabled: true, scheduleCron: '0 12 * * *' }),
+    );
   });
 
   it('disables draft testing without execute permission', () => {

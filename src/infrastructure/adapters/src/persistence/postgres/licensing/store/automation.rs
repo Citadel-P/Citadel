@@ -1,9 +1,10 @@
 //! Share the authoritative eligibility read for callers admitted before the read begins.
 use super::{LicenseCapability, PostgresLicenseEntitlementService};
+use citadel_scripts::ScriptExecutionAccess;
 use std::sync::{Arc, Mutex};
 use tokio::sync::OnceCell;
 
-type Check = OnceCell<Result<bool, String>>;
+type Check = OnceCell<Result<ScriptExecutionAccess, String>>;
 #[derive(Default)]
 pub(super) struct AdmissionChecks(Mutex<Option<Arc<Check>>>);
 
@@ -12,6 +13,13 @@ impl AdmissionChecks {
         &self,
         service: &PostgresLicenseEntitlementService,
     ) -> Result<bool, String> {
+        Ok(self.access(service).await?.automated_operations)
+    }
+
+    pub(super) async fn access(
+        &self,
+        service: &PostgresLicenseEntitlementService,
+    ) -> Result<ScriptExecutionAccess, String> {
         let group = self
             .0
             .lock()
@@ -34,8 +42,14 @@ impl AdmissionChecks {
                     }
                 }
                 service
-                    .enabled(LicenseCapability::AutomatedOperations)
+                    .effective_state()
                     .await
+                    .map(|state| ScriptExecutionAccess {
+                        automated_operations: state
+                            .capability_enabled(LicenseCapability::AutomatedOperations),
+                        service_accounts: state
+                            .capability_enabled(LicenseCapability::CustomAccessControl),
+                    })
                     .map_err(|err| err.to_string())
             })
             .await

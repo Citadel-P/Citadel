@@ -115,9 +115,9 @@ impl WorkflowService {
                     "Choose an enabled Script as the event source.",
                 ));
             }
-        }
-        if d.enabled != Some(false) && (d.schedule.is_some() || d.event.is_some()) {
-            self.automation().await?;
+            if d.enabled != Some(false) {
+                self.automation().await?;
+            }
         }
         Ok(())
     }
@@ -130,8 +130,7 @@ impl WorkflowService {
         if let Some(plan) = &run.plan
             && plan.trigger.is_some()
         {
-            // Fail closed on an inconsistent persisted snapshot. Only an
-            // explicit manual run can bypass the automation entitlement.
+            // Check provenance before applying the event-only entitlement.
             let d = &plan.definition;
             if d.enabled == Some(false)
                 || !matches!(
@@ -155,7 +154,6 @@ impl WorkflowService {
     }
 
     pub async fn accept_occurrence(&self, id: Uuid, minute: DateTime<Utc>) -> Result<bool, Error> {
-        self.automation().await?;
         self.store.schedule(id, minute).await
     }
 

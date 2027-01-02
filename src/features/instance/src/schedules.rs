@@ -157,6 +157,7 @@ impl SchedulePolicyBlocker {
 pub struct ScheduleCatalogPolicy {
     pub blockers: std::collections::BTreeMap<SchedulePurpose, SchedulePolicyBlocker>,
     pub max_script_timeout: u32,
+    pub automated_operations: Option<bool>,
     pub attention_only: bool,
 }
 
@@ -185,6 +186,7 @@ pub struct ScheduleDefinition {
     pub docker_image_id: Option<String>,
     pub enabled: bool,
     pub blocker: Option<String>,
+    pub script_automatic: bool,
     pub script_timeout_seconds: Option<i32>,
     pub cron: Option<String>,
     pub zone: Option<String>,
@@ -193,6 +195,20 @@ pub struct ScheduleDefinition {
 }
 
 impl ScheduleDefinition {
+    /// The timer and catalog use the same per-Script placement decision.
+    pub fn apply_script_placement(&mut self, automated_operations: Option<bool>) {
+        if self.enabled && self.script_automatic && (self.blocker.is_none() || self.paused) {
+            let reason = match automated_operations {
+                Some(true) => return,
+                Some(false) => {
+                    "Automatic Agent selection requires Automated Operations. Choose Core or a specific Agent."
+                }
+                None => SchedulePolicyBlocker::EligibilityUnknown.reason(),
+            };
+            self.blocker = Some(reason.into());
+        }
+    }
+
     pub fn next_time(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
         if !self.enabled || self.blocker.is_some() {
             return None;

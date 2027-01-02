@@ -109,13 +109,16 @@ async fn committed_stack_edits_wake_git_and_the_authorized_schedule_catalog() {
         )
         .with_schedules(rows.clone()),
     );
-    assert!(instance.schedule_blocker(Purpose::Backup).is_none());
-    instance.observe_automated_operations(Some(false));
-    assert!(instance.schedule_blocker(Purpose::Backup).is_none());
-    assert!(instance.schedule_blocker(Purpose::Script).is_some());
-    assert!(instance.schedule_blocker(Purpose::Workflow).is_some());
-    instance.observe_automated_operations(Some(true));
-    assert!(instance.schedule_blocker(Purpose::Workflow).is_none());
+    for allowed in [None, Some(false), Some(true)] {
+        instance.observe_automated_operations(allowed);
+        for purpose in [Purpose::Backup, Purpose::Script, Purpose::Workflow] {
+            assert!(instance.schedule_blocker(purpose).is_none());
+        }
+        assert_eq!(
+            instance.schedule_blocker(Purpose::Install).is_none(),
+            allowed == Some(true)
+        );
+    }
     instance.observe_automated_operations(Some(false));
     let mut admin = ActorPrincipal {
         subject_id: Uuid::now_v7(),

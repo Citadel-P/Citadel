@@ -13,6 +13,7 @@ import {
   FieldTextArea,
   type FieldChange,
 } from '@/components/custom/form-builder';
+import { LicensedFeatureLabel } from '@/components/custom/license-feature-indicator';
 import { TimezoneSelectField } from '@/components/custom/timezone-select';
 import { defaultParallelism, maxParallelism, maxNameLength, workflowNamePattern, maxDescriptionLength } from './nodes';
 
@@ -102,8 +103,9 @@ export function configIssue(config: Config, licensed: boolean, targets: ReturnTy
   const invalid = validateDescription(config.description) ?? checkParallelism(config.parallelism);
   if (invalid) return invalid;
   if (config.trigger === 'Manual') return;
-  if (config.enabled && !licensed) return 'Automated Operations is required. Pause automation or choose Manual only.';
   if (config.trigger === 'Schedule') return checkCron(config.cron);
+  if (config.enabled && !licensed)
+    return 'Script events require Automated Operations. Pause the trigger or choose Schedule or Manual only.';
   if (!targets.issue && !targets.options.scripts.some((s) => s.value === config.scriptId))
     return 'Choose an enabled Script you can execute as the event source.';
 }
@@ -215,7 +217,6 @@ export function workflowSchema(
           id: 'automation',
           label: 'Automatic runs',
           navigation: { icon: trigger === 'Event' ? Zap : CalendarClock },
-          requiredLicense: licensed ? undefined : 'Team',
           description: 'Automatic runs use your permissions. You can always start a manual run.',
           items: [
             defineField({
@@ -228,8 +229,17 @@ export function workflowSchema(
                   onChange={(next) => set({ trigger: next })}
                   options={[
                     { value: 'Manual', label: 'Manual only' },
-                    { value: 'Schedule', label: 'Schedule', icon: CalendarClock, disabled: !licensed },
-                    { value: 'Event', label: 'Script event', icon: Zap, disabled: !licensed },
+                    { value: 'Schedule', label: 'Schedule', icon: CalendarClock },
+                    {
+                      value: 'Event',
+                      label: (
+                        <LicensedFeatureLabel requiredLicense={licensed ? undefined : 'Team'}>
+                          Script event
+                        </LicensedFeatureLabel>
+                      ),
+                      icon: Zap,
+                      disabled: !licensed,
+                    },
                   ]}
                 />
               ),
@@ -247,7 +257,7 @@ export function workflowSchema(
                       <FieldSwitch
                         id="workflow-trigger-enabled"
                         checked={value}
-                        disabled={!licensed && !value}
+                        disabled={trigger === 'Event' && !licensed && !value}
                         onChange={(enabled) => set({ enabled })}
                       />
                     ),

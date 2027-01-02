@@ -71,6 +71,7 @@ impl Store {
             name: "fixture".into(),
             enabled: true,
             script_timeout_seconds: None,
+            script_automatic: false,
             blocker: None,
             platform: None,
             docker_image_id: None,
@@ -266,7 +267,7 @@ async fn expired_busy_retry_cannot_create_a_late_execution() {
 }
 
 #[test]
-fn unavailable_license_does_not_delay_backup_discovery_or_resync() {
+fn unavailable_license_does_not_delay_community_calendar_discovery_or_resync() {
     use super::planner::{Key, Planner};
     use super::queue::Queues;
 
@@ -276,7 +277,9 @@ fn unavailable_license_does_not_delay_backup_discovery_or_resync() {
     planner.queue.wake(Key::Eligibility);
     let (key, _) = planner.queue.start(tokio::time::Instant::now()).unwrap();
     planner.finish(key, Err("license read failed".into()), &store);
-    assert!(planner.queue.contains(Key::Discover(Purpose::Backup)));
+    for purpose in [Purpose::Backup, Purpose::Script, Purpose::Workflow] {
+        assert!(planner.queue.contains(Key::Discover(purpose)));
+    }
     assert!(planner.queue.contains(Key::Eligibility));
     planner.queue = Queues::default();
     planner.queue.wake(Key::Eligibility);
@@ -293,7 +296,9 @@ fn unavailable_license_does_not_delay_backup_discovery_or_resync() {
         // Release discovery slots as the coordinator does when each read finishes.
         planner.queue.finish(key, None);
     }
-    assert!(planner.queue.contains(Key::Discover(Purpose::Backup)));
+    for purpose in [Purpose::Backup, Purpose::Script, Purpose::Workflow] {
+        assert!(planner.queue.contains(Key::Discover(purpose)));
+    }
 }
 
 #[test]

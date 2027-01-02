@@ -237,14 +237,20 @@ impl PostgresBuildRepository {
                     SELECT FROM workflowstepclaims c JOIN workflowruns w ON w.id=c.runid
                     WHERE c.kind='Build' AND c.operationid=b.id::text AND c.targetid=b.buildprojectid
                       AND w.id=b.triggersourceid AND w.actorid=b.triggeredbyactorid
-                      AND w.plan ? 'definition' AND NOT (w.plan ? 'trigger')
-                 ) AS manual_workflow FROM buildruns b WHERE b.id=$1",
+                      AND w.plan ? 'definition'
+                      AND (NOT (w.plan ? 'trigger') OR (
+                          w.plan->>'trigger'='Schedule'
+                          AND jsonb_typeof(w.plan->'definition'->'schedule')='object'
+                          AND NOT (w.plan->'definition' ? 'event')
+                          AND COALESCE(w.plan->'definition'->>'enabled','true')='true'
+                      ))
+                 ) AS community_workflow FROM buildruns b WHERE b.id=$1",
             )
             .bind(run_id)
             .fetch_one(&mut *tx)
             .await
             .map_err(storage)?;
-            let manual_workflow = row.try_get("manual_workflow").map_err(storage)?;
+            let community_workflow = row.try_get("community_workflow").map_err(storage)?;
             let target: serde_json::Value = row.try_get("platformsnapshot").map_err(storage)?;
             project.builder_kind =
                 serde_json::from_value(target["builderKind"].clone()).map_err(storage)?;
@@ -268,7 +274,7 @@ impl PostgresBuildRepository {
             BuildChange::include_project(&mut change, project.id);
             Ok(BuildClaimOutcome {
                 claim: Some(BuildClaim {
-                    manual_workflow,
+                    community_workflow,
                     git_association_version: target["gitAssociationVersion"]
                         .as_i64()
                         .ok_or_else(|| BuildError::Storage("Missing Git association.".into()))?,
