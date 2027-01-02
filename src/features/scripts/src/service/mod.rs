@@ -226,7 +226,7 @@ impl ScriptService {
 impl ScriptService {
     pub async fn ensure_automated_operations(&self) -> Result<(), ScriptError> {
         if let Some(entitlements) = &self.entitlements
-            && entitlements.automated_operations().await?
+            && entitlements.execution_access().await?.automated_operations
         {
             return Ok(());
         }

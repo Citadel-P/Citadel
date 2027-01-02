@@ -229,10 +229,9 @@ branch as usual. For a single build that just needs the latest source,
 ### Build an image and use it in a Script
 
 Choose **Run Build** and select an enabled [Build Project](/resources/builds).
-You need Read and Apply access. In Community, you can start a workflow
-manually to build on a Platform. Scheduled and event-triggered workflows
-require **Automated Operations**. A Build Pool always requires **Elastic
-Build Execution**. Use each project once
+You need Read and Apply access. In Community, manual and scheduled workflows
+can build on a Platform. A Build Pool always requires **Elastic Build
+Execution**. Use each project once
 in a workflow. The step uses its saved branch, builder and publishing settings.
 Check **Redeploy On Build** on linked workloads before running. Those redeploys
 run independently and can change a target before a later step starts.
@@ -422,21 +421,24 @@ form changes, including YAML edits.
 
 ### Automatic runs
 
-Manual runs are available in Community. With Automated Operations, open
-**Config → Triggers** and choose one automatic start method.
+In Community, you can run a workflow manually or on a schedule. Open
+**Config → Triggers**, choose a trigger and save. Core runs it even when
+your browser is closed. Turn off **Enable automatic runs** to pause it.
 
 - **Schedule** uses a five-field numeric cron expression and time zone.
   For example, `0 9 * * 1-5` with `Europe/Paris` runs at 09:00 on weekdays.
   Citadel skips the minute you save the schedule and missed minutes during
   downtime.
-- **Script event** starts a workflow after a chosen Script succeeds or
-  fails. This includes tests and runs started by other users. Runs from a
+- **Script event** requires **Automated Operations** and starts a workflow
+  after a chosen Script succeeds or fails. This includes tests and runs
+  started by other users. Runs from a
   workflow are excluded to prevent loops. An unconfirmed Script result
   does not trigger a workflow. Choose an enabled source you
   can execute.
 
-Automatic runs use the workflow owner's permissions. Review all actions
-before enabling them. Only one start can be pending. Additional triggers
+Automatic runs use the workflow owner's current permissions. Each step
+retains its own [license requirements](/overview/licensing#edition-comparison).
+Only one start can be pending. Additional triggers
 while pending or running do not build a backlog. Citadel retries pending
 starts after temporary storage errors. Changing the name, description, tags
 or canvas layout preserves a pending start. Changing execution settings or

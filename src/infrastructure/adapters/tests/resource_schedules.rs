@@ -49,7 +49,12 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
     .execute(&pool)
     .await
     .unwrap();
-    assert!(scripts.enqueue_scheduled(owner, minute, 30).await.is_err());
+    assert!(
+        scripts
+            .enqueue_scheduled(owner, minute, 30, Default::default())
+            .await
+            .is_err()
+    );
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT count(*) FROM scriptruns WHERE scriptid=$1")
             .bind(owner)
@@ -75,14 +80,14 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
     .unwrap();
     assert!(
         scripts
-            .enqueue_scheduled(owner, minute, 30)
+            .enqueue_scheduled(owner, minute, 30, Default::default())
             .await
             .unwrap()
             .is_some()
     );
     assert!(
         scripts
-            .enqueue_scheduled(owner, minute, 30)
+            .enqueue_scheduled(owner, minute, 30, Default::default())
             .await
             .unwrap()
             .is_none()
@@ -457,7 +462,7 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
             .bind(owner).bind(status).execute(&pool).await.unwrap();
         assert!(
             scripts
-                .enqueue_scheduled(owner, minute, 30)
+                .enqueue_scheduled(owner, minute, 30, Default::default())
                 .await
                 .unwrap()
                 .is_none()
@@ -478,7 +483,7 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
     .unwrap();
     assert!(
         scripts
-            .enqueue_scheduled(owner, minute, 30)
+            .enqueue_scheduled(owner, minute, 30, Default::default())
             .await
             .unwrap()
             .is_some()
@@ -489,4 +494,81 @@ async fn catalog_changes_require_commit_and_failed_admission_can_retry() {
             .await
             .unwrap()
     );
+
+    // Retain paid placements and identities across a downgrade. They are
+    // actionable in the catalog and excluded from upcoming occurrences.
+    let community = citadel_instance::ScheduleCatalogPolicy {
+        max_script_timeout: 30,
+        automated_operations: Some(false),
+        ..Default::default()
+    };
+    let team = citadel_instance::ScheduleCatalogPolicy {
+        automated_operations: Some(true),
+        max_script_timeout: 30,
+        ..Default::default()
+    };
+    for (executor, identity, reason) in [
+        ("Automatic", actor, "Automated Operations"),
+        ("Core", service_account, "Service Account"),
+    ] {
+        let id = Uuid::now_v7();
+        sqlx::query("INSERT INTO scripts(id,name,code,enabled,scheduleenabled,schedulecron,scheduletimezone,alertonfailure,timeoutseconds,createdbyactorid,runasactorid,executor)
+            VALUES($1,$1::text,'return true',true,true,'* * * * *','UTC',false,30,$2,$3,jsonb_build_object('kind',$4::text))")
+            .bind(id).bind(actor).bind(identity).bind(executor).execute(&pool).await.unwrap();
+        let name = id.to_string();
+        let mut timer = catalog.one(Purpose::Script, id).await.unwrap().unwrap();
+        timer.apply_script_placement(Some(false));
+        assert!(timer.next_time(minute).is_none());
+        let mut restored = licensed.one(Purpose::Script, id).await.unwrap().unwrap();
+        restored.apply_script_placement(Some(true));
+        assert_eq!(restored.next_time(minute), Some(minute));
+        let page = catalog
+            .page(&[Purpose::Script], &name, 0, 1, &community)
+            .await
+            .unwrap();
+        assert!(page[0].needs_attention && page[0].next_time(minute).is_none());
+        assert!(page[0].blocker.as_ref().unwrap().contains(reason));
+        assert!(
+            catalog
+                .counts(&name, &community)
+                .await
+                .unwrap()
+                .iter()
+                .any(|c| c.purpose == Purpose::Script && c.attention == 1)
+        );
+        assert!(
+            catalog
+                .upcoming(&[], 250, minute, Default::default(), &community)
+                .await
+                .unwrap()
+                .iter()
+                .all(|d| d.owner != id)
+        );
+        assert!(
+            scripts
+                .enqueue_scheduled(id, minute, 30, Default::default())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let access = citadel_scripts::ScriptExecutionAccess {
+            automated_operations: executor == "Automatic",
+            service_accounts: identity == service_account,
+        };
+        let page = licensed
+            .page(&[Purpose::Script], &name, 0, 1, &team)
+            .await
+            .unwrap();
+        assert_eq!(page[0].next_time(minute), Some(minute));
+        let run = scripts
+            .enqueue_scheduled(id, minute, 30, access)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(run.run_as_actor_id, identity);
+        assert_eq!(
+            serde_json::to_value(run.executor).unwrap()["kind"],
+            executor
+        );
+    }
 }

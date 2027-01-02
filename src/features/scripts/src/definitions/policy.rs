@@ -16,14 +16,7 @@ pub fn changes_paid_configuration(
         .as_ref()
         .is_some_and(|config| config.enabled);
     let Some(current) = current else {
-        return proposed.schedule_enabled || webhook;
+        return webhook;
     };
-    proposed.enabled
-        && ((!current.enabled && (proposed.schedule_enabled || webhook))
-            || (proposed.schedule_enabled
-                && (!current.schedule_enabled
-                    || proposed.schedule_cron != current.schedule_cron
-                    || proposed.schedule_time_zone.as_deref().unwrap_or("UTC")
-                        != current.schedule_time_zone))
-            || (webhook && proposed.webhook != current.webhook))
+    proposed.enabled && webhook && (!current.enabled || proposed.webhook != current.webhook)
 }

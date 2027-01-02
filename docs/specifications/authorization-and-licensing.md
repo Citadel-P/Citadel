@@ -89,6 +89,9 @@ visible while effective access returns to Community.
 
 | Example | Behavior without the required paid capability |
 | --- | --- |
+| Scheduled Workflow | Run as the owner with current permissions. Continue to enforce the requirements of each action and executor. Script events require Automated Operations. |
+| Scheduled Script | Run as an authorized User on Core or a specific Agent. Automatic placement requires Automated Operations and Service Accounts require Custom access control. |
+| Scheduled Citadel updates | Require Automated Operations. |
 | Scheduled backup running as a User | Continues when the policy, User and permissions remain eligible. |
 | Service Account token or run-as identity | Authentication and new run-as execution are suspended. Saved identities and bindings remain available for administration. |
 | Paid webhook automation | A listener can authenticate a request without starting a mutation. Recheck eligibility before dispatching queued work. |

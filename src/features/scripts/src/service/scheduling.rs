@@ -26,10 +26,15 @@ impl ScriptService {
         if !self.options.enabled {
             return Ok(false);
         }
-        self.ensure_automated_operations().await?;
+        // The locked row determines placement and identity. A failed license
+        // read must only withhold the two optional capabilities.
+        let access = match &self.entitlements {
+            Some(service) => service.execution_access().await.unwrap_or_default(),
+            None => Default::default(),
+        };
         let accepted = self
             .store
-            .enqueue_scheduled(id, minute, self.options.max_timeout_seconds)
+            .enqueue_scheduled(id, minute, self.options.max_timeout_seconds, access)
             .await?
             .is_some();
         if accepted {

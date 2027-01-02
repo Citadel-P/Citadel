@@ -74,10 +74,11 @@ not revoked.
 | Workload security | Platform policies, findings and periodic checks. Administrators can remove retained overrides. | Pin individual protections and CPU or memory ceilings per workload | Team capability |
 | Custom access control | Existing custom access and retained Service Accounts remain visible and removable after downgrade, but expansion, machine authentication, and run-as use are unavailable | Custom roles, scoped access, non-human identities, API tokens, and run-as execution | Team capability plus future organizational identity and access governance |
 | Authentication | Local authentication, MFA, and existing OIDC | Same as Community | Future enterprise identity lifecycle, such as SCIM and enforced organizational SSO |
-| Scripts | Define, test, and run manually on Core or a specific Agent | Automatic Agent selection plus manual, scheduled, and webhook-triggered execution | Team capabilities plus future approval and change-control policies |
+| Workflows | Visual and YAML editors, parallel steps, manual and scheduled runs, history and logs | Script event triggers | Team capabilities plus future approval policies |
+| Scripts | Define, test, and run manually or on a schedule as a User on Core or a specific Agent | Automatic Agent selection, Service Accounts and webhook-triggered execution | Team capabilities plus future approval and change-control policies |
 | Backups | Run on demand or on a schedule, manage policies and restore | Community plus webhook-triggered backups and Service Account execution | Team capabilities plus future governed and validated recovery workflows |
 | Webhooks and GitOps | Receive and authenticate repository webhooks, synchronize source, and show pending updates | Automatically build, deploy, apply, run an action, or start a backup from a webhook | Future approval and organization-wide deployment policy |
-| Build execution | Manual builds on existing Local, Agent, and Edge Agent platforms; build-pool configuration remains manageable | Execute builds through external build pools | Future governed elastic capacity and organizational build policy |
+| Build execution | Manual builds and scheduled Workflow builds on existing Local, Agent, and Edge Agent platforms. Build-pool configuration remains manageable | Execute builds through external build pools | Future governed elastic capacity and organizational build policy |
 | Alerts | Seeded system rules, in-app notifications, external channels, and external delivery | Custom rules, quiet hours, cooldowns, thresholds, required matches, severity, and resource scoping | Future escalation, immutable delivery, and compliance integration |
 | [Dashboards](/resources/dashboards) | Private dashboards and administrator-managed instance dashboards | Restricted dashboards and delegated editing through Dashboard permissions | Team capabilities |
 | Drift and updates | Manual drift checks, reconciliation, updates, and rollback | Continuous drift monitoring, opt-in reconciliation, and auto-update safeguards | Future fleet-wide policy and remediation controls |
@@ -112,7 +113,7 @@ currently available.
 
 ### Move From Community To Team
 
-Team is appropriate when manual operation is no longer sufficient or several
+Team is appropriate when you need event-driven automation or several
 people need more precise access control.
 
 Consider Team when you need any of the following:
@@ -123,7 +124,7 @@ Consider Team when you need any of the following:
 - custom roles instead of only Admin, Operator, and Viewer
 - different permissions for particular resources or teams
 - backups triggered by webhooks
-- scripts triggered by a schedule or webhook
+- Script event triggers for Workflows, automatic Agent selection or webhook-triggered Scripts
 - webhook-triggered builds, deployments, and stack applies
 - builds that execute through an external build pool
 - custom alert rules beyond Citadel's seeded system rules
@@ -148,7 +149,7 @@ unattended paid workflows, custom access configuration, or commercial support.
 Before removing the Team license, review:
 
 - custom roles and resource overrides that remain assigned
-- script schedules and webhook triggers that will pause
+- Script event triggers, Script webhooks and automatic Agent selection that will pause
 - backup webhooks that will pause and policies that rely on a Service Account
 - webhook-triggered builds, deployments, and stack applies that will pause
 - queued external build-pool runs that will not start
@@ -183,14 +184,14 @@ Community includes the core Citadel product:
 - users, teams, and the built-in Admin, Operator, and Viewer roles
 - backup repositories and backup policy definitions
 - on-demand and scheduled backups with a User, and restores
-- script definitions, testing, and manual execution
+- manual and scheduled Workflows, subject to the requirements of each step
+- Script definitions, testing, and manual and scheduled runs on Core or a specific Agent as a User
 - built-in alerts, notification channels, and external delivery from seeded
   system rules
 - manual drift checks, updates, reconciliation, and rollback
 - access to resource history, logs, alerts, and activities
 
-Community has no license-enforced platform, user, backup-policy, or scripts
-count limits.
+Community has no license-enforced limits on resource counts, schedule counts or schedule frequency.
 
 Technical safeguards such as request-size limits, operation concurrency,
 timeouts, and available storage still apply. These protect the installation and
@@ -204,7 +205,7 @@ collaboration.
 | Capability | What Team Adds |
 | --- | --- |
 | Custom access control | Custom roles, custom permissions, resource overrides, scoped access grants, Service Accounts, API credentials, and Service Account run-as execution |
-| Automated operations | Scheduled Scripts, scheduled Citadel updates and webhooks that run scripts, backups, builds, deployments, or stack applies |
+| Automated operations | Script event triggers for Workflows, automatic Agent selection, scheduled Citadel updates and webhooks that run scripts, backups, builds, deployments, or stack applies |
 | Advanced alerting | Custom alert rules and advanced conditions including quiet hours, cooldowns, thresholds, required matches, severity, and resource scoping |
 | Operational guardrails | Continuous drift monitoring, opt-in automatic reconciliation, and resource auto-update safeguards |
 | Elastic build execution | Builds dispatched through external build pools that provide dedicated, remote, or ephemeral builder compute |
@@ -343,11 +344,11 @@ shows when the grace period ends.
 
 After the grace period:
 
-- paid schedules stop creating new runs. Backup schedules using an authorized User continue
+- eligible Workflow, Script and backup schedules continue. Paid actions and scheduled Citadel updates pause
 - paid webhooks may still be received and authenticated, but they cannot start a
   mutating operation
 - queued paid-trigger runs that have not started do not begin
-- Automatic script runs that have not started cannot dispatch; Core and specific Agent placement remain available
+- Scripts configured for Automatic placement cannot start. Citadel keeps the selected executor and run-as identity
 - queued external build-pool runs do not lease or provision builder capacity
 - external builds already running may finish or be cancelled
 - custom alert rules are paused
@@ -444,8 +445,8 @@ Check:
 - whether `Automated Operations` is included
 - whether the individual schedule or webhook is configured and enabled
 
-Manual scripts on Core or a specific Agent, on-demand backups, scheduled backups using a User, and restores
-remain available. Automatic Agent selection requires Automated Operations.
+Check **Instance → Schedules** for blocked Scripts. Review personal triggers
+under **Workflows → Config → Triggers**.
 
 ### A Webhook Is Accepted But Does Not Execute
 
@@ -457,8 +458,8 @@ script, or backup from a webhook requires `Automated Operations`.
 
 Community can create, inspect, test, update, disable, and delete build-pool
 configuration. Executing a build through an external build pool requires
-`Elastic Build Execution`. Manual builds on existing Local, Agent, and Edge
-Agent platforms remain available.
+`Elastic Build Execution`. Manual and scheduled Workflow builds on existing Local,
+Agent, and Edge Agent platforms remain available.
 
 ### A Custom Role Still Applies After Expiration
 

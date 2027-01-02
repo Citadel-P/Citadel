@@ -121,6 +121,7 @@ pub trait ScriptRepository: Send + Sync {
         script_id: Uuid,
         scheduled_minute: DateTime<Utc>,
         max_timeout_seconds: i32,
+        access: crate::ScriptExecutionAccess,
     ) -> BoxFuture<'a, Result<Option<ScriptRun>, ScriptError>>;
     fn cancel<'a>(
         &'a self,

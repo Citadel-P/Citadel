@@ -104,6 +104,9 @@ impl WorkflowService {
                 {
                     Ok(()) => return Ok(Transition::Committed),
                     Err(citadel_scripts::ScriptError::Storage(e)) => return Err(Error::Storage(e)),
+                    Err(citadel_scripts::ScriptError::LicenseRequired) => run.block(
+                        "Automatic Agent selection requires Automated Operations. Choose Core or a specific Agent in the Script.",
+                    ),
                     Err(citadel_scripts::ScriptError::Validation(_)) => run.block(
                         "Script settings are invalid. Check the resolved inputs, defaults and execution limits.",
                     ),

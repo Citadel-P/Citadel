@@ -222,10 +222,16 @@ impl PostgresLicenseEntitlementService {
     }
 
     async fn enabled(&self, capability: LicenseCapability) -> Result<bool, LicenseError> {
+        Ok(self.effective_state().await?.capability_enabled(capability))
+    }
+
+    async fn effective_state(&self) -> Result<citadel_licensing::LicenseState, LicenseError> {
         let now = Utc::now();
         let source = self.store.load(now).await?;
         let Some(installed) = &source.installed else {
-            return Ok(false);
+            return Ok(citadel_licensing::LicenseState::community(
+                source.identity.instance_id,
+            ));
         };
         let cached = self
             .cached
@@ -249,10 +255,11 @@ impl PostgresLicenseEntitlementService {
         if let Some(license) = &verification.license {
             verification.status = temporal_status(&license.payload, now);
         }
-        Ok(
-            build_state(&source.identity, Some(installed), Some(&verification))
-                .capability_enabled(capability),
-        )
+        Ok(build_state(
+            &source.identity,
+            Some(installed),
+            Some(&verification),
+        ))
     }
 }
 
@@ -325,10 +332,13 @@ impl citadel_swarm_services::ServiceAutomationEntitlements for PostgresLicenseEn
 }
 
 impl citadel_scripts::ScriptEntitlements for PostgresLicenseEntitlementService {
-    fn automated_operations(&self) -> BoxFuture<'_, Result<bool, citadel_scripts::ScriptError>> {
+    fn execution_access(
+        &self,
+    ) -> BoxFuture<'_, Result<citadel_scripts::ScriptExecutionAccess, citadel_scripts::ScriptError>>
+    {
         Box::pin(async move {
             self.automation
-                .check(self)
+                .access(self)
                 .await
                 .map_err(citadel_scripts::ScriptError::Storage)
         })

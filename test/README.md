@@ -225,12 +225,13 @@ conclusions.
 
 ### Workload regression tests
 
-The encrypted webhook subscription test uses a fresh, empty
-`CITADEL_WORKLOAD_DATABASE_URL` and an isolated Core data directory. It starts
-only the WebSocket listener on loopback and needs no Docker daemon.
+Use a fresh, empty `CITADEL_WORKLOAD_DATABASE_URL` for each command.
+Both tests isolate Core's data directory and need no Docker daemon.
+The webhook test starts a WebSocket listener on loopback.
 
 ```bash
 SQLX_OFFLINE=true cargo test --locked -p citadel-server --bin citadel-server encrypted_webhooks -- --ignored
+SQLX_OFFLINE=true cargo test --locked -p citadel-server --bin citadel-server community_workflow_schedules -- --ignored
 ```
 
 Use a disposable daemon and a fresh `CITADEL_WORKLOAD_DATABASE_URL` for each suite.

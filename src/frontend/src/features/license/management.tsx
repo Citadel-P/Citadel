@@ -78,7 +78,7 @@ export function LicenseManagement({
               isPending={remove.isPending}
               onOpenChange={setConfirmRemoveOpen}
               onConfirm={() => remove.mutate({})}
-              description="Removing this license returns Citadel to Community. Existing paid configuration and history are kept. New paid operations pause until you install a suitable license."
+              description="Removing this license returns Citadel to Community. Eligible Workflow, Script and backup schedules continue. Script events, webhooks that run actions, automatic Agent selection and Service Account execution pause. Saved settings and history are kept."
             />
           </div>
         </OverviewRow>

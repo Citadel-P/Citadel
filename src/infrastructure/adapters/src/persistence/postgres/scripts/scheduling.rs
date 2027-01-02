@@ -6,6 +6,7 @@ impl PostgresScriptRepository {
         script_id: Uuid,
         scheduled_minute: DateTime<Utc>,
         max_timeout_seconds: i32,
+        access: citadel_scripts::ScriptExecutionAccess,
     ) -> BoxFuture<'a, Result<Option<ScriptRun>, ScriptError>> {
         Box::pin(async move {
             if scheduled_minute.timestamp().rem_euclid(60) != 0
@@ -15,9 +16,11 @@ impl PostgresScriptRepository {
             }
             let mut tx = self.pool.begin().await.map_err(storage)?;
             let Some(script) = sqlx::query("SELECT * FROM scripts WHERE id=$1 AND enabled=true AND scheduleenabled=true
+                AND ($2 OR executor->>'kind' IN ('Core','Agent'))
+                AND ($3 OR NOT EXISTS (SELECT FROM actors a WHERE a.id=scripts.runasactorid AND a.type='ServiceAccount'))
                 AND NOT COALESCE((SELECT p.status IN ('Disabled','Maintenance') OR p.nexttransition <= clock_timestamp()
                     FROM platforms p WHERE p.id=(scripts.executor->>'agentId')::uuid FOR SHARE),false) FOR UPDATE")
-                .bind(script_id)
+                .bind(script_id).bind(access.automated_operations).bind(access.service_accounts)
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(storage)? else {

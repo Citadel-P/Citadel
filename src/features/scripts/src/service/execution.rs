@@ -117,7 +117,7 @@ impl ScriptService {
         if let Err(error) = self.options.validate_execution(claim.run.timeout_seconds) {
             return ScriptRunResult::failed(None, error.to_string()).into();
         }
-        if (matches!(claim.run.trigger.as_str(), "Schedule" | "Webhook")
+        if (claim.run.trigger == "Webhook"
             || matches!(claim.run.executor, ScriptExecutor::Automatic))
             && let Err(error) = self.ensure_automated_operations().await
         {

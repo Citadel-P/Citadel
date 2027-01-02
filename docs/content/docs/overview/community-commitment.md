@@ -42,10 +42,12 @@ Technical capacity, safety limits and authorization checks still apply.
 Renaming editions, repackaging a feature or introducing artificial quotas
 must not be used to turn the protected baseline into a paid feature.
 
-## What is paid today
+## Scheduling
 
-The [edition comparison](/overview/licensing#edition-comparison) remains
-the reference for implemented behavior in each version.
+Community includes [Workflow](/resources#automatic-runs) and
+[Script](/resources/scripts#schedule) schedules. Your edition places no limit
+on their number or frequency. The [edition requirements](/overview/licensing#edition-comparison)
+for each action, execution identity and executor still apply.
 
 ### Backup schedules
 
@@ -54,10 +56,6 @@ the reference for implemented behavior in each version.
 Community includes built-in backup schedules. Choose a User under
 **Runtime → Run as** to [schedule a backup](/resources/backups#scheduled-backups)
 without a paid license.
-
-Webhook-triggered backups and deployments still require Team. Scheduled
-Scripts, Service Accounts, custom access control, advanced alerting,
-continuous operational guardrails and external build pools also remain paid.
 
 ## Changes without surprises
 

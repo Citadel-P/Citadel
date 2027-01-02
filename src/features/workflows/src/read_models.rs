@@ -51,7 +51,9 @@ citadel_primitives::status_enum! {
 impl TriggerRefusal {
     pub fn message(self) -> &'static str {
         match self {
-            Self::Access => "Check permissions and the Automated Operations license.",
+            Self::Access => {
+                "Check the owner’s permissions on each target. Script events also require Automated Operations."
+            }
             Self::Unavailable => "Check that the selected resources are available.",
             Self::Changed => "A resource changed. Review the saved steps.",
             Self::Busy => "The workflow or a target was already busy.",

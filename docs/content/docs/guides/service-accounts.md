@@ -27,7 +27,7 @@ limits are security safeguards.
 The permissions assigned to an account still follow normal licensing:
 
 - built-in and custom roles and resource-specific access require Custom Access Control;
-- scheduled Scripts and webhook-triggered Scripts and backups require Automated Operations;
+- Automatic Agent selection and webhook-triggered runs of Scripts and backups require Automated Operations.
 - every API operation enforces its own Citadel permission and feature rules.
 
 If the capability becomes unavailable, Citadel keeps the accounts, access

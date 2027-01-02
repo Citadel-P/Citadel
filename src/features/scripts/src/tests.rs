@@ -45,13 +45,13 @@ fn validates_json_timeout_schedule_and_default_actor() {
 }
 
 #[test]
-fn paid_trigger_policy_matches_dotnet_expansion_and_disable_cases() {
+fn schedules_are_free_and_automatic_placement_and_webhooks_remain_gated() {
     let mut proposed = input();
     proposed.schedule_enabled = true;
     proposed.schedule_cron = Some("*/5 * * * *".into());
     proposed.validate(ActorId::new(Uuid::now_v7())).unwrap();
     assert_eq!(proposed.schedule_time_zone.as_deref(), Some("UTC"));
-    assert!(changes_paid_configuration(None, &proposed));
+    assert!(!changes_paid_configuration(None, &proposed));
     let current = Script {
         executor: Default::default(),
         id: Uuid::now_v7(),
@@ -103,10 +103,12 @@ fn paid_trigger_policy_matches_dotnet_expansion_and_disable_cases() {
     proposed.code = "console.log('changed');".into();
     assert!(!changes_paid_configuration(Some(&current), &proposed));
     proposed.schedule_cron = Some("*/10 * * * *".into());
-    assert!(changes_paid_configuration(Some(&current), &proposed));
+    assert!(!changes_paid_configuration(Some(&current), &proposed));
     proposed.schedule_enabled = false;
     assert!(!changes_paid_configuration(Some(&current), &proposed));
     proposed.webhook = Some(serde_json::from_value(serde_json::json!({"enabled":true})).unwrap());
+    assert!(changes_paid_configuration(None, &proposed));
+    assert!(changes_paid_configuration(Some(&current), &proposed));
     let with_webhook = Script {
         webhook: proposed.webhook.clone(),
         ..current

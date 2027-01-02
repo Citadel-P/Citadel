@@ -77,7 +77,7 @@ the Script, save, then select **Run**. Check the Script's result and the Stack's
 operation history, running services, and application endpoint.
 
 After verifying the manual operation, configure a [schedule](#schedule) or
-[webhook](#webhook) if needed. These triggers require **Automated Operations**.
+[webhook](#webhook) if needed. Webhook execution requires **Automated Operations**.
 Save reviewed code and arguments before enabling them; webhook payloads must
 supply the fields the script expects.
 
@@ -325,7 +325,9 @@ the script has already completed. Check the Runs tab before retrying.
 
 ## Schedule
 
-Schedules require Team's `Automated Operations` capability.
+In Community, choose a User under **Run as** and select **Core** or a
+specific Agent under **Run on**. Provide defaults for required inputs.
+Core runs the schedule even when your browser is closed.
 
 Save and enable the Script, then enable **Schedule** to run it automatically.
 The schedule uses saved code, arguments, and the configured execution identity.
@@ -353,7 +355,8 @@ permissions together with the schedule before enabling unattended execution.
 
 When a scheduled run is due, Citadel queues a script run with trigger `Schedule`.
 
-If the script is already running, Citadel records a rejected run instead of starting a duplicate.
+If the Script is busy, Citadel can retry during the same minute. It skips
+the occurrence if the Script stays busy. Two runs never overlap.
 
 ## Webhook
 
@@ -478,8 +481,8 @@ its saved code or run-as identity. Test requests can supply draft code; see
 [Test Run](#test-run).
 
 Using a Service Account requires Team's **Custom access control** capability.
-Schedules and webhook-triggered execution under that account additionally
-require **Automated Operations**. If the Custom access control capability becomes
+Webhook execution and automatic Agent selection require **Automated Operations**.
+If the Custom access control capability becomes
 unavailable, Citadel preserves the binding as `Paused by license` and rejects
 new runs before starting the script.
 
@@ -550,16 +553,11 @@ Community can:
 
 - create and edit script definitions
 - test a script
-- start an enabled script manually
+- run an enabled Script manually or on a schedule as a User on Core or a specific Agent
 - view runs and logs
 
-Schedules and webhook-triggered script execution require Team's
-`Automated Operations` capability. A webhook may be received and authenticated
-without that capability, but it cannot queue the script run.
-
-If the capability becomes unavailable, existing schedule and webhook
-configuration remains stored and is shown as paused. Manual and test runs remain
-available.
+After a downgrade, eligible schedules continue. Citadel keeps the saved
+identity and executor. Check **Instance → Schedules** for blocked Scripts.
 
 ## Execution host
 

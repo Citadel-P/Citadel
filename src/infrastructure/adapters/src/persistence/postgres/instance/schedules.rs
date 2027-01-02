@@ -35,8 +35,12 @@ fn projection(
     match kind {
         Script => return format!("SELECT id, name, NULL::uuid, enabled AND scheduleenabled, schedulecron,
                           scheduletimezone, NULL::bigint, lastscheduledrunat, NULL::text,
-                          NULL::text, {catalog} AND EXISTS (SELECT FROM platforms p WHERE p.id=(scripts.executor->>'agentId')::uuid AND p.status IN ('Disabled','Maintenance')) AS paused,
-                          CASE WHEN enabled THEN 'Enabled' ELSE 'Disabled' END AS resourcestatus, timeoutseconds,
+                          CASE WHEN NOT {service_accounts} AND EXISTS
+                                    (SELECT FROM actors a WHERE a.id=scripts.runasactorid AND a.type='ServiceAccount')
+                               THEN 'Service Account paused. Choose a User or restore Custom access control.'
+                               END,
+                          {catalog} AND EXISTS (SELECT FROM platforms p WHERE p.id=(scripts.executor->>'agentId')::uuid AND p.status IN ('Disabled','Maintenance')) AS paused,
+                          CASE WHEN enabled THEN 'Enabled' ELSE 'Disabled' END AS resourcestatus, timeoutseconds, executor->>'kind'='Automatic' AS automatic,
                           CASE WHEN currentrunid IS NOT NULL THEN
                             (SELECT status FROM scriptruns WHERE id=scripts.currentrunid AND trigger='Schedule'
                              AND status IN ('Queued','Running')) END AS activerunstatus
@@ -162,6 +166,8 @@ fn definition(purpose: SchedulePurpose, row: PgRow) -> Result<ScheduleDefinition
             }
             _ => None,
         },
+        script_automatic: purpose == SchedulePurpose::Script
+            && row.try_get("automatic").map_err(storage)?,
         script_timeout_seconds: if purpose == SchedulePurpose::Script {
             Some(row.try_get("timeoutseconds").map_err(storage)?)
         } else {
@@ -198,7 +204,8 @@ fn attention(p: SchedulePurpose, policy: &ScheduleCatalogPolicy) -> String {
     }
     match p {
         Script => format!(
-            "enabled AND (timeoutseconds < 1 OR timeoutseconds > {})",
+            "enabled AND (blocker IS NOT NULL OR (automatic AND {}) OR timeoutseconds < 1 OR timeoutseconds > {})",
+            policy.automated_operations == Some(false),
             policy.max_script_timeout
         ),
         Backup | Image | PlatformSecurity => "enabled AND blocker IS NOT NULL".into(),
@@ -262,7 +269,8 @@ impl ScheduleReader for PostgresSchedules {
             };
             let mut branches = Vec::new();
             let mut runs = Vec::new();
-            let service_accounts = purposes.contains(&SchedulePurpose::Backup)
+            let service_accounts = (purposes.contains(&SchedulePurpose::Backup)
+                || purposes.contains(&SchedulePurpose::Script))
                 && self.access.service_accounts_enabled().await;
             for &p in purposes {
                 let blocker = attention(p, policy);
@@ -271,10 +279,10 @@ impl ScheduleReader for PostgresSchedules {
                 } else {
                     "true"
                 };
-                let timeout = if p == SchedulePurpose::Script {
-                    "timeoutseconds"
+                let script_fields = if p == SchedulePurpose::Script {
+                    "automatic,timeoutseconds"
                 } else {
-                    "NULL::integer"
+                    "false AS automatic,NULL::integer AS timeoutseconds"
                 };
                 let status = if matches!(p, SchedulePurpose::Script | SchedulePurpose::Backup) {
                     "activerunstatus"
@@ -285,7 +293,7 @@ impl ScheduleReader for PostgresSchedules {
                 let purpose = p.name();
                 let purpose_order = p as i32;
                 branches.push(format!("SELECT {purpose_order} AS purposeorder, '{purpose}'::text AS purpose, ownerid,name,platformid,enabled,cron,zone,seconds,anchor,dockerimageid,blocker,paused,resourcestatus,
-                    ({blocker}) AS needsattention,{timeout} AS timeoutseconds,{status} AS activerunstatus
+                    ({blocker}) AS needsattention,{script_fields},{status} AS activerunstatus
                     FROM ({base}) AS schedule{COLUMNS} WHERE ({filter}){name_filter}"));
                 let source = match p {
                     SchedulePurpose::Script => Some(("scriptruns", "scriptid")),
@@ -325,7 +333,9 @@ impl ScheduleReader for PostgresSchedules {
                 .map(|row| {
                     let purpose = SchedulePurpose::parse(row.try_get("purpose").map_err(storage)?)
                         .expect("catalog purpose");
-                    definition(purpose, row)
+                    let mut row = definition(purpose, row)?;
+                    row.apply_script_placement(policy.automated_operations);
+                    Ok(row)
                 })
                 .collect()
         })
@@ -349,7 +359,8 @@ impl ScheduleReader for PostgresSchedules {
         Box::pin(async move {
             let base = projection(
                 p,
-                p == SchedulePurpose::Backup && self.access.service_accounts_enabled().await,
+                matches!(p, SchedulePurpose::Backup | SchedulePurpose::Script)
+                    && self.access.service_accounts_enabled().await,
                 false,
             );
             let (op, lower) = after.map_or((">=", Uuid::nil()), |id| (">", id));
@@ -374,7 +385,8 @@ impl ScheduleReader for PostgresSchedules {
         Box::pin(async move {
             let base = projection(
                 p,
-                p == SchedulePurpose::Backup && self.access.service_accounts_enabled().await,
+                matches!(p, SchedulePurpose::Backup | SchedulePurpose::Script)
+                    && self.access.service_accounts_enabled().await,
                 false,
             );
             let query = format!(
